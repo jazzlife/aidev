@@ -4,6 +4,7 @@ import { broadcastSessionUpserted } from '@/modules/websocket/services/session-u
 import type {
   LLMProvider,
   NormalizedMessage,
+  ProviderUsageLimit,
   RealtimeClientConnection,
 } from '@/shared/types.js';
 
@@ -40,6 +41,8 @@ type ChatRun = {
    * going idle, so the queue cannot take the session before that turn starts.
    */
   superseding?: boolean;
+  /** The Nado AI Dev run this turn was routed as (`options.aidev.runId`), or null for an unrouted turn. */
+  aidevRunId: number | null;
 };
 
 /**
@@ -76,20 +79,32 @@ const runs = new Map<string, ChatRun>();
 const sessionWatchers = new Map<string, Set<RealtimeClientConnection>>();
 
 /**
- * Told the moment a run flips to `completed`, with the app session id. The
- * scheduled-messages dispatcher listens so the next queued turn for that
- * session starts right away instead of on its 30-second poll.
+ * How a settled run ended: its terminal `complete`, plus the routed aidev run
+ * it was (null when unrouted).
  */
-type RunSettledListener = (appSessionId: string) => void;
+type RunEnd = {
+  aidevRunId: number | null;
+  exitCode: number;
+  aborted: boolean;
+  usageLimit: ProviderUsageLimit | null;
+};
+
+/**
+ * Told the moment a run flips to `completed`, with the app session id and how
+ * it ended. The scheduled-messages dispatcher listens so the next queued turn
+ * for that session starts right away instead of on its 30-second poll; the
+ * server entry reports a routed run's end to the aidev gateway from here.
+ */
+type RunSettledListener = (appSessionId: string, end: RunEnd) => void;
 const runSettledListeners = new Set<RunSettledListener>();
 
-function notifyRunSettled(appSessionId: string): void {
+function notifyRunSettled(appSessionId: string, end: RunEnd): void {
   // Deferred so the terminal `complete` frame is on the wire before a
   // listener starts the session's next run and that run's events follow it.
   setImmediate(() => {
     for (const listener of runSettledListeners) {
       try {
-        listener(appSessionId);
+        listener(appSessionId, end);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error('[ChatRunRegistry] Run-settled listener failed', { appSessionId, error: message });
@@ -147,7 +162,12 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     if (run.superseding) {
       outbound.superseded = true;
     } else {
-      notifyRunSettled(run.appSessionId);
+      notifyRunSettled(run.appSessionId, {
+        aidevRunId: run.aidevRunId,
+        exitCode: typeof message.exitCode === 'number' ? message.exitCode : 1,
+        aborted: message.aborted === true,
+        usageLimit: message.usageLimit ?? null,
+      });
     }
   }
 
@@ -220,6 +240,8 @@ export const chatRunRegistry = {
      */
     connection: RealtimeClientConnection | null;
     userId: string | number | null;
+    /** The aidev run this turn was routed as, when it was. */
+    aidevRunId?: number | null;
   }): ChatRun | null {
     const existing = runs.get(input.appSessionId);
     if (existing && existing.status === 'running') {
@@ -236,6 +258,7 @@ export const chatRunRegistry = {
       writer: null as unknown as ChatSessionWriter,
       startedAt: Date.now(),
       completedAt: null,
+      aidevRunId: input.aidevRunId ?? null,
     };
 
     run.writer = new ChatSessionWriter({

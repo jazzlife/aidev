@@ -220,6 +220,32 @@ assert.equal(after.verification, null, 'nothing stored'); assert.notEqual(after.
 verifyVerdict = 'pass';
 console.log('PASS verification scope and a chat that went on');
 
+// ---- one end reported twice (2026-11-30): by the runtime when the turn ends, by an app when it sees the `complete` -------
+let checks = 0; onVerify = () => { checks += 1; };
+const twice = workRun('k8', 'implement');
+const [byRuntime, byApp] = await Promise.all([call('PATCH', `/api/aidev/runs/${twice}/outcome`, { exit_code: 0, session_id: 'k8' }), call('PATCH', `/api/aidev/runs/${twice}/outcome`, { exit_code: 0 })]);
+await settle();
+assert.equal(checks, 1, 'one check for one end');
+assert.equal(byRuntime.body.verifying, true); assert.equal(byApp.body.verifying, true, 'the other reporter follows the same check');
+// the app that opens the chat long after: the verdict nobody acted on is followed to be shown, not checked again
+res = await call('PATCH', `/api/aidev/runs/${twice}/outcome`, { exit_code: 0 });
+assert.equal(res.body.verifying, true); assert.equal(checks, 1); assert.equal(store.run(uid, twice).outcome, 'success');
+// a failed verdict whose rework was already sent (the chat has a newer run): a late app neither follows nor reworks it
+verifyVerdict = 'fail';
+const reworked = workRun('k9', 'implement');
+await call('PATCH', `/api/aidev/runs/${reworked}/outcome`, { exit_code: 0 }); await settle();
+assert.equal(JSON.parse(store.run(uid, reworked).next_action).action, 'retry_worker');
+workRun('k9', 'implement');
+res = await call('PATCH', `/api/aidev/runs/${reworked}/outcome`, { exit_code: 0 });
+assert.equal(res.body.verifying, false); assert.equal(res.body.next, null); assert.equal(checks, 2);
+// a run that failed outright: the next step goes to a late app too, once nothing followed it
+const crashed = workRun('k10', 'implement');
+await call('PATCH', `/api/aidev/runs/${crashed}/outcome`, { exit_code: 1 }); await settle();
+res = await call('PATCH', `/api/aidev/runs/${crashed}/outcome`, { exit_code: 1 });
+assert.ok(res.body.next, 'the late app gets the proposed next step'); assert.equal(res.body.verifying, false);
+verifyVerdict = 'pass'; onVerify = null;
+console.log('PASS one end reported twice');
+
 // ---- settings API: one provider's range in one request, preview from the same split -----------------------------------
 res = await call('PUT', '/api/aidev/settings/provider-policy', { engine: 'codex', ladder: ['gpt-5.6-terra', 'gpt-5.6-sol'], floor: 'gpt-5.6-terra', ceiling: 'gpt-5.6-sol', effort_floor: 'medium', effort_cap: 'high' });
 assert.equal(res.status, 200, JSON.stringify(res.body));

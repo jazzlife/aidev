@@ -111,6 +111,8 @@ export function createAidevApi(deps: AidevDeps) {
   const VERIFY_TIMEOUT_MS = 12 * 60_000;
   const VERIFY_MIN_DEPTH = 2;
   const verifying = new Set<number>();
+  // runs whose end report is being settled: a second report of the same end waits for it (see the outcome PATCH)
+  const endingRuns = new Map<number, Promise<void>>();
   // the latest captures (screen / device), by remote run id, for result cards; memory only, oldest dropped
   const SNAPSHOTS_KEPT = 30;
   const snapshots = new Map<number, Buffer>();
@@ -364,6 +366,11 @@ export function createAidevApi(deps: AidevDeps) {
     return pick ? { name: pick.name, prompt: pick.prompt } : null;
   }
 
+  /** Whether the run's chat has a newer run: the user sent its next command since. */
+  function chatWentOn(uid: number, run: RunRow): boolean {
+    return Boolean(run.session_id) && store.db.prepare('SELECT 1 FROM runs WHERE user_id=? AND session_id=? AND id>? LIMIT 1').get(uid, run.session_id, run.id) !== undefined;
+  }
+
   /** Asks the user's runtime to verify the run; stores the verdict and settles the outcome it implies. */
   async function verifyRun(session: Session, run: RunRow, agent: { id: number; name: string; domain: string }) {
     const uid = session.user.id;
@@ -395,8 +402,7 @@ export function createAidevApi(deps: AidevDeps) {
     if (verdict.verdict !== 'pass' && verdict.verdict !== 'fail') return;
     // the user sent the chat's next command while the check ran (83 of 747 checks in the 14 days before 2026-11-19):
     // the verdict is kept on the run, but it no longer fails the run or sends the old command back over the new one
-    const movedOn = store.db.prepare('SELECT 1 FROM runs WHERE user_id=? AND session_id=? AND id>? LIMIT 1').get(uid, run.session_id, run.id) !== undefined;
-    if (movedOn) { console.log(`[aidev] run ${run.id}: the chat went on during the check — verdict kept, not acted on`); return; }
+    if (chatWentOn(uid, run)) { console.log(`[aidev] run ${run.id}: the chat went on during the check — verdict kept, not acted on`); return; }
     // the verdict is the run's test result: fail → escalation + lesson, pass → success (a user 👎 still wins)
     const outcome = verdict.verdict === 'fail' || before.outcome === 'fail' ? 'fail' : 'success';
     const final = store.updateRun(uid, run.id, { testResult: verdict.verdict, outcome });
@@ -962,23 +968,42 @@ export function createAidevApi(deps: AidevDeps) {
         // the engine refused the run on a usage limit: remembered with its reset time (0 = unknown) — see store.engineLimitedUntil
         const limit = b.usage_limit && typeof b.usage_limit === 'object' ? b.usage_limit as { resets_at?: unknown } : null;
         const usageLimitResetsAt = limit ? (typeof limit.resets_at === 'number' && Number.isFinite(limit.resets_at) ? limit.resets_at : 0) : undefined;
-        const row = store.updateRun(uid, id, { usageLimitResetsAt, sessionId: optStr(b.session_id, 200) ?? undefined, finishedAt: b.finished === false ? undefined : Date.now(), exitCode: b.exit_code === undefined ? undefined : (b.exit_code === null ? null : num(b.exit_code, 'exit_code')), toolErrors: b.tool_errors === undefined ? undefined : num(b.tool_errors, 'tool_errors'),
-          userFeedback: fb as string | null | undefined, reverted: b.reverted === undefined ? undefined : (b.reverted ? 1 : 0), reasked: b.reasked === undefined ? undefined : (b.reasked ? 1 : 0), testResult: tr as string | null | undefined, costTokens: b.cost_tokens === undefined ? undefined : num(b.cost_tokens, 'cost_tokens') });
-        // §3.8 outcome rule; explicit signals first, then Laya on a summary, else unknown
-        let outcome: string = 'unknown'; let classified: unknown = null;
-        if ((row.exit_code !== null && row.exit_code !== 0) || row.tool_errors >= 3 || row.user_feedback === 'down' || row.reverted || row.test_result === 'fail') outcome = 'fail';
-        else if (row.user_feedback === 'up' || row.test_result === 'pass') outcome = 'success';
-        else if (typeof b.summary === 'string' && b.summary.trim()) {
-          const d = await decide(laya, 'outcome.classify', { state: { summary: b.summary.slice(0, 4000) } });
-          store.logKindDecision({ userId: uid, kind: d.kind, command: b.summary.slice(0, 4000), answer: d.answer, confidence: d.confidence, probabilities: d.probabilities, latencyMs: d.latency_ms, device: d.device, fallback: d.fallback });
-          outcome = typeof d.answer === 'string' ? d.answer : 'unknown'; classified = { confidence: d.confidence, fallback: d.fallback };
+        // A run's end is reported by its runtime the moment the turn ends and again by every app that saw the `complete`
+        // — late, when the chat was not open (2026-11-30: a check started only when the chat was opened). Only the first
+        // report settles the outcome and starts the check; a later one answers where the run stands, so an app opening
+        // the chat follows a check still running, and is shown a verdict or next step nobody has acted on yet (the chat
+        // has no newer run — a rework already sent is not sent again).
+        const ending = b.exit_code !== undefined;
+        while (ending && endingRuns.has(id)) await endingRuns.get(id);
+        const ended = ending ? store.run(uid, id) : undefined;
+        if (ended && ended.exit_code !== null) {
+          const view = runView(ended);
+          const open = !chatWentOn(uid, ended);
+          return json(res, 200, { run: view, classified: null, next: open && !ended.verification ? view.next_action : null, verifying: verifying.has(id) || (open && Boolean(ended.verification)) }), true;
         }
-        const final = store.updateRun(uid, id, { outcome });
-        const next = await settleOutcome(session, row, final, outcome);
-        // Worker ≠ verifier (2026-10-07): a run that ended cleanly on a D2+ task is checked by an independent turn
-        // before it counts as a success — the client polls GET /runs/:id for the verdict.
-        const verify = startVerification(session, final, outcome, b.exit_code === 0 && b.verify !== false);
-        return json(res, 200, { run: runView(final), classified, next, verifying: verify }), true;
+        let settled: () => void = () => {};
+        if (ending) endingRuns.set(id, new Promise<void>((resolve) => { settled = resolve; }));
+        try {
+          const row = store.updateRun(uid, id, { usageLimitResetsAt, sessionId: optStr(b.session_id, 200) ?? undefined, finishedAt: b.finished === false ? undefined : Date.now(), exitCode: b.exit_code === undefined ? undefined : (b.exit_code === null ? null : num(b.exit_code, 'exit_code')), toolErrors: b.tool_errors === undefined ? undefined : num(b.tool_errors, 'tool_errors'),
+            userFeedback: fb as string | null | undefined, reverted: b.reverted === undefined ? undefined : (b.reverted ? 1 : 0), reasked: b.reasked === undefined ? undefined : (b.reasked ? 1 : 0), testResult: tr as string | null | undefined, costTokens: b.cost_tokens === undefined ? undefined : num(b.cost_tokens, 'cost_tokens') });
+          // §3.8 outcome rule; explicit signals first, then Laya on a summary, else unknown
+          let outcome: string = 'unknown'; let classified: unknown = null;
+          if ((row.exit_code !== null && row.exit_code !== 0) || row.tool_errors >= 3 || row.user_feedback === 'down' || row.reverted || row.test_result === 'fail') outcome = 'fail';
+          else if (row.user_feedback === 'up' || row.test_result === 'pass') outcome = 'success';
+          else if (typeof b.summary === 'string' && b.summary.trim()) {
+            const d = await decide(laya, 'outcome.classify', { state: { summary: b.summary.slice(0, 4000) } });
+            store.logKindDecision({ userId: uid, kind: d.kind, command: b.summary.slice(0, 4000), answer: d.answer, confidence: d.confidence, probabilities: d.probabilities, latencyMs: d.latency_ms, device: d.device, fallback: d.fallback });
+            outcome = typeof d.answer === 'string' ? d.answer : 'unknown'; classified = { confidence: d.confidence, fallback: d.fallback };
+          }
+          const final = store.updateRun(uid, id, { outcome });
+          const next = await settleOutcome(session, row, final, outcome);
+          // Worker ≠ verifier (2026-10-07): a run that ended cleanly on a D2+ task is checked by an independent turn
+          // before it counts as a success — the client polls GET /runs/:id for the verdict.
+          const verify = startVerification(session, final, outcome, b.exit_code === 0 && b.verify !== false);
+          return json(res, 200, { run: runView(final), classified, next, verifying: verify }), true;
+        } finally {
+          if (ending) { endingRuns.delete(id); settled(); }
+        }
       }
 
       // ---- lessons --------------------------------------------------------------------------

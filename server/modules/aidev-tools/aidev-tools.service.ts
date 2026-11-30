@@ -743,7 +743,6 @@ export const aidevToolsService = {
     return callGateway('POST', `/targets/${targetId}/rpc`, { method, params });
   },
 
-  /** Records an outcome signal for a run (used by the run watcher and tests). */
   /**
    * Tells the gateway about the Claude subscription login (expiry after an in-app login, or a turn
    * refused for authentication) so it can push reminders without waking this runtime. Best effort:
@@ -779,7 +778,25 @@ export const aidevToolsService = {
     }
   },
 
-  async runOutcome(runId: number, outcome: Record<string, unknown>) {
-    return callGateway('PATCH', `/runs/${runId}/outcome`, outcome);
+  /**
+   * Reports a routed run's end to the gateway the moment its turn ends (server/index.ts, on every settled chat run).
+   * The apps report it too, but only when they see the `complete`: a chat nobody had open, or a phone asleep, ended
+   * unreported until it was opened — its verification started only then (2026-11-30), and 110 of 385 runs in 14 days
+   * never got an outcome. The gateway counts the first end report and answers later ones with where the run stands.
+   * Best effort: no-op outside the platform, errors are logged only.
+   */
+  async reportRunEnd(runId: number, end: { sessionId: string; exitCode: number; aborted: boolean; usageLimit: { type: string; resetsAt: number | null } | null }) {
+    if (!runtimeName) return;
+    try {
+      await callGateway('PATCH', `/runs/${runId}/outcome`, {
+        exit_code: end.exitCode,
+        session_id: end.sessionId,
+        // a run the user stopped ends with exit 0 too: it is not work to verify
+        ...(end.aborted ? { verify: false } : {}),
+        ...(end.usageLimit ? { usage_limit: { type: end.usageLimit.type, resets_at: end.usageLimit.resetsAt } } : {}),
+      });
+    } catch (error) {
+      console.warn(`[aidev-tools] run ${runId} end report failed:`, error instanceof Error ? error.message : error);
+    }
   },
 };

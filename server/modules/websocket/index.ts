@@ -1,5 +1,7 @@
 export { WS_OPEN_STATE, connectedClients } from './services/websocket-state.service.js';
 export { createWebSocketServer } from './services/websocket-server.service.js';
+// chatRunRegistry: the scheduled-messages dispatcher (next queued turn) and server/index.ts (a routed run's end to the
+// aidev gateway) listen for settled runs through it.
 export { chatRunRegistry } from './services/chat-run-registry.service.js';
 // Consumed by the providers module's sessions watcher, which announces the
 // sessions it (re)indexed from disk through the same builder the chat gateway

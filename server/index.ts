@@ -15,7 +15,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
 } from '@/modules/providers/index.js';
-import { createWebSocketServer } from '@/modules/websocket/index.js';
+import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
 
 import { getConnectableHost } from '../shared/networkHosts.js';
 
@@ -67,6 +67,11 @@ setTimeout(() => {
 // C-06: every notification event also goes to the gateway, which decides how loudly to tell the phone.
 onNotificationEvent(({ event, sessionName }: { event: { code?: string; sessionId?: string | null; provider?: string | null; meta?: Record<string, unknown> }; sessionName: string | null }) => {
   void aidevToolsService.reportNotification(event, sessionName);
+});
+// A routed run's end reaches the gateway when the turn ends, whether or not an app has the chat open: its outcome and
+// independent verification no longer wait for the chat to be opened (a `superseded` end is not settled, as in the apps).
+chatRunRegistry.onRunSettled((sessionId, end) => {
+  if (end.aidevRunId) void aidevToolsService.reportRunEnd(end.aidevRunId, { sessionId, exitCode: end.exitCode, aborted: end.aborted, usageLimit: end.usageLimit });
 });
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';

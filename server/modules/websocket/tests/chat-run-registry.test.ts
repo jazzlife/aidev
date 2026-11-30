@@ -372,6 +372,37 @@ test('a run that completes tells run-settled listeners, after the complete frame
   });
 });
 
+test('a settled routed run tells its listeners which aidev run ended and how, with no app watching', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('app-run-aidev', 'claude', '/workspace/demo');
+    const ends: Array<{ sessionId: string; aidevRunId: number | null; exitCode: number; aborted: boolean }> = [];
+    const stop = chatRunRegistry.onRunSettled((sessionId, end) => ends.push({ sessionId, aidevRunId: end.aidevRunId, exitCode: end.exitCode, aborted: end.aborted }));
+    try {
+      // no socket: the chat is not open anywhere when the turn ends
+      assert.ok(chatRunRegistry.startRun({ appSessionId: 'app-run-aidev', provider: 'claude', providerSessionId: null, connection: null, userId: null, aidevRunId: 3420 }));
+      chatRunRegistry.completeRun('app-run-aidev', { exitCode: 0 });
+      // a stopped run, then an unrouted one
+      assert.ok(chatRunRegistry.startRun({ appSessionId: 'app-run-aidev', provider: 'claude', providerSessionId: null, connection: null, userId: null, aidevRunId: 3421 }));
+      chatRunRegistry.completeRun('app-run-aidev', { exitCode: 0, aborted: true });
+      assert.ok(chatRunRegistry.startRun({ appSessionId: 'app-run-aidev', provider: 'claude', providerSessionId: null, connection: null, userId: null }));
+      chatRunRegistry.completeRun('app-run-aidev', { exitCode: 1 });
+      // a run cut by the user's next turn is not settled (marked first, as abortActiveRun does)
+      const cut = chatRunRegistry.startRun({ appSessionId: 'app-run-aidev', provider: 'claude', providerSessionId: null, connection: null, userId: null, aidevRunId: 3422 });
+      assert.ok(cut);
+      cut.superseding = true;
+      chatRunRegistry.completeRun('app-run-aidev', { exitCode: 0, aborted: true, superseded: true });
+      await nextTick();
+      assert.deepEqual(ends, [
+        { sessionId: 'app-run-aidev', aidevRunId: 3420, exitCode: 0, aborted: false },
+        { sessionId: 'app-run-aidev', aidevRunId: 3421, exitCode: 0, aborted: true },
+        { sessionId: 'app-run-aidev', aidevRunId: null, exitCode: 1, aborted: false },
+      ]);
+    } finally {
+      stop();
+    }
+  });
+});
+
 test('an interrupting send ends the old run with a superseded complete; a plain abort does not', async () => {
   await withIsolatedDatabase(() => {
     sessionsDb.createAppSession('app-run-11', 'claude', '/workspace/demo');

@@ -287,6 +287,9 @@ async function dispatchRun(
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
 ): Promise<{ started: boolean; error: string | null }> {
   const provider = session.provider as LLMProvider;
+  const clientOptions = (data.options ?? {}) as AnyRecord;
+  // A routed turn's end is reported to the gateway by this server (server/index.ts), not only by an app that saw it.
+  const aidevRunId = Number((clientOptions.aidev as AnyRecord | undefined)?.runId);
 
   const run = chatRunRegistry.startRun({
     appSessionId: sessionId,
@@ -294,6 +297,7 @@ async function dispatchRun(
     providerSessionId: session.provider_session_id,
     connection: ws,
     userId,
+    aidevRunId: Number.isInteger(aidevRunId) && aidevRunId > 0 ? aidevRunId : null,
   });
 
   if (!run) {
@@ -308,7 +312,6 @@ async function dispatchRun(
     return { started: false, error: 'A run is already in progress for this session.' };
   }
 
-  const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
   // Record what this turn runs with so reopening the session later restores the
