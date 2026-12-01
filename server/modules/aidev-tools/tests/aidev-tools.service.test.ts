@@ -69,6 +69,8 @@ test('composeAgentInstructions includes prompt, lessons, knowledge, target and t
   assert.match(text, /원격 실행 대상[\s\S]*mac-studio[\s\S]*요청된 원격 작업: test/);
   assert.match(text, /대상 기기: adb serial `R3CN11`[\s\S]*adb -s R3CN11/);
   assert.match(text, /aidev_decide/);
+  // another chat's work in the same project folder is not this chat's material unless the user points to it
+  assert.match(text, /대화 경계[\s\S]*다른 대화의 작업[\s\S]*사용자에게 묻는다/);
 });
 
 test('buildOpenCodeAidevConfig: the routed agent as an OpenCode agent, its MCP servers in OpenCode\'s shape', () => {
