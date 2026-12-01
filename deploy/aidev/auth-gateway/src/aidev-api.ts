@@ -963,6 +963,15 @@ export function createAidevApi(deps: AidevDeps) {
       if (runMatch && m === 'PATCH') {
         const b = await readJson(req);
         const id = Number(runMatch[1]);
+        // A report from another chat never touches the run: its end, outcome and check stay this chat's (2026-12-01: an
+        // app pinned another chat's end on a new chat's run, which was then verified against the other conversation).
+        const claimedSession = optStr(b.session_id, 200);
+        const owner = store.run(uid, id);
+        if (!owner) throw new HttpError(404, 'Run not found');
+        if (claimedSession && owner.session_id && owner.session_id !== claimedSession) {
+          console.warn(`[aidev] run ${id}: a report from chat ${claimedSession} refused — the run is chat ${owner.session_id}'s`);
+          throw new HttpError(409, 'the run belongs to another chat');
+        }
         const fb = b.user_feedback; if (fb !== undefined && fb !== null && fb !== 'up' && fb !== 'down') throw new HttpError(400, 'user_feedback must be up|down|null');
         const tr = b.test_result; if (tr !== undefined && tr !== null && tr !== 'pass' && tr !== 'fail') throw new HttpError(400, 'test_result must be pass|fail|null');
         // the engine refused the run on a usage limit: remembered with its reset time (0 = unknown) — see store.engineLimitedUntil

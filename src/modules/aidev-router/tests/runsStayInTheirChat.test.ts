@@ -58,6 +58,30 @@ describe('a routed run stays with the chat it ran in', () => {
     expect(outcome).not.toHaveBeenCalled();
   });
 
+  it("a new chat's command still without an id (held for a question) never takes another chat's end", async () => {
+    vi.spyOn(aidevApi, 'route').mockResolvedValue(route);
+    vi.spyOn(aidevApi, 'createRun').mockResolvedValue({ run_id: 20 });
+    const { result } = renderHook(() => useAidevRouting());
+    await act(async () => { await result.current.beforeSend('ai 드라마 만드는 법 찾아줘', { sessionId: null, provider: 'claude', isNewSession: true, userPinnedModel: false }); });
+    const outcome = vi.spyOn(aidevApi, 'runOutcome').mockResolvedValue({ run: {}, verifying: true });
+    // a chat this page did not route ends (a queued turn, another device)
+    await act(async () => { await result.current.reportOutcome({ exit_code: 0, session_id: 'mydrives' }); });
+    expect(outcome).not.toHaveBeenCalled();
+    expect(routingStore.get().sent['']).toMatchObject({ runId: 20, reported: false });
+    expect(routingStore.get().verifications).toEqual({});
+  });
+
+  it("a usage limit in one chat never hands over a new chat's command", async () => {
+    vi.spyOn(aidevApi, 'route').mockResolvedValue(route);
+    vi.spyOn(aidevApi, 'createRun').mockResolvedValue({ run_id: 21 });
+    const { result } = renderHook(() => useAidevRouting());
+    await act(async () => { await result.current.beforeSend('새 채팅의 명령', { sessionId: null, provider: 'claude', isNewSession: true, userPinnedModel: false }); });
+    vi.spyOn(aidevApi, 'engines').mockResolvedValue({ engines: { claude: { allowed: true, authenticated: true } }, engine_priority: [] } as never);
+    const escalation = renderHook(() => useEscalation({ sessionId: 'mydrives', resend: vi.fn(), busy: false, openSession: vi.fn(), getProjectPath: () => null }));
+    await act(async () => { await escalation.result.current.handoffOnUsageLimit({ sessionId: 'mydrives', blockedEngine: 'claude', reason: 'limit' }); });
+    expect(routingStore.get().escalations.mydrives?.text).toBe('');
+  });
+
   it("a verifier's retry waits in its own chat and is sent there, never into the chat on screen", async () => {
     const routing = await sendInBoth();
     vi.spyOn(aidevApi, 'runOutcome').mockResolvedValue({ run: {}, verifying: true });

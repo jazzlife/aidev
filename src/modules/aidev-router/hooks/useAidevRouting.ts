@@ -248,9 +248,11 @@ export function useAidevRouting() {
    */
   const reportOutcome = useCallback(async (outcome: { session_id?: string | null; exit_code?: number | null; /** false: the run is not checked by the verifier (the user stopped it) */ verify?: boolean; tool_errors?: number; user_feedback?: 'up' | 'down' | null; test_result?: 'pass' | 'fail' | null; summary?: string; reverted?: boolean; /** the engine refused the run on a usage limit (its reset time when known) */ usage_limit?: { type: string; resets_at: number | null } | null }, runId?: number | null) => {
     const ending = outcome.exit_code !== undefined;
-    const sentMap = routingStore.get().sent;
-    const sentKey = outcome.session_id && sentMap[outcome.session_id] ? outcome.session_id : sentMap[''] ? null : outcome.session_id ?? null;
-    const sent = ending ? sentMap[sessionKey(sentKey)] ?? null : null;
+    // Only the ended chat's own entry. A new chat's '' entry (a command held for a question, a failed session creation)
+    // is never borrowed for another chat's end: that bound the new chat's run to the other chat, whose transcript was
+    // then verified under the new command (2026-12-01). Both apps adopt '' into the new id before the first send.
+    const sentKey = outcome.session_id ?? null;
+    const sent = ending ? routingStore.get().sent[sessionKey(sentKey)] ?? null : null;
     // a chat's run that this page did not route (sent from another device, a timer) has nothing to report here
     if (ending && !runId && (!sent || sent.reported)) return null;
     const id = runId ?? (ending ? sent?.runId : null) ?? null;

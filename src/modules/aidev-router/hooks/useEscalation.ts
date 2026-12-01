@@ -161,7 +161,8 @@ export function useEscalation({ sessionId: openSessionId, resend, busy: chatBusy
   const handoffOnUsageLimit = useCallback(async (args: { sessionId: string; blockedEngine: Engine; reason: string }): Promise<{ status: 'handed-off' | 'blocked' | 'skipped'; otherEngine: Engine | null }> => {
     if (busy || handedOffSessions.current.has(args.sessionId)) return { status: 'skipped', otherEngine: null };
     // the limited chat's own last command and agent, not the page's last send
-    const sent = routingStore.get().sent[args.sessionId] ?? routingStore.get().sent[''] ?? null;
+    // never a new chat's '' entry: that is another conversation's command
+    const sent = routingStore.get().sent[args.sessionId] ?? null;
 
     // the next provider of the user's work order that can run now; with the gateway out of reach nobody knows that
     // order, so nothing is handed over by guess (the card below says why)

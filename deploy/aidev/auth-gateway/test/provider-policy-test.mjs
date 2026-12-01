@@ -244,6 +244,11 @@ await call('PATCH', `/api/aidev/runs/${crashed}/outcome`, { exit_code: 1 }); awa
 res = await call('PATCH', `/api/aidev/runs/${crashed}/outcome`, { exit_code: 1 });
 assert.ok(res.body.next, 'the late app gets the proposed next step'); assert.equal(res.body.verifying, false);
 verifyVerdict = 'pass'; onVerify = null;
+// another chat's end never lands on a run of this chat (2026-12-01): refused, the run untouched and not checked
+const mine = workRun('k11', 'implement');
+res = await call('PATCH', `/api/aidev/runs/${mine}/outcome`, { exit_code: 0, session_id: 'k12' });
+assert.equal(res.status, 409); assert.equal(store.run(uid, mine).exit_code, null); assert.equal(store.run(uid, mine).session_id, 'k11');
+assert.equal(checks, 2, 'no check of the other chat');
 console.log('PASS one end reported twice');
 
 // ---- settings API: one provider's range in one request, preview from the same split -----------------------------------
