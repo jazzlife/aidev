@@ -71,6 +71,8 @@ test('composeAgentInstructions includes prompt, lessons, knowledge, target and t
   assert.match(text, /aidev_decide/);
   // the project's code is the worker's to read; a separate work in the same folder is not its material unless pointed to
   assert.match(text, /대화 경계[\s\S]*누가 만들었든 읽고 고친다[\s\S]*별개 작업의 결과물[\s\S]*사용자에게 묻는다/);
+  // a question is answered, not taken as a go to start or resume work
+  assert.match(text, /질문에는 답 먼저[\s\S]*답만 하고 턴을 끝낸다[\s\S]*시작·재개하지 않는다/);
 });
 
 test('buildOpenCodeAidevConfig: the routed agent as an OpenCode agent, its MCP servers in OpenCode\'s shape', () => {
