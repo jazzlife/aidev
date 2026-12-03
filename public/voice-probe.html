@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>헤드셋 버튼 확인 - aidev</title>
+<!--
+  Probe for the headset call-button voice input idea: shows which signals a Bluetooth headset's button
+  delivers to the browser (Media Session actions, media keys, OS pauses of our audio) while idle and while
+  the microphone is open (the headset switches to its call profile then). Standalone; served from public/.
+-->
+<style>
+  :root { color-scheme: light dark; --accent: #2563eb; --ok: #16a34a; --warn: #d97706; --line: #8884; }
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 20px 0 6px; }
+  .lead { margin: 0 0 12px; opacity: .8; }
+  .steps { padding-left: 20px; margin: 8px 0 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  button { font-size: 1rem; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: inherit; }
+  button:disabled { opacity: .45; cursor: default; }
+  select { font-size: .95rem; padding: 8px; border-radius: 8px; max-width: 100%; }
+  .phase { display: inline-block; padding: 4px 12px; border-radius: 999px; font-weight: 600; background: #8882; }
+  .phase.idle { background: var(--ok); color: #fff; }
+  .phase.mic { background: #dc2626; color: #fff; }
+  .last { font-size: 1.6rem; font-weight: 700; margin: 10px 0; min-height: 2.2rem; }
+  .last.flash { color: var(--accent); }
+  textarea { width: 100%; box-sizing: border-box; min-height: 72px; font-size: 1rem; padding: 10px; border-radius: 8px; border: 2px solid var(--line); }
+  textarea:focus { border-color: var(--accent); outline: none; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: .8rem; background: #8881; padding: 10px; border-radius: 8px; max-height: 50vh; overflow: auto; }
+  #env { font-size: .85rem; }
+  #env div { margin: 2px 0; }
+  .yes { color: var(--ok); font-weight: 600; }
+  .no { color: var(--warn); font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>헤드셋 버튼 확인</h1>
+<p class="lead">블루투스 헤드셋의 통화 버튼이 브라우저에 어떤 신호로 들어오는지 확인합니다.</p>
+
+<section id="env"></section>
+
+<ol class="steps">
+  <li>헤드셋을 연결하고 <b>① 준비</b>를 누릅니다.</li>
+  <li>아래 입력창을 눌러 포커스를 둡니다.</li>
+  <li><b>대기 상태</b>에서 통화 버튼을 <b>한 번</b> → 3초 쉬고 → <b>빠르게 두 번</b> → 3초 쉬고 → <b>길게 한 번</b>.</li>
+  <li><b>② 마이크 켜기</b>를 누르고(녹음 중 상태) 입력창을 다시 누른 뒤 같은 순서로 누릅니다.</li>
+  <li><b>결과 복사</b>를 눌러 채팅에 붙여 넣어 주세요.</li>
+</ol>
+
+<div class="controls">
+  <button id="arm">① 준비</button>
+  <button id="mic" disabled>② 마이크 켜기</button>
+  <select id="micDevice" aria-label="마이크 선택"><option value="">기본 마이크</option></select>
+</div>
+
+<div><span id="phase" class="phase">준비 전</span></div>
+<div id="last" class="last">아직 신호 없음</div>
+<textarea id="composer" placeholder="여기를 눌러 포커스를 두고 테스트하세요 (채팅 입력창 역할)"></textarea>
+
+<div class="controls">
+  <button id="copy">결과 복사</button>
+  <button id="clear" class="secondary">기록 지우기</button>
+</div>
+
+<h2>요약 (버튼으로 보이는 신호만)</h2>
+<table id="summary"></table>
+
+<h2>신호 기록</h2>
+<pre id="log"></pre>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  // Every Media Session action a headset could plausibly map to (unsupported ones are reported, not fatal).
+  const ACTIONS = ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto',
+    'skipad', 'hangup', 'togglemicrophone', 'togglecamera', 'voiceactivity', 'nextslide', 'previousslide'];
+  // Ordinary editing keys typed into the composer are not button signals.
+  const IGNORED_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Backspace', 'Delete', 'Enter', 'Tab',
+    'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Process', 'Dead', 'HangulMode', 'HanjaMode']);
+
+  const state = { armed: false, mic: null, lastButtonAt: 0, lines: [], counts: new Map(), supported: [], unsupported: [], inputs: [], outputs: [] };
+  let audio = null;
+  let ourPlay = false; // the next audio 'play' event is our own resume, not the OS
+
+  const phase = () => (state.mic ? '마이크 켜짐' : state.armed ? '대기' : '준비 전');
+  const focusState = () => (!document.hasFocus() ? '포커스 없음' : document.activeElement === $('composer') ? '입력창' : '창');
+  const clock = (d) => `${d.toTimeString().slice(0, 8)}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+
+  /** Adds a log line; button-like signals also get the gap since the previous one and count in the summary. */
+  function record(source, detail, isButton) {
+    const now = performance.now();
+    let gap = '';
+    if (isButton) {
+      gap = state.lastButtonAt ? `+${Math.round(now - state.lastButtonAt)}ms` : '첫 신호';
+      state.lastButtonAt = now;
+      const key = source;
+      const row = state.counts.get(key) || {};
+      row[phase()] = (row[phase()] || 0) + 1;
+      state.counts.set(key, row);
+      const last = $('last');
+      last.textContent = `${source} (${gap})`;
+      last.classList.add('flash');
+      setTimeout(() => last.classList.remove('flash'), 400);
+    }
+    const mark = isButton ? '●' : '·';
+    state.lines.push(`${clock(new Date())} ${mark} [${phase()} / ${focusState()}] ${source}${detail ? `  ${detail}` : ''}${gap ? `  ${gap}` : ''}`);
+    render();
+  }
+
+  function render() {
+    const ph = $('phase');
+    ph.textContent = phase();
+    ph.className = `phase ${state.mic ? 'mic' : state.armed ? 'idle' : ''}`;
+    $('mic').disabled = !state.armed;
+    $('mic').textContent = state.mic ? '② 마이크 끄기' : '② 마이크 켜기';
+    $('arm').textContent = state.armed ? '① 준비됨 (다시 시작)' : '① 준비';
+    const log = $('log');
+    log.textContent = state.lines.slice().reverse().join('\n');
+    const rows = [...state.counts.entries()];
+    $('summary').innerHTML = rows.length
+      ? `<tr><th>신호</th><th>대기</th><th>마이크 켜짐</th></tr>${rows.map(([k, v]) =>
+        `<tr><td>${escapeHtml(k)}</td><td class="n">${v['대기'] || 0}</td><td class="n">${v['마이크 켜짐'] || 0}</td></tr>`).join('')}`
+      : '<tr><td>아직 없음</td></tr>';
+    renderEnv();
+  }
+
+  function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  function envFacts() {
+    return [
+      ['보안 연결(HTTPS)', window.isSecureContext],
+      ['Media Session', 'mediaSession' in navigator],
+      ['마이크(getUserMedia)', !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)],
+      ['녹음(MediaRecorder)', typeof MediaRecorder !== 'undefined'],
+    ];
+  }
+
+  function renderEnv() {
+    const facts = envFacts().map(([k, v]) => `<div>${k}: <span class="${v ? 'yes' : 'no'}">${v ? '있음' : '없음'}</span></div>`).join('');
+    const extra = [
+      state.supported.length ? `<div>받을 수 있는 동작: ${state.supported.join(', ')}</div>` : '',
+      state.unsupported.length ? `<div>지원 안 되는 동작: ${state.unsupported.join(', ')}</div>` : '',
+      state.inputs.length ? `<div>마이크: ${state.inputs.map(escapeHtml).join(' / ')}</div>` : '',
+      state.outputs.length ? `<div>스피커: ${state.outputs.map(escapeHtml).join(' / ')}</div>` : '',
+      state.mic ? `<div>사용 중인 마이크: <b>${escapeHtml(state.mic.getAudioTracks()[0]?.label || '알 수 없음')}</b></div>` : '',
+    ].join('');
+    $('env').innerHTML = facts + extra;
+  }
+
+  /** A 10 s near-silent WAV (±1 LSB): the page must be playing audio to own the headset's media buttons. */
+  function silentWavUrl() {
+    const rate = 8000, n = rate * 10;
+    const buf = new ArrayBuffer(44 + n * 2);
+    const v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, i & 1 ? 1 : -1, true);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  function keepPlaying() {
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    if (audio && audio.paused) {
+      ourPlay = true;
+      audio.play().catch((e) => { ourPlay = false; record('오디오 재생 실패', `${e.name}: ${e.message}`, false); });
+    }
+  }
+
+  async function arm() {
+    if (!audio) {
+      audio = new Audio(silentWavUrl());
+      audio.loop = true;
+      audio.setAttribute('playsinline', '');
+      // The OS may pause our audio itself on a button press instead of calling a handler.
+      audio.addEventListener('pause', () => { record('audio:pause (OS가 멈춤)', '', true); setTimeout(keepPlaying, 300); });
+      audio.addEventListener('play', () => {
+        if (ourPlay) { ourPlay = false; return; }
+        record('audio:play (OS가 재생)', '', true);
+      });
+    }
+    try {
+      ourPlay = true;
+      await audio.play();
+    } catch (e) {
+      ourPlay = false;
+      record('오디오 재생 실패', `${e.name}: ${e.message}`, false);
+      return;
+    }
+    state.supported = [];
+    state.unsupported = [];
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'aidev 음성 입력 테스트', artist: '헤드셋 버튼 확인' });
+      } catch { /* MediaMetadata missing */ }
+      for (const action of ACTIONS) {
+        try {
+          navigator.mediaSession.setActionHandler(action, (details) => {
+            const extra = details ? Object.entries(details).filter(([k]) => k !== 'action').map(([k, v]) => `${k}=${v}`).join(' ') : '';
+            record(`mediaSession:${action}`, extra, true);
+            keepPlaying();
+          });
+          state.supported.push(action);
+        } catch {
+          state.unsupported.push(action);
+        }
+      }
+      navigator.mediaSession.playbackState = 'playing';
+    }
+    state.armed = true;
+    record('준비 완료', `오디오 재생 중, Media Session 동작 ${state.supported.length}개 등록`, false);
+    await listDevices();
+    $('composer').focus();
+  }
+
+  async function toggleMic() {
+    if (state.mic) {
+      state.mic.getTracks().forEach((t) => t.stop());
+      state.mic = null;
+      try { navigator.mediaSession.setMicrophoneActive && navigator.mediaSession.setMicrophoneActive(false); } catch { /* optional */ }
+      record('마이크 꺼짐', '', false);
+      keepPlaying();
+      return;
+    }
+    const id = $('micDevice').value;
+    const audioConstraints = { echoCancellation: true, noiseSuppression: true }; // same as the chat's useVoiceInput
+    if (id) audioConstraints.deviceId = { exact: id };
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      state.mic = stream;
+      const track = stream.getAudioTracks()[0];
+      if (track) track.addEventListener('ended', () => { record('마이크 트랙 끝남(OS가 끊음)', '', true); state.mic = null; render(); });
+      try { navigator.mediaSession.setMicrophoneActive && navigator.mediaSession.setMicrophoneActive(true); } catch { /* optional */ }
+      record('마이크 켜짐', track ? track.label : '', false);
+      await listDevices();
+      keepPlaying();
+      $('composer').focus();
+    } catch (e) {
+      record('마이크 오류', `${e.name}: ${e.message}`, false);
+    }
+  }
+
+  async function listDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const inputs = devices.filter((d) => d.kind === 'audioinput');
+    state.inputs = inputs.map((d) => d.label || '(이름 없음 — 마이크 허용 후 보임)');
+    state.outputs = devices.filter((d) => d.kind === 'audiooutput').map((d) => d.label || '(이름 없음)');
+    const select = $('micDevice');
+    const current = select.value;
+    select.innerHTML = '<option value="">기본 마이크</option>' + inputs.filter((d) => d.deviceId && d.deviceId !== 'default')
+      .map((d) => `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || d.deviceId.slice(0, 8))}</option>`).join('');
+    select.value = [...select.options].some((o) => o.value === current) ? current : '';
+    render();
+  }
+
+  function reportText() {
+    const rows = [...state.counts.entries()].map(([k, v]) => `  ${k}: 대기 ${v['대기'] || 0}, 마이크 켜짐 ${v['마이크 켜짐'] || 0}`);
+    return [
+      '[헤드셋 버튼 확인 결과]',
+      `시각: ${new Date().toISOString()}`,
+      `브라우저: ${navigator.userAgent}`,
+      ...envFacts().map(([k, v]) => `${k}: ${v ? '있음' : '없음'}`),
+      `받을 수 있는 동작: ${state.supported.join(', ') || '-'}`,
+      `지원 안 되는 동작: ${state.unsupported.join(', ') || '-'}`,
+      `마이크: ${state.inputs.join(' / ') || '-'}`,
+      `스피커: ${state.outputs.join(' / ') || '-'}`,
+      '요약:', ...(rows.length ? rows : ['  버튼 신호 없음']),
+      '기록(● 버튼으로 보이는 신호, · 상태 변화):',
+      ...state.lines,
+    ].join('\n');
+  }
+
+  async function copyReport() {
+    const text = reportText();
+    try {
+      await navigator.clipboard.writeText(text);
+      $('copy').textContent = '복사됨';
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      $('copy').textContent = '복사됨(대체 방식)';
+    }
+    setTimeout(() => { $('copy').textContent = '결과 복사'; }, 1500);
+  }
+
+  // Media keys some platforms deliver as key events (MediaPlayPause, HeadsetHook, Unidentified ...).
+  const onKey = (e) => {
+    if (!e.key || e.key.length === 1 || IGNORED_KEYS.has(e.key)) return;
+    const detail = `code=${e.code || '-'} keyCode=${e.keyCode}${e.repeat ? ' (반복)' : ''}`;
+    if (e.type === 'keydown') record(`key:${e.key}`, detail, !e.repeat);
+    else record(`keyup:${e.key}`, detail, false);
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKey, true);
+  window.addEventListener('focus', () => record('창 포커스 얻음', '', false));
+  window.addEventListener('blur', () => record('창 포커스 잃음', '', false));
+  document.addEventListener('visibilitychange', () => record(document.hidden ? '화면 숨겨짐' : '화면 다시 보임', '', false));
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener('devicechange', () => { record('오디오 기기 변경', '', false); listDevices(); });
+  }
+
+  $('arm').addEventListener('click', arm);
+  $('mic').addEventListener('click', toggleMic);
+  $('copy').addEventListener('click', copyReport);
+  $('clear').addEventListener('click', () => { state.lines = []; state.counts.clear(); state.lastButtonAt = 0; $('last').textContent = '아직 신호 없음'; render(); });
+  render();
+  listDevices();
+})();
+</script>
+</body>
+</html>
