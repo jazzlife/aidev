@@ -52,7 +52,7 @@ export function PermissionRulesSection() {
 /**
  * Used by the settings screen: the permission mode every new chat starts in, per engine (2026-10-07 —
  * "매 채팅때마다 새로 설정"). Stored with the engine's permission settings (server-synced, shared with
- * the workbench): Claude and OpenCode `defaultPermissionMode`, Codex `permissionMode`.
+ * the workbench): Claude and Gemini `defaultPermissionMode`, Codex `permissionMode`.
  */
 export function DefaultPermissionSection() {
   // re-read when the preferences change (here, in the workbench, or from the server)
@@ -60,7 +60,7 @@ export function DefaultPermissionSection() {
   useEffect(() => subscribeToUserPreferences(() => setTick((n) => n + 1)), []);
   const choose = (engine: AidevEngine, mode: string) => {
     if (engine === 'claude') writeUserPreference('claudePermissions', { ...getClaudeSettings(), defaultPermissionMode: mode || null });
-    else if (engine === 'opencode') writeUserPreference('opencodePermissions', { ...readUserPreference<Record<string, unknown>>('opencodePermissions', {}), defaultPermissionMode: mode || null });
+    else if (engine === 'gemini') writeUserPreference('geminiPermissions', { ...readUserPreference<Record<string, unknown>>('geminiPermissions', {}), defaultPermissionMode: mode || null });
     else writeUserPreference('codexPermissions', { ...readUserPreference<Record<string, unknown>>('codexPermissions', {}), permissionMode: mode || 'default' });
     setTick((n) => n + 1);
   };

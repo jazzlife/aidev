@@ -88,11 +88,11 @@ function QuestionForm({ request, onDecide }: { request: PendingPermissionRequest
 
 /**
  * Used by ChatScreen: what the agent waits on, as a sheet — a question to answer (AskUserQuestion), a plan to approve
- * (ExitPlanMode) or a tool to allow, deny or always allow (Claude: the rule is saved to the server-synced allow-list the
- * workbench uses too).
+ * (ExitPlanMode) or a tool to allow, deny or always allow (Claude and Gemini: the rule is saved to the engine's server-synced
+ * allow-list the workbench uses too).
  */
 export function PermissionSheet({ request, provider, onDecide, onAlwaysAllow, onLater }: PermissionSheetProps) {
-  const entry = useMemo(() => (request && provider === 'claude' ? buildClaudeToolPermissionEntry(request.toolName, request.input) : null), [provider, request]);
+  const entry = useMemo(() => (request && (provider === 'claude' || provider === 'gemini') ? buildClaudeToolPermissionEntry(request.toolName, request.input) : null), [provider, request]);
   if (!request) return null;
   const tool = request.toolName;
   if (tool === 'AskUserQuestion') {

@@ -159,6 +159,8 @@ export const agentDesignerService = {
     const prompt = buildDesignRequest(input);
     // OpenCode designs under its plan agent: project reads and web fetches, no edits
     const text = input.engine === 'opencode' ? await askOpenCodeSideTurn({ label: 'design', instructions: input.prompt, prompt, cwd, model: input.model, effort: null, access: 'read', timeoutMs: HARD_TIMEOUT_MS })
+      // Gemini designs read-only too (reads, searches and web fetches); lazy: providers imports this module's barrel
+      : input.engine === 'gemini' ? await (await import('@/modules/providers/index.js')).askGeminiSideTurn({ label: 'design', instructions: input.prompt, prompt, cwd, model: input.model, effort: 'high', access: 'read', timeoutMs: HARD_TIMEOUT_MS })
       : input.engine === 'codex' ? await askCodex(input, prompt, cwd) : await askClaude(input, prompt, cwd);
     const draft = parseAgentDraft(text);
     // no block: the architect found the catalog sufficient (its step 1) or ran out of turns — the gateway logs the note

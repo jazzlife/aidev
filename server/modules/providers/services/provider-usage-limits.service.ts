@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import type { LLMProvider, ProviderUsageLimitsSnapshot, ProviderUsageWindow } from '@/shared/types.js';
 import { isModelScopedUsageLimit } from '@/shared/utils.js';
 
@@ -46,13 +47,23 @@ const CLAUDE_HEADER_WINDOWS: Record<string, string> = { '5h': 'five_hour', '7d':
  */
 const CLAUDE_ACCOUNT_WINDOWS = new Set(Object.values(CLAUDE_HEADER_WINDOWS));
 
+/**
+ * Gemini (Antigravity CLI) reports the account's quota with `agy usage --json`: groups of models sharing a bucket with
+ * `remaining_fraction` and `reset_time` (measured on agy 1.5.25: one weekly bucket for the Gemini models). Asked at most
+ * once a minute, when a drawer polls.
+ */
+const GEMINI_USAGE_CACHE_MS = 60_000;
+/** agy's bucket windows → the drawers' window kinds. */
+const GEMINI_WINDOWS: Record<string, string> = { weekly: 'seven_day', '5h': 'five_hour', five_hour: 'five_hour', hourly: 'five_hour' };
+
 /** The engines the drawers show; only the signed-in ones are reported (2026-10-13). */
-const USAGE_ENGINES: LLMProvider[] = ['claude', 'codex', 'opencode'];
+const USAGE_ENGINES: LLMProvider[] = ['claude', 'codex', 'opencode', 'gemini'];
 const SIGNED_IN_CACHE_MS = 60_000;
 
 let store: Store | null = null;
 let codexFetchedAt = 0;
 let claudeFetchedAt = 0;
+let geminiFetchedAt = 0;
 let signedIn: Set<LLMProvider> | null = null;
 let signedInAt = 0;
 /** Signed-in engines whose last live account read failed on the credential or the network (not persisted). */
@@ -190,6 +201,48 @@ async function refreshClaudeUsage(): Promise<boolean | null> {
   return true;
 }
 
+/**
+ * `agy usage --json`'s buckets as windows: used = 1 − remaining_fraction, blocked at nothing left. Exported for the test.
+ */
+export function geminiUsageWindows(output: string): ProviderUsageWindow[] | null {
+  let parsed: { command?: { data?: { groups?: Array<{ buckets?: Array<{ window?: unknown; remaining_fraction?: unknown; reset_time?: unknown }> }> } } };
+  try {
+    parsed = JSON.parse(output) as typeof parsed;
+  } catch {
+    return null;
+  }
+  const groups = parsed.command?.data?.groups;
+  if (!Array.isArray(groups)) return null;
+  let windows: ProviderUsageWindow[] = [];
+  for (const bucket of groups.flatMap((group) => (Array.isArray(group.buckets) ? group.buckets : []))) {
+    const remaining = Number(bucket.remaining_fraction);
+    if (!Number.isFinite(remaining)) continue;
+    const type = GEMINI_WINDOWS[String(bucket.window)] ?? 'seven_day';
+    const resetsAt = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+    const utilization = Math.max(0, Math.min(1, 1 - remaining));
+    const existing = windows.find((window) => window.type === type);
+    // several groups can share a window kind: the most used one is the one that refuses first
+    if (existing && (existing.utilization ?? 0) >= utilization) continue;
+    windows = upsertWindow(windows, { type, utilization, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, blocked: remaining <= 0 });
+  }
+  return windows;
+}
+
+/** Replaces the Gemini picture with the account's quota; answers the connection (null when agy cannot tell). */
+async function refreshGeminiUsage(now: number): Promise<boolean | null> {
+  const result = await runAgy(['usage', '--json'], 20_000);
+  if (result.code !== 0) {
+    return /sign in|log ?in|unauthenticated/i.test(`${result.stdout}${result.stderr}`) ? false : null;
+  }
+  const windows = geminiUsageWindows(result.stdout);
+  if (!windows) return null;
+  const blocked = windows.filter((window) => window.blocked);
+  const resets = blocked.map((window) => window.resetsAt).filter((at): at is number => at !== null);
+  load().gemini = { provider: 'gemini', observedAt: now, windows, blockedUntil: blocked.length ? (resets.length ? Math.min(...resets) : 0) : null };
+  save();
+  return true;
+}
+
 function current(provider: LLMProvider): ProviderUsageLimitsSnapshot {
   return load()[provider] ?? { provider, observedAt: 0, windows: [], blockedUntil: null };
 }
@@ -285,7 +338,7 @@ export const providerUsageLimitsService = {
    */
   async snapshotLive(isSignedIn: (provider: LLMProvider) => Promise<boolean | null>, now = Date.now(), refresh = false): Promise<Partial<Record<LLMProvider, ProviderUsageLimitsSnapshot>>> {
     // `refresh`: a sign-in just changed (the apps say so) — ask about the sign-ins and Codex's account now
-    if (refresh) { signedInAt = 0; codexFetchedAt = 0; claudeFetchedAt = 0; }
+    if (refresh) { signedInAt = 0; codexFetchedAt = 0; claudeFetchedAt = 0; geminiFetchedAt = 0; }
     if (!signedIn || now - signedInAt >= SIGNED_IN_CACHE_MS) {
       const previous = signedIn;
       const next = new Set<LLMProvider>();
@@ -309,6 +362,10 @@ export const providerUsageLimitsService = {
       claudeFetchedAt = now;
       await track('claude', refreshClaudeUsage);
     }
+    if (signedIn.has('gemini') && now - geminiFetchedAt >= GEMINI_USAGE_CACHE_MS) {
+      geminiFetchedAt = now;
+      await track('gemini', () => refreshGeminiUsage(now));
+    }
     const all = providerUsageLimitsService.snapshot(now);
     const out: Partial<Record<LLMProvider, ProviderUsageLimitsSnapshot>> = {};
     for (const provider of signedIn) {
@@ -328,6 +385,7 @@ export const providerUsageLimitsService = {
     signedInAt = 0;
     codexFetchedAt = 0;
     claudeFetchedAt = 0;
+    geminiFetchedAt = 0;
     if (!load()[provider]) return;
     delete load()[provider];
     save();
@@ -338,6 +396,7 @@ export const providerUsageLimitsService = {
     store = {};
     codexFetchedAt = 0;
     claudeFetchedAt = 0;
+    geminiFetchedAt = 0;
     signedIn = null;
     signedInAt = 0;
     disconnected.clear();

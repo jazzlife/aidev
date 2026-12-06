@@ -3,6 +3,7 @@ import { EFFORT_LABEL } from '@/modules/aidev-router/hooks/useEffortCap';
 import { MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
 import { moveInOrder, SCORE_INDEX_LABEL, stepLabel, useProviderPolicy } from '@/modules/aidev-router/hooks/useProviderPolicy';
 import { ENGINE_LABELS } from '@/shared/constants';
+import { isAidevEngine } from '@/shared/utils';
 
 const modelName = (model: string) => MODEL_LABEL[model] ?? model;
 const selectClass = 'h-8 rounded border border-border bg-background px-2 text-xs';
@@ -35,7 +36,7 @@ function OrderEditor({ label, hint, autoLabel, order, engines, disabled, onChang
 
 /** One provider's range: the tier table, or the split over its model and effort floors/ceilings, with the D0..D4 preview. */
 function ProviderCard({ engine, entry, disabled, onChange }: { engine: Engine; entry: ProviderPolicyEntry; disabled: boolean; onChange: (patch: Omit<Parameters<ReturnType<typeof useProviderPolicy>['setProvider']>[0], 'engine'>) => void }) {
-  // A provider with a tier table (Claude, Codex) runs the table until the user sets a range. One without (OpenCode)
+  // A provider with a tier table (Claude, Codex) runs the table until the user sets a range. One without (Gemini)
   // always runs the split — over the model it starts on until the user sets a ladder of its own models.
   const hasTable = entry.tier_table !== false;
   const split = hasTable ? entry.mode === 'split' : Boolean(entry.own_ladder);
@@ -69,7 +70,7 @@ function ProviderCard({ engine, entry, disabled, onChange }: { engine: Engine; e
                 <button type="button" className={smallButton} disabled={disabled || index === ladder.length - 1} aria-label={`${model} 강하게`} onClick={() => setLadder(ladder.map((m, i) => (i === index + 1 ? model : i === index ? ladder[index + 1] : m)))}>↓</button>
               </div>
             ))}
-            {/* OpenCode lists every model its sign-ins reach: the unused ones scroll */}
+            {/* a provider without a table lists every model its sign-in reaches: the unused ones scroll */}
             <div className={hasTable ? 'flex flex-col gap-1' : 'flex max-h-40 flex-col gap-1 overflow-y-auto'}>
               {excluded.map((model) => (
                 <div key={model} className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -106,7 +107,7 @@ function ProviderCard({ engine, entry, disabled, onChange }: { engine: Engine; e
           </div>
         </>
       ) : !hasTable && !ladder.length ? (
-        <div className="mt-2 text-xs text-muted-foreground">OpenCode에 로그인하면 쓸 수 있는 모델이 여기에 나타납니다. 그 전에는 OpenCode가 스스로 고른 모델로 실행합니다.</div>
+        <div className="mt-2 text-xs text-muted-foreground">{ENGINE_LABELS[engine] ?? engine}에 로그인하면 쓸 수 있는 모델이 여기에 나타납니다. 그 전에는 {ENGINE_LABELS[engine] ?? engine}가 스스로 고른 모델로 실행합니다.</div>
       ) : (
         <div className="mt-2 grid grid-cols-2 gap-2">
           {hasTable ? (
@@ -156,8 +157,8 @@ function ProviderCard({ engine, entry, disabled, onChange }: { engine: Engine; e
 export function ProviderPolicySettings() {
   const policy = useProviderPolicy();
   const view = policy.view;
-  // the orders offer the providers this account routes to (OpenCode once an administrator enabled it)
-  const engines = view ? (Object.keys(view.providers) as Engine[]).filter((engine) => view.providers[engine]?.allowed !== false) : [];
+  // the orders offer the offered providers this account routes to (not OpenCode, which the apps no longer show)
+  const engines = view ? (Object.keys(view.providers) as Engine[]).filter((engine) => isAidevEngine(engine) && view.providers[engine]?.allowed !== false) : [];
   return (
     <section className="rounded-lg border border-border p-3 text-sm" data-testid="provider-policy">
       <div className="font-medium">공급자 정책</div>
@@ -165,9 +166,9 @@ export function ProviderPolicySettings() {
       {!view ? <div className="mt-2 text-xs text-muted-foreground">{policy.error ?? '불러오는 중…'}</div> : (
         <>
           <OrderEditor label="작업 우선순위" hint="새 채팅과 작업을 맡을 공급자 순서입니다. 채팅에서 엔진을 직접 고정한 경우만 예외입니다." autoLabel="자동 (작업 종류별 학습 가중치)"
-            order={view.work_priority} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setWorkPriority(order); }} />
+            order={view.work_priority.filter(isAidevEngine)} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setWorkPriority(order); }} />
           <OrderEditor label="검증 우선순위" hint="끝난 작업(D2 이상)을 독립 검증할 공급자 순서입니다." autoLabel="자동 (작업자와 다른 공급자 우선)"
-            order={view.verify_priority} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setVerifyPriority(order); }} />
+            order={view.verify_priority.filter(isAidevEngine)} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setVerifyPriority(order); }} />
           <label className="mt-3 flex items-center gap-2 text-xs">
             <span className="font-medium">분할 기준 점수</span>
             <select className={selectClass} disabled={policy.saving} value={view.score_index} aria-label="분할 기준 점수" onChange={(event) => { void policy.setScoreIndex(event.target.value as ScoreIndex); }}>

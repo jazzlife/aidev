@@ -24,6 +24,7 @@ const FALLBACK_MODES: Record<string, PermissionMode[]> = {
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  gemini: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
 export const MODE_LABELS: Record<string, { label: string; short: string; description: string }> = {

@@ -368,6 +368,9 @@
       },
       "opencode": {
         "description": "OpenCode CLI assistant"
+      },
+      "gemini": {
+        "description": "Google Gemini (Antigravity CLI) on your Google AI subscription"
       }
     },
     "connectionStatus": "Connection Status",
@@ -465,7 +468,7 @@
     },
     "defaultMode": {
       "label": "Default permission mode for new chats",
-      "description": "Every new Claude chat starts in this mode. A mode picked inside a chat stays with that chat. Shared with the mobile app.",
+      "description": "Every new {{agent}} chat starts in this mode. A mode picked inside a chat stays with that chat. Shared with the mobile app.",
       "providerDefault": "Engine default (ask for every tool)"
     },
     "modes": {
@@ -482,7 +485,8 @@
       "claude": "Model Context Protocol servers provide additional tools and data sources to Claude",
       "cursor": "Model Context Protocol servers provide additional tools and data sources to Cursor",
       "codex": "Model Context Protocol servers provide additional tools and data sources to Codex",
-      "opencode": "Model Context Protocol servers provide additional tools and data sources to OpenCode"
+      "opencode": "Model Context Protocol servers provide additional tools and data sources to OpenCode",
+      "gemini": "Model Context Protocol servers provide additional tools and data sources to Gemini"
     },
     "addButton": "Add MCP Server",
     "empty": "No MCP servers configured",
@@ -767,9 +771,9 @@
     "menuLabel": "Add MCP Server",
     "globalButtonLabel": "Add Global MCP Server",
     "providerButtonLabel": "Add {{provider}} MCP Server",
-    "globalAddDescription": "Add Global MCP Server writes one common stdio or HTTP server to Claude, Cursor, Codex, and OpenCode.",
+    "globalAddDescription": "Add Global MCP Server writes one common stdio or HTTP server to Claude, Codex, Gemini, Cursor, and OpenCode.",
     "providerAddDescription": "{{button}} only changes {{provider}}.",
-    "globalModalDescription": "Adds this MCP server to every provider: Claude, Cursor, Codex, and OpenCode. Only stdio and HTTP transports are supported because the same config must work across all providers.",
+    "globalModalDescription": "Adds this MCP server to every provider: Claude, Codex, Gemini, Cursor, and OpenCode. Only stdio and HTTP transports are supported because the same config must work across all providers.",
     "refreshingScopes": "Refreshing project scopes...",
     "loadingServers": "Loading MCP servers...",
     "configCwd": "Cwd",

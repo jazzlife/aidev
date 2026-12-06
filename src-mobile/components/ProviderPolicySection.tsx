@@ -1,5 +1,6 @@
 import { EFFORT_LABEL, MODEL_LABEL, moveInOrder, SCORE_INDEX_LABEL, stepLabel, useProviderPolicy, type Engine, type ProviderPolicyEntry, type ProviderPolicyPatch, type ScoreIndex } from '@/modules/aidev-router';
 import { ENGINE_LABELS } from '@/shared/constants';
+import { isAidevEngine } from '@/shared/utils';
 
 const modelName = (model: string) => MODEL_LABEL[model] ?? model;
 const selectClass = 'h-9 rounded-lg border border-line bg-elevated px-2 text-[14px]';
@@ -29,7 +30,7 @@ function OrderRows({ title, hint, autoLabel, order, engines, disabled, onChange 
 
 /** One provider: tier table (floor + effort ceiling) or its range (ladder, model and effort floors/ceilings), with D0..D4. */
 function ProviderRows({ engine, entry, disabled, onChange }: { engine: Engine; entry: ProviderPolicyEntry; disabled: boolean; onChange: (patch: Omit<ProviderPolicyPatch, 'engine'>) => void }) {
-  // a provider without a tier table (OpenCode) always runs the split: over the model it starts on until a ladder is set
+  // a provider without a tier table (Gemini) always runs the split: over the model it starts on until a ladder is set
   const hasTable = entry.tier_table !== false;
   const split = hasTable ? entry.mode === 'split' : Boolean(entry.own_ladder);
   const ladder = entry.ladder ?? (hasTable ? entry.catalog.map((m) => m.model) : []);
@@ -60,7 +61,7 @@ function ProviderRows({ engine, entry, disabled, onChange }: { engine: Engine; e
           {excluded.map((model) => <button key={model} type="button" className={chip} disabled={disabled} onClick={() => setLadder([...ladder, model])}>+ {modelName(model)}</button>)}
         </div>
       ) : null}
-      {!hasTable && !ladder.length ? <div className="mt-2 text-[12px] text-muted">OpenCode에 로그인하면 쓸 수 있는 모델이 여기에 나타납니다.</div> : null}
+      {!hasTable && !ladder.length ? <div className="mt-2 text-[12px] text-muted">{ENGINE_LABELS[engine] ?? engine}에 로그인하면 쓸 수 있는 모델이 여기에 나타납니다.</div> : null}
       <div className="mt-2 grid grid-cols-2 gap-2">
         {split || hasTable ? (
           <label className="flex flex-col gap-1"><span className="text-[12px] text-muted">모델 하한</span>
@@ -108,13 +109,13 @@ export function ProviderPolicySection() {
   const policy = useProviderPolicy();
   const view = policy.view;
   if (!view) return <div className="rounded-xl2 border border-line bg-surface px-4 py-3 text-[14px] text-muted">{policy.error ?? '불러오는 중…'}</div>;
-  // the providers this account routes to (OpenCode once an administrator enabled it)
-  const engines = (Object.keys(view.providers) as Engine[]).filter((engine) => view.providers[engine]?.allowed !== false);
+  // the providers this account routes to, among those the app offers (OpenCode is no longer shown)
+  const engines = (Object.keys(view.providers) as Engine[]).filter((engine) => isAidevEngine(engine) && view.providers[engine]?.allowed !== false);
   return (
     <div data-testid="provider-policy">
       <div className="rounded-xl2 border border-line bg-surface divide-y divide-line">
-        <OrderRows title="작업 우선순위" hint="한도에 걸렸을 때만 다음 순위로 넘어가고, 풀리면 되돌아옵니다." autoLabel="자동 (학습 가중치)" order={view.work_priority} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setWorkPriority(order); }} />
-        <OrderRows title="검증 우선순위" hint="끝난 작업(D2 이상)을 검증할 공급자 순서입니다." autoLabel="자동 (작업자와 다른 공급자)" order={view.verify_priority} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setVerifyPriority(order); }} />
+        <OrderRows title="작업 우선순위" hint="한도에 걸렸을 때만 다음 순위로 넘어가고, 풀리면 되돌아옵니다." autoLabel="자동 (학습 가중치)" order={view.work_priority.filter(isAidevEngine)} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setWorkPriority(order); }} />
+        <OrderRows title="검증 우선순위" hint="끝난 작업(D2 이상)을 검증할 공급자 순서입니다." autoLabel="자동 (작업자와 다른 공급자)" order={view.verify_priority.filter(isAidevEngine)} engines={engines} disabled={policy.saving} onChange={(order) => { void policy.setVerifyPriority(order); }} />
         <label className="px-4 py-3 flex items-center gap-3">
           <span className="flex-1 text-[15px]">분할 기준 점수</span>
           <select className={selectClass} disabled={policy.saving} value={view.score_index} aria-label="분할 기준 점수" onChange={(event) => { void policy.setScoreIndex(event.target.value as ScoreIndex); }}>

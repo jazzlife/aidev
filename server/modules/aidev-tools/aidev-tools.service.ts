@@ -255,7 +255,7 @@ export type AidevTurnOptions = {
   };
   lessons: string[];
   knowledgeDigest: string | null;
-  engine: 'claude' | 'codex' | 'opencode' | null;
+  engine: 'claude' | 'codex' | 'opencode' | 'gemini' | null;
   model: string | null;
   effort: string | null;
   target: { id: number; name: string; platform: string | null; tags: string[]; capabilities: unknown } | null;
@@ -321,7 +321,7 @@ export function sanitizeAidevOptions(raw: unknown): AidevTurnOptions | null {
     },
     lessons: (strings(value.lessons, 20) ?? []).map((lesson) => lesson.slice(0, 2000)),
     knowledgeDigest: clip(value.knowledgeDigest, 32000),
-    engine: value.engine === 'claude' || value.engine === 'codex' || value.engine === 'opencode' ? value.engine : null,
+    engine: value.engine === 'claude' || value.engine === 'codex' || value.engine === 'opencode' || value.engine === 'gemini' ? value.engine : null,
     model: clip(value.model, 80) && MODEL_RE.test(String(value.model)) ? String(value.model) : null,
     effort: clip(value.effort, 20),
     target: target && typeof target.id === 'number' && typeof target.name === 'string'

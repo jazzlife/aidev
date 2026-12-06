@@ -6,9 +6,14 @@ import { EFFORT_ORDER, MODEL_CATALOG, UNMEASURED_LEVEL, effortRank, estimateScor
  * not account identity lives here. Only the gateway process writes; runtimes and runners
  * go through the gateway API. Migrations are idempotent: re-running on an existing DB is a no-op.
  */
-export type Engine = 'claude' | 'codex' | 'opencode';
-/** Every engine routing knows, in the order used when nothing else decides (2026-10-13: OpenCode is the third). */
-export const ENGINES: Engine[] = ['claude', 'codex', 'opencode'];
+export type Engine = 'claude' | 'codex' | 'gemini' | 'opencode';
+/**
+ * Every engine routing knows, in the order used when nothing else decides. 2026-12-06: Gemini (the Antigravity CLI,
+ * a Google subscription sign-in) takes OpenCode's place in the apps; OpenCode stays here, off unless an administrator names it.
+ */
+export const ENGINES: Engine[] = ['claude', 'codex', 'gemini', 'opencode'];
+/** The engines an account routes to when nothing else is set (a new account, an empty column). */
+export const DEFAULT_ENGINES: Engine[] = ['claude', 'codex', 'gemini'];
 export const TASK_KINDS = ['bulk_read', 'implement', 'debug', 'refactor', 'design', 'ops', 'explain'] as const;
 export type TaskKind = typeof TASK_KINDS[number];
 
@@ -20,17 +25,19 @@ export type KnowledgeRow = { id: number; agent_id: number; title: string; body: 
 /** Reasoning-effort levels each engine accepts, weakest first (the runtime model catalogs; Claude's
  * 'ultracode' is a session mode, not a level). The user's ceiling is one of these. */
 export const EFFORT_LADDER: Record<Engine, string[]> = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  // Gemini's thinking levels (agy's `<model>-<level>` ids)
+  gemini: ['low', 'medium', 'high', 'xhigh'],
   // OpenCode's variants differ per model (GLM: low, high, max): every level a model of its may offer
   opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] };
-export const DEFAULT_EFFORT_CAP: Record<Engine, string> = { claude: 'xhigh', codex: 'xhigh', opencode: 'xhigh' };
+export const DEFAULT_EFFORT_CAP: Record<Engine, string> = { claude: 'xhigh', codex: 'xhigh', gemini: 'xhigh', opencode: 'xhigh' };
 /**
  * The models each engine's tier ladder runs on, weakest first — the same names as TIER_TABLE in
  * routing.ts (D0..D4; sonnet serves D1 and D2). A model floor (account or chat) is one of these:
  * routing never runs below it, whatever depth Laya scored (2026-10-07 — "high-level work landed on sonnet").
  */
 export const MODEL_LADDER: Record<Engine, string[]> = { claude: ['haiku', 'sonnet', 'opus', 'best'], codex: ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra'],
-  // OpenCode has no fixed ladder: its models are the account's own (store.catalog), checked when a floor is set
-  opencode: [] };
+  // Gemini and OpenCode have no fixed ladder: their models are the account's own (store.catalog), checked when a floor is set
+  gemini: [], opencode: [] };
 /** Whether a stored model name can be one of the engine's (an engine without a fixed ladder: any name). */
 const onLadder = (engine: Engine, model: unknown): model is string => typeof model === 'string' && model.length > 0 && model.length <= 100 && (!MODEL_LADDER[engine].length || MODEL_LADDER[engine].includes(model));
 const cleanFloor = (floor: Partial<Record<Engine, string>>) => Object.fromEntries(ENGINES.filter((e) => onLadder(e, floor[e])).map((e) => [e, floor[e]!])) as Partial<Record<Engine, string>>;
@@ -176,6 +183,20 @@ export function migrateAidev(db: Database.Database) {
       db.prepare("INSERT INTO app_kv(k,v) VALUES('targets.policy-full', ?)").run(String(Date.now()));
     })();
   }
+  // 2026-12-06 (user decision): Gemini takes OpenCode's place — every account gets Gemini once and loses OpenCode,
+  // which the apps no longer show (a route to it could not be followed there). Gemini is routed to only after the user
+  // signs in (the engine probe); an administrator can still change either per account (manage-users `engines`).
+  if (!db.prepare("SELECT 1 FROM app_kv WHERE k='engines.gemini-on'").get()) {
+    const update = db.prepare('UPDATE accounts SET engines=? WHERE id=?');
+    db.transaction(() => {
+      for (const row of db.prepare('SELECT id, engines FROM accounts').all() as Array<{ id: number; engines: string }>) {
+        const kept = row.engines.split(',').map((s) => s.trim()).filter((s) => s && s !== 'opencode' && s !== 'gemini');
+        update.run([...kept, 'gemini'].join(','), row.id);
+      }
+      db.prepare("UPDATE accounts SET default_engine=NULL WHERE default_engine='opencode'").run();
+      db.prepare("INSERT INTO app_kv(k,v) VALUES('engines.gemini-on', ?)").run(String(Date.now()));
+    })();
+  }
   // Lesson verification loop (§3.8 / E-02): which lessons each routed command carried, and how
   // the runs that carried them ended.
   addColumn(db, 'runs', 'next_action', 'TEXT');   // E-03: what the gateway proposed after this run failed (JSON)
@@ -230,7 +251,7 @@ export function migrateAidev(db: Database.Database) {
     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, domain TEXT NOT NULL, depth INTEGER NOT NULL, engine TEXT NOT NULL,
     from_level INTEGER, to_level INTEGER, from_model TEXT, to_model TEXT, success_n INTEGER, fail_n INTEGER, reason TEXT NOT NULL, actor TEXT NOT NULL);`);
   // engine_weights seed: bulk reading/analysis prefers Codex, everything else neutral (§0 decisions)
-  // (per engine and kind, so an engine added later — OpenCode — gets its neutral rows on existing databases too)
+  // (per engine and kind, so an engine added later — OpenCode, Gemini — gets its neutral rows on existing databases too)
   const seedWeight = db.prepare('INSERT OR IGNORE INTO engine_weights(task_kind, engine, weight) VALUES(?,?,?)');
   db.transaction(() => {
     for (const kind of TASK_KINDS) for (const engine of ENGINES) seedWeight.run(kind, engine, kind === 'bulk_read' ? (engine === 'codex' ? 0.7 : engine === 'claude' ? 0.3 : 0.5) : 0.5);
@@ -326,8 +347,8 @@ export function aidevMethods(db: Database.Database) {
     accountEngines(userId: number): { engines: Engine[]; defaultEngine: Engine | null; role: string } {
       const row = db.prepare('SELECT engines, default_engine, role FROM accounts WHERE id=?').get(userId) as { engines: string; default_engine: string | null; role: string } | undefined;
       const engines = (row?.engines ?? '').split(',').map((s) => s.trim()).filter((s): s is Engine => ENGINES.includes(s as Engine));
-      // nothing usable in the column: the column's own default — OpenCode is on only where an administrator named it
-      return { engines: engines.length ? engines : ['claude', 'codex'], defaultEngine: (row?.default_engine as Engine | null) ?? null, role: row?.role ?? 'user' };
+      // nothing usable in the column: the default — OpenCode is on only where an administrator named it
+      return { engines: engines.length ? engines : DEFAULT_ENGINES, defaultEngine: (row?.default_engine as Engine | null) ?? null, role: row?.role ?? 'user' };
     },
     setAccountEngines(username: string, engines: Engine[]) {
       const list = engines.filter((e) => ENGINES.includes(e));

@@ -16,3 +16,8 @@ export { providerUsageLimitsService } from './services/provider-usage-limits.ser
 
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
+
+// askGeminiSideTurn: used by the aidev-tools services (verify, curate, design, knowledge) to run the platform's own turns on Gemini.
+export { askGeminiSideTurn } from './list/gemini/gemini-side-turn.js';
+// isGeminiUsageLimit: used by the aidev-tools services to tell a Gemini usage-limit refusal from other failures.
+export { isGeminiUsageLimit } from './list/gemini/gemini-runtime.provider.js';

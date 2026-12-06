@@ -18,7 +18,7 @@ import { openCodeLoginService } from '@/modules/aidev-tools/opencode-login.servi
  */
 const router = express.Router();
 
-const SIDE_ENGINES: readonly AidevSideEngine[] = ['claude', 'codex', 'opencode'];
+const SIDE_ENGINES: readonly AidevSideEngine[] = ['claude', 'codex', 'gemini', 'opencode'];
 /** The specialist judge answers in seconds on a long-lived Claude/Codex turn; OpenCode has no such transport (§9 Q4). */
 const JUDGE_ENGINES = ['claude', 'codex'] as const;
 const isSideEngine = (value: unknown): value is AidevSideEngine => SIDE_ENGINES.includes(value as AidevSideEngine);

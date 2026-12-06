@@ -116,18 +116,18 @@ export const FILE_STATUS_GROUPS: GitStatusGroupEntry[] = [
 
 /**
  * The providers the user can pick, sign in to and configure, in display order — every picker, the settings tabs and
- * the onboarding cards list these. Cursor is left out (hidden 2026-10-13); its old sessions still render through the
- * `LLMProvider` label maps.
+ * the onboarding cards list these. Cursor (hidden 2026-10-13) and OpenCode (replaced by Gemini 2026-12-06) are left
+ * out; their old sessions still render through the `LLMProvider` label maps.
  */
-export const AIDEV_ENGINES: readonly AidevEngine[] = ['claude', 'codex', 'opencode'];
+export const AIDEV_ENGINES: readonly AidevEngine[] = ['claude', 'codex', 'gemini'];
 
-/** Display name of each offered provider (chips, notes, hand-off cards). */
-export const ENGINE_LABELS: Record<AidevEngine, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
+/** Display name of each routed provider (chips, notes, hand-off cards); OpenCode's stays for its old sessions. */
+export const ENGINE_LABELS: Record<AidevEngine, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
 /**
  * Window event: a provider's sign-in or this account's providers changed, so the model lists the composer loaded at
- * start are out of date (a new OpenCode key brings its models). Sent by the OpenCode login and the provider switch
- * in the settings; the chat's provider state reloads its lists on it.
+ * start are out of date (a new sign-in brings its models). Sent by the provider logins and the provider switch in
+ * the settings; the chat's provider state reloads its lists on it.
  */
 export const PROVIDER_MODELS_CHANGED_EVENT = 'nadovibe:provider-models-changed';
 
@@ -141,6 +141,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   opencode: 'OpenCode',
+  gemini: 'Gemini',
 };
 
 /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
@@ -149,6 +150,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
   cursor: ['user', 'project'],
   codex: ['user', 'project'],
   opencode: ['user', 'project'],
+  gemini: ['user', 'project'],
 };
 
 /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
@@ -157,6 +159,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
   cursor: ['stdio', 'http'],
   codex: ['stdio', 'http'],
   opencode: ['stdio', 'http'],
+  gemini: ['stdio', 'http'],
 };
 
 /** Transports offered when configuring a global (provider-agnostic) MCP server. */
@@ -168,6 +171,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
   cursor: false,
   codex: true,
   opencode: false,
+  gemini: false,
 };
 
 // ---------------------------
@@ -238,4 +242,5 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
   cursor: 'cursorPermissions',
   codex: 'codexPermissions',
   opencode: 'opencodePermissions',
+  gemini: 'geminiPermissions',
 };

@@ -46,7 +46,7 @@ function EngineUsage({ view, compact, now }: { view: UsageLimitView; compact: bo
         {view.windows.length > 0 && !blocked && view.observedAt && now - view.observedAt > STALE_AFTER_MS ? (
           <span className={`ml-auto ${small} ${palette.muted}`} data-testid={`usage-age-${view.engine}`}>{formatObservedAt(view.observedAt, now)} 기준</span>
         ) : null}
-        {/* no figures (OpenCode reports only a refusal; Claude before its first read): no limit is known to hold */}
+        {/* no figures (Claude before its first read, a refusal without windows): no limit is known to hold */}
         {!view.windows.length || blocked ? (
           <span className={`ml-auto ${small} ${palette.muted}`}>
             {!blocked ? '한도 여유' : `한도 도달 · ${view.blockedUntil ? `해제까지 ${formatTimeLeft(view.blockedUntil, now)}` : '해제 시각 미정'}`}

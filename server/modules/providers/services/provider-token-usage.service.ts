@@ -400,6 +400,19 @@ export function createProviderTokenUsageService(
         };
       }
 
+      if (session.provider === 'gemini') {
+        // agy stores conversations as protobuf; the replay the history reader already does reports the context use
+        const { readGeminiTokenUsage } = await import('@/modules/providers/list/gemini/gemini-sessions.provider.js');
+        const usage = await readGeminiTokenUsage(sessionId, providerSessionId, session.project_path ?? undefined);
+        return {
+          used: usage?.used ?? 0,
+          ...(usage ? { total: usage.total } : {}),
+          inputTokens: 0,
+          outputTokens: 0,
+          breakdown: { input: 0, output: 0 },
+        };
+      }
+
       if (session.provider === 'opencode') {
         const databasePath = dependencies.getOpenCodeDatabasePath();
         if (!dependencies.fileExists(databasePath)) {

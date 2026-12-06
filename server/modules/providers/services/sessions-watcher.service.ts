@@ -10,7 +10,7 @@ import type { LLMProvider } from '@/shared/types.js';
 
 type WatcherEventType = 'add' | 'change';
 
-const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> = [
+const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string; depth?: number }> = [
   {
     provider: 'claude',
     rootPath: path.join(os.homedir(), '.claude', 'projects'),
@@ -26,6 +26,13 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
   {
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
+  },
+  {
+    // Gemini (Antigravity CLI) indexes every conversation in one sqlite file at the top of its data folder;
+    // the folder also holds logs and caches that change constantly, so only its top level is polled.
+    provider: 'gemini',
+    rootPath: path.join(os.homedir(), '.gemini', 'antigravity-cli'),
+    depth: 0,
   },
 ];
 
@@ -69,6 +76,11 @@ let watcherRescheduleAfterRefresh = false;
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
   if (provider === 'opencode') {
     return path.basename(filePath) === 'opencode.db';
+  }
+
+  if (provider === 'gemini') {
+    // sqlite in WAL mode writes to the -wal file until a checkpoint, so either file changing means new rows
+    return /^conversation_summaries\.db(-wal)?$/.test(path.basename(filePath));
   }
 
   return filePath.endsWith('.jsonl');
@@ -204,7 +216,7 @@ export async function initializeSessionsWatcher(): Promise<void> {
     failures: initialSync.failures,
   });
 
-  for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
+  for (const { provider, rootPath, depth = 6 } of PROVIDER_WATCH_PATHS) {
     try {
       await fsPromises.mkdir(rootPath, { recursive: true });
 
@@ -213,7 +225,7 @@ export async function initializeSessionsWatcher(): Promise<void> {
         persistent: true,
         ignoreInitial: true,
         followSymlinks: false,
-        depth: 6,
+        depth,
         usePolling: true,
         interval: 6_000,
         binaryInterval: 6_000,

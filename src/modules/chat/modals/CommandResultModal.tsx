@@ -57,6 +57,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   cursor: 'Cursor',
   codex: 'Codex',
   opencode: 'OpenCode',
+  gemini: 'Gemini',
 };
 
 const FALLBACK_COMMANDS: CommandEntry[] = [

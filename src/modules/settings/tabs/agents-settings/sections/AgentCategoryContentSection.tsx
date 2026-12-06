@@ -15,6 +15,8 @@ type AgentCategoryContentSectionProps = {
   onCursorPermissionsChange: (value: CursorPermissionsState) => void;
   codexPermissionMode: CodexPermissionMode;
   onCodexPermissionModeChange: (value: CodexPermissionMode) => void;
+  geminiPermissions: ClaudePermissionsState;
+  onGeminiPermissionsChange: (value: ClaudePermissionsState) => void;
   projects: AgentSettingsProject[];
 };
 
@@ -29,6 +31,8 @@ export default function AgentCategoryContentSection({
   onCursorPermissionsChange,
   codexPermissionMode,
   onCodexPermissionModeChange,
+  geminiPermissions,
+  onGeminiPermissionsChange,
   projects,
 }: AgentCategoryContentSectionProps) {
   return (
@@ -60,6 +64,30 @@ export default function AgentCategoryContentSection({
           disallowedTools={claudePermissions.disallowedTools}
           onDisallowedToolsChange={(value) => {
             onClaudePermissionsChange({ ...claudePermissions, disallowedTools: value });
+          }}
+        />
+      )}
+
+      {selectedCategory === 'permissions' && selectedAgent === 'gemini' && (
+        // Gemini's tools reach the app under Claude's names, so Claude's rule editor serves it (its own rules)
+        <PermissionsContent
+          agent="claude"
+          agentName="Gemini"
+          defaultPermissionMode={geminiPermissions.defaultPermissionMode ?? null}
+          onDefaultPermissionModeChange={(value) => {
+            onGeminiPermissionsChange({ ...geminiPermissions, defaultPermissionMode: value });
+          }}
+          skipPermissions={geminiPermissions.skipPermissions}
+          onSkipPermissionsChange={(value) => {
+            onGeminiPermissionsChange({ ...geminiPermissions, skipPermissions: value });
+          }}
+          allowedTools={geminiPermissions.allowedTools}
+          onAllowedToolsChange={(value) => {
+            onGeminiPermissionsChange({ ...geminiPermissions, allowedTools: value });
+          }}
+          disallowedTools={geminiPermissions.disallowedTools}
+          onDisallowedToolsChange={(value) => {
+            onGeminiPermissionsChange({ ...geminiPermissions, disallowedTools: value });
           }}
         />
       )}

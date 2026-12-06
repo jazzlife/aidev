@@ -50,7 +50,7 @@ const PROVIDER_KEY = 'm.provider';
 const createQueuedId = () => `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 /** The session's command queue (shared with the workbench); a turn queued by an older client gets its place as id. */
 const readQueue = (sessionId: string | null): StoredQueuedMessage[] => (sessionId ? readQueuedMessages(sessionId).map((turn, index) => ({ ...turn, id: turn.id ?? `queued-${index}` })) : []);
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'gemini'];
 /** The provider a new chat starts on: the last routed engine (routing only stores Claude or Codex here). */
 const readProvider = (): LLMProvider => { try { const value = localStorage.getItem(PROVIDER_KEY); return isAidevEngine(value) ? value : 'claude'; } catch { return 'claude'; } };
 
@@ -152,7 +152,7 @@ export function ChatScreen() {
       if (cancelled) return;
       const data = payload.data;
       if (!response.ok || !data) { setLoadError('세션을 찾을 수 없습니다'); return; }
-      // the session's own provider: an OpenCode (or old Cursor) chat was opened as Claude before, and its sends went to the wrong runtime
+      // the session's own provider: a Gemini (or old OpenCode/Cursor) chat was opened as Claude before, and its sends went to the wrong runtime
       const resolvedProvider: LLMProvider = PROVIDERS.includes(data.provider as LLMProvider) ? data.provider as LLMProvider : 'claude';
       setMeta({ id: routeSessionId, provider: resolvedProvider, projectId: data.project?.projectId || '', projectPath: data.project?.fullPath || data.project?.path || '', projectName: data.project?.displayName || '', title: data.summary || '' });
     }).catch(() => { if (!cancelled) setLoadError('세션을 불러오지 못했습니다'); });
@@ -458,10 +458,11 @@ export function ChatScreen() {
   }, [sendMessage]);
   // "항상 허용": the rule joins the server-synced allow-list (the workbench's too), and every waiting request it covers goes
   const alwaysAllow = useCallback((request: PendingPermissionRequest, entry: string) => {
-    grantClaudeToolPermission(entry);
+    // Gemini's rules are its own (its tools carry Claude's names)
+    grantClaudeToolPermission(entry, provider === 'gemini' ? 'geminiPermissions' : 'claudePermissions');
     const covered = pendingPermissionRequests.filter((other) => other.requestId === request.requestId || buildClaudeToolPermissionEntry(other.toolName, other.input) === entry);
     for (const other of covered) decidePermission(other.requestId, { allow: true, rememberEntry: entry });
-  }, [decidePermission, pendingPermissionRequests]);
+  }, [decidePermission, pendingPermissionRequests, provider]);
   const waiting = pendingPermissionRequests[0] ?? null;
   const sheetRequest = waiting && waiting.requestId !== laterRequestId ? waiting : null;
 

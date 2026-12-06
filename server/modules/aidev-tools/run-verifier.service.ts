@@ -104,7 +104,7 @@ export function verifierEngineOrder(
   engines: AidevSideEngine[],
   codex: { signedOut?: boolean; busy?: boolean } = {},
 ): AidevSideEngine[] {
-  const preferred: AidevSideEngine[] = workerEngine === 'claude' ? ['codex', 'claude', 'opencode'] : ['claude', 'codex', 'opencode'];
+  const preferred: AidevSideEngine[] = workerEngine === 'claude' ? ['codex', 'claude', 'gemini', 'opencode'] : ['claude', 'codex', 'gemini', 'opencode'];
   const usable = preferred.filter((engine) => engines.includes(engine) && !(engine === 'codex' && codex.signedOut));
   return codex.busy ? [...usable.filter((engine) => engine !== 'codex'), ...usable.filter((engine) => engine === 'codex')] : usable;
 }
@@ -115,8 +115,8 @@ export function verifierEngineOrder(
  * verifierModel. Used by `verify` and its test.
  */
 export function verifierCandidates(input: Pick<VerifyInput, 'candidates' | 'engine' | 'engines' | 'workerModel' | 'modelFloor'>, codex: { signedOut?: boolean; busy?: boolean } = {}): Array<{ engine: AidevSideEngine; model: string | null; effort: string | null }> {
-  // OpenCode has no ladder here: without the gateway's model it runs on the one it starts on (null)
-  const resolve = (engine: AidevSideEngine, model: string | null, effort: string | null) => ({ engine, model: model ?? (engine === 'opencode' ? null : verifierModel(engine, { workerEngine: input.engine, workerModel: input.workerModel, floor: input.modelFloor[engine] })), effort });
+  // OpenCode and Gemini have no ladder here: without the gateway's model they run on the one they start on (null)
+  const resolve = (engine: AidevSideEngine, model: string | null, effort: string | null) => ({ engine, model: model ?? (engine === 'opencode' || engine === 'gemini' ? null : verifierModel(engine, { workerEngine: input.engine, workerModel: input.workerModel, floor: input.modelFloor[engine] })), effort });
   if (!input.candidates) return verifierEngineOrder(input.engine, input.engines, codex).map((engine) => resolve(engine, null, null));
   const usable = input.candidates.filter((c) => !(c.engine === 'codex' && codex.signedOut)).map((c) => resolve(c.engine, c.model, c.effort));
   return codex.busy ? [...usable.filter((c) => c.engine !== 'codex'), ...usable.filter((c) => c.engine === 'codex')] : usable;
@@ -346,8 +346,9 @@ async function checkBrief(input: VerifyInput, cwd: string, brief: { text: string
   // OpenCode refusing on a usage limit (a chat or an earlier side turn saw it): passed over until its reset instead of
   // spending the check's budget on the same refusal. Lazy: the providers module imports this module's barrel.
   const { providerUsageLimitsService } = await import('@/modules/providers/index.js');
-  const openCodeHeld = providerUsageLimitsService.snapshot().opencode?.blockedUntil;
-  const order = verifierCandidates(input, codexState).filter((candidate) => candidate.engine !== 'opencode' || openCodeHeld === null || openCodeHeld === undefined);
+  const limits = providerUsageLimitsService.snapshot();
+  const held = (engine: AidevSideEngine) => (engine === 'opencode' || engine === 'gemini') && limits[engine]?.blockedUntil !== null && limits[engine]?.blockedUntil !== undefined;
+  const order = verifierCandidates(input, codexState).filter((candidate) => !held(candidate.engine));
   const systemPrompt = verifierSystemPrompt(input.verifierAgent);
   let lastError: unknown = null;
   const deadline = Date.now() + VERIFY_BUDGET_MS;
@@ -356,6 +357,7 @@ async function checkBrief(input: VerifyInput, cwd: string, brief: { text: string
     if (remaining < MIN_ENGINE_MS) break;
     try {
       const text = engine === 'opencode' ? await askOpenCodeSideTurn({ label: 'verify', instructions: systemPrompt, prompt: brief.text, cwd, model, effort, access: 'check', timeoutMs: remaining })
+        : engine === 'gemini' ? await (await import('@/modules/providers/index.js')).askGeminiSideTurn({ label: 'verify', instructions: systemPrompt, prompt: brief.text, cwd, model, effort: effort ?? 'high', access: 'check', timeoutMs: remaining })
         : engine === 'claude' ? await askClaude(brief.text, cwd, model!, effort, systemPrompt, remaining) : await askCodex(brief.text, cwd, model!, effort, systemPrompt, remaining, imageFiles);
       const parsed = parseVerification(text);
       const result: Verification = parsed

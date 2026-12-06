@@ -19,6 +19,8 @@ type AgentsSettingsTabProps = {
   onCursorPermissionsChange: (value: CursorPermissionsState) => void;
   codexPermissionMode: CodexPermissionMode;
   onCodexPermissionModeChange: (value: CodexPermissionMode) => void;
+  geminiPermissions: ClaudePermissionsState;
+  onGeminiPermissionsChange: (value: ClaudePermissionsState) => void;
   projects: AgentSettingsProject[];
 };
 
@@ -33,6 +35,8 @@ export default function AgentsSettingsTab({
   onCursorPermissionsChange,
   codexPermissionMode,
   onCodexPermissionModeChange,
+  geminiPermissions,
+  onGeminiPermissionsChange,
   projects,
 }: AgentsSettingsTabProps) {
   const [selectedAgent, setSelectedAgent] = useState<AgentProvider>('claude');
@@ -46,7 +50,7 @@ export default function AgentsSettingsTab({
       : ['account', 'permissions', 'mcp', 'skills', ...(isPolicyProvider(selectedAgent) ? ['routing' as const] : [])]
   ), [selectedAgent]);
 
-  // the providers the platform offers (Cursor is hidden; its settings stay reachable only through old sessions)
+  // the providers the platform offers (Cursor and OpenCode are hidden; their settings stay reachable only through old sessions)
   const visibleAgents = useMemo<AgentProvider[]>(() => [...AIDEV_ENGINES], []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => ({
@@ -70,6 +74,11 @@ export default function AgentsSettingsTab({
       onLogin: () => onProviderLogin('opencode'),
       onLogout: () => onProviderLogout('opencode'),
     },
+    gemini: {
+      authStatus: providerAuthStatus.gemini,
+      onLogin: () => onProviderLogin('gemini'),
+      onLogout: () => onProviderLogout('gemini'),
+    },
   }), [
     onProviderLogin,
     onProviderLogout,
@@ -77,6 +86,7 @@ export default function AgentsSettingsTab({
     providerAuthStatus.codex,
     providerAuthStatus.cursor,
     providerAuthStatus.opencode,
+    providerAuthStatus.gemini,
   ]);
 
   useEffect(() => {
@@ -113,6 +123,8 @@ export default function AgentsSettingsTab({
           onCursorPermissionsChange={onCursorPermissionsChange}
           codexPermissionMode={codexPermissionMode}
           onCodexPermissionModeChange={onCodexPermissionModeChange}
+          geminiPermissions={geminiPermissions}
+          onGeminiPermissionsChange={onGeminiPermissionsChange}
           projects={projects}
         />
       </div>

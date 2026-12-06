@@ -1480,10 +1480,11 @@ export function useChatComposerState({
 
   const handleGrantToolPermission = useCallback(
     (suggestion: { entry: string; toolName: string }) => {
-      if (!suggestion || provider !== 'claude') {
+      // Claude and Gemini keep allow-lists the runtime applies (Gemini's tools carry Claude's names)
+      if (!suggestion || (provider !== 'claude' && provider !== 'gemini')) {
         return { success: false };
       }
-      return grantClaudeToolPermission(suggestion.entry);
+      return grantClaudeToolPermission(suggestion.entry, PROVIDER_PERMISSION_PREFERENCE_KEYS[provider]);
     },
     [provider],
   );

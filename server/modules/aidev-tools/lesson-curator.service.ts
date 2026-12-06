@@ -130,9 +130,14 @@ export function curatorOrder(input: Pick<CurateInput, 'engine' | 'engines' | 'ca
   if (input.candidates) return input.candidates.map((c) => ({ engine: c.engine, model: c.model ?? light(c.engine) }));
   const named = input.engines?.length ? input.engines : null;
   const preferCodex = input.engine === 'codex' || Boolean(named && !named.includes('claude'));
-  const order: AidevSideEngine[] = input.engine === 'opencode' || (named && !named.includes('claude') && !named.includes('codex')) ? ['opencode', 'claude', 'codex']
-    : preferCodex ? ['codex', 'claude', 'opencode'] : ['claude', 'codex', 'opencode'];
-  const fallback = order.slice(1).filter((engine) => (named ? named.includes(engine) : engine !== 'opencode'));
+  const base: AidevSideEngine[] = preferCodex ? ['codex', 'claude', 'gemini', 'opencode'] : ['claude', 'codex', 'gemini', 'opencode'];
+  // a Gemini or OpenCode session curates on its own engine first; an account with neither Claude nor Codex on the one it has
+  const onlyOthers = Boolean(named && !named.includes('claude') && !named.includes('codex'));
+  const first: AidevSideEngine = input.engine === 'opencode' || input.engine === 'gemini' ? input.engine
+    : onlyOthers ? (named!.includes('gemini') ? 'gemini' : 'opencode') : base[0];
+  const order = [first, ...base.filter((engine) => engine !== first)];
+  // without the gateway's list only Claude and Codex are assumed usable, as before
+  const fallback = order.slice(1).filter((engine) => (named ? named.includes(engine) : engine === 'claude' || engine === 'codex'));
   return [order[0], ...fallback].map((engine) => ({ engine, model: light(engine) }));
 }
 
@@ -152,6 +157,8 @@ export const lessonCuratorService = {
     for (const candidate of order) {
       try {
         text = candidate.engine === 'opencode' ? await askOpenCodeSideTurn({ label: 'curate', instructions: CURATOR_PROMPT, prompt, cwd, model: candidate.model, effort: null, access: 'read', timeoutMs: OPENCODE_CURATE_TIMEOUT_MS })
+          // lazy: providers imports this module's barrel
+          : candidate.engine === 'gemini' ? await (await import('@/modules/providers/index.js')).askGeminiSideTurn({ label: 'curate', instructions: CURATOR_PROMPT, prompt, cwd, model: candidate.model, effort: 'low', access: 'read', timeoutMs: OPENCODE_CURATE_TIMEOUT_MS })
           : candidate.engine === 'claude' ? await askClaude(prompt, cwd, candidate.model!) : await askCodex(prompt, cwd, candidate.model!);
         engine = candidate.engine; firstError = null;
         break;

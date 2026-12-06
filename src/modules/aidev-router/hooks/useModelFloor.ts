@@ -7,6 +7,8 @@ import { allowedOnly } from '@/modules/aidev-router/hooks/useEffortCap';
 export const MODEL_LABEL: Record<string, string> = {
   haiku: 'Haiku (D0)', sonnet: 'Sonnet (D1–D2)', opus: 'Opus (D3)', best: '최상위 · Fable (D4)',
   'gpt-5.6-luna': 'Luna (D0)', 'gpt-5.6-terra': 'Terra (D1–D2)', 'gpt-5.6-sol': 'Sol (D3)', 'gpt-6-astra': 'Astra (D4)',
+  // Gemini's models come from the account (agy's list); the one it starts on today
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
 };
 
 /**

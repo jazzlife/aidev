@@ -37,21 +37,21 @@ test('figures read a while ago say when: today by time, yesterday, else the date
 
 test('a connected engine with no figures is green with "한도 여유"; a refusal is red with its reset', async () => {
   providers = {
-    opencode: { provider: 'opencode', observedAt: 0, windows: [], blockedUntil: null },
+    gemini: { provider: 'gemini', observedAt: 0, windows: [], blockedUntil: null },
     codex: { provider: 'codex', observedAt: Date.now(), windows: [{ type: 'five_hour', utilization: 1, resetsAt: Date.now() + 3_600_000, blocked: true }], blockedUntil: Date.now() + 3_600_000 },
   };
   framed();
-  await waitFor(() => screen.getByTestId('usage-summary-opencode'));
-  assert.equal(screen.getByTestId('usage-summary-opencode').textContent, '여유');
-  assert.equal(screen.queryByTestId('usage-summary-bar-opencode'), null, 'no figure: an empty track');
+  await waitFor(() => screen.getByTestId('usage-summary-gemini'));
+  assert.equal(screen.getByTestId('usage-summary-gemini').textContent, '여유');
+  assert.equal(screen.queryByTestId('usage-summary-bar-gemini'), null, 'no figure: an empty track');
   assert.equal(screen.getByTestId('usage-summary-bar-codex').style.width, '100%', 'refused: a full bar');
   assert.match(screen.getByTestId('usage-summary-codex').textContent ?? '', /^한도 \((1h|59m)\)$/, 'refused: until it lifts');
   assert.ok(screen.getByTestId('usage-summary-codex').querySelector('.text-red-500'));
   fireEvent.click(screen.getByRole('button', { name: '자세히' }));
-  const opencode = screen.getByTestId('usage-opencode');
-  assert.match(opencode.textContent ?? '', /OpenCode한도 여유/);
-  assert.ok(opencode.querySelector('.bg-emerald-500'), 'green: connected');
-  assert.doesNotMatch(opencode.textContent ?? '', /정보 없음|0$/);
+  const gemini = screen.getByTestId('usage-gemini');
+  assert.match(gemini.textContent ?? '', /Gemini한도 여유/);
+  assert.ok(gemini.querySelector('.bg-emerald-500'), 'green: connected');
+  assert.doesNotMatch(gemini.textContent ?? '', /정보 없음|0$/);
   const codex = screen.getByTestId('usage-codex');
   assert.match(codex.textContent ?? '', /한도 도달 · 해제까지/);
   assert.ok(codex.querySelector('.bg-red-500'));

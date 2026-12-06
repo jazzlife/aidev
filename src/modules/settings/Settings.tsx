@@ -59,6 +59,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
     setCursorPermissions,
     codexPermissionMode,
     setCodexPermissionMode,
+    geminiPermissions,
+    setGeminiPermissions,
     providerAuthStatus,
     openLoginForProvider,
     logoutProvider,
@@ -240,6 +242,8 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
                   onCursorPermissionsChange={setCursorPermissions}
                   codexPermissionMode={codexPermissionMode}
                   onCodexPermissionModeChange={setCodexPermissionMode}
+                  geminiPermissions={geminiPermissions}
+                  onGeminiPermissionsChange={setGeminiPermissions}
                   projects={projects}
                 />
               )}

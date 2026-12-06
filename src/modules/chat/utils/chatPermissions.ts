@@ -1,5 +1,6 @@
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult } from '@/shared/types';
 import { getClaudeSettings, saveClaudePermissions } from '@/modules/chat/utils/chatStorage';
+import type { UserPreferenceKey } from '@/shared/userSettings';
 
 export function buildClaudeToolPermissionEntry(toolName?: string, toolInput?: unknown) {
   if (!toolName) return null;
@@ -42,22 +43,24 @@ export function getClaudePermissionSuggestion(
   message: ChatMessage | null | undefined,
   provider: string,
 ): ClaudePermissionSuggestion | null {
-  if (provider !== 'claude') return null;
+  // Gemini's tools carry Claude's names, so its rules are written the same way (in its own settings)
+  if (provider !== 'claude' && provider !== 'gemini') return null;
   if (!message?.toolResult?.isError) return null;
 
   const toolName = message?.toolName;
   const entry = buildClaudeToolPermissionEntry(toolName, message.toolInput);
   if (!entry) return null;
 
-  const settings = getClaudeSettings();
+  const settings = getClaudeSettings(provider === 'gemini' ? 'geminiPermissions' : 'claudePermissions');
   const isAllowed = settings.allowedTools.includes(entry);
   return { toolName: toolName || 'UnknownTool', entry, isAllowed };
 }
 
-export function grantClaudeToolPermission(entry: string | null): PermissionGrantResult {
+/** Adds `entry` to the allow-list under `key` (Claude's rules by default; Gemini's with 'geminiPermissions'). */
+export function grantClaudeToolPermission(entry: string | null, key: UserPreferenceKey = 'claudePermissions'): PermissionGrantResult {
   if (!entry) return { success: false };
 
-  const settings = getClaudeSettings();
+  const settings = getClaudeSettings(key);
   const alreadyAllowed = settings.allowedTools.includes(entry);
   const nextAllowed = alreadyAllowed ? settings.allowedTools : [...settings.allowedTools, entry];
   const nextDisallowed = settings.disallowedTools.filter((tool) => tool !== entry);
@@ -71,6 +74,6 @@ export function grantClaudeToolPermission(entry: string | null): PermissionGrant
     allowedTools: nextAllowed,
     disallowedTools: nextDisallowed,
     skipPermissions: settings.skipPermissions,
-  });
+  }, key);
   return { success: true, alreadyAllowed, updatedSettings };
 }

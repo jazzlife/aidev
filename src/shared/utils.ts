@@ -31,7 +31,7 @@ export function cn(...inputs: ClassValue[]) {
 
 /**
  * Whether a provider id (from storage, a session row, a route plan) is one the platform offers — Claude, Codex or
- * OpenCode, not Cursor. Use it before treating such a value as a pickable provider.
+ * Gemini, not Cursor or OpenCode. Use it before treating such a value as a pickable provider.
  */
 export function isAidevEngine(value: unknown): value is AidevEngine {
   return (AIDEV_ENGINES as readonly unknown[]).includes(value);

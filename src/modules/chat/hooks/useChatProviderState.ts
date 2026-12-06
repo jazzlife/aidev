@@ -23,6 +23,8 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // valid Max/Ultra selection from being reset during catalog hydration.
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  // agy's thinking levels (its `<model>-<level>` ids)
+  gemini: ['low', 'medium', 'high', 'xhigh'],
 };
 
 const toProviderEffortOptions = (
@@ -34,9 +36,10 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
   cursor: 'gpt-5.3-codex',
   codex: 'gpt-5.4',
   opencode: 'anthropic/claude-sonnet-4-5',
+  gemini: 'gemini-4-hydrogen',
 };
 
-const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
+const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'gemini'];
 
 /** localStorage key holding the user's default model for one provider. */
 const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
@@ -52,6 +55,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  gemini: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
 type ProviderCapabilities = {
@@ -233,7 +237,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
 
   useEffect(() => {
     void loadProviderModels();
-    // a new sign-in (an OpenCode key) or a provider switched on brings models the first load did not have
+    // a new sign-in or a provider switched on brings models the first load did not have
     const reload = () => { void loadProviderModels(); };
     window.addEventListener(PROVIDER_MODELS_CHANGED_EVENT, reload);
     return () => window.removeEventListener(PROVIDER_MODELS_CHANGED_EVENT, reload);

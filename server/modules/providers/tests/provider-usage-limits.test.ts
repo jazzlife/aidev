@@ -170,7 +170,7 @@ test('a window past its reset loses its old figure; a refresh asks about the sig
   let asked = 0;
   await service.snapshotLive(async () => { asked += 1; return false; }, now);
   await service.snapshotLive(async () => { asked += 1; return true; }, now + 1000);
-  assert.equal(asked, 3, 'claude, codex, opencode asked once; the second read answered from the cache');
+  assert.equal(asked, 4, 'claude, codex, opencode, gemini asked once; the second read answered from the cache');
   const fresh = await service.snapshotLive(async (provider) => provider === 'opencode', now + 2000, true);
   assert.deepEqual(Object.keys(fresh), ['opencode'], 'refresh: asked again');
   service.reset();

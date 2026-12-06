@@ -28,8 +28,8 @@ import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
 import { AIDEV_ENGINES } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 
-// the providers a new chat can pick (AIDEV_ENGINES: Cursor is hidden)
-const PROVIDER_NAMES: Record<AidevEngine, string> = { claude: "Anthropic", codex: "OpenAI", opencode: "OpenCode" };
+// the providers a new chat can pick (AIDEV_ENGINES: Cursor and OpenCode are hidden)
+const PROVIDER_NAMES: Record<AidevEngine, string> = { claude: "Anthropic", codex: "OpenAI", gemini: "Google", opencode: "OpenCode" };
 const PROVIDER_META: { id: LLMProvider; name: string }[] = AIDEV_ENGINES.map((id) => ({ id, name: PROVIDER_NAMES[id] }));
 
 const MOD_KEY =
@@ -77,6 +77,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "cursor") return "Cursor";
   if (p === "codex") return "Codex";
   if (p === "opencode") return "OpenCode";
+  if (p === "gemini") return "Gemini";
   return "Claude";
 }
 
@@ -308,6 +309,10 @@ export default function ProviderSelectionEmptyState({
                 opencode: t("providerSelection.readyPrompt.opencode", {
                   model: providerModels.opencode,
                   defaultValue: "Ready with OpenCode {{model}}",
+                }),
+                gemini: t("providerSelection.readyPrompt.gemini", {
+                  model: providerModels.gemini,
+                  defaultValue: "Ready with Gemini {{model}}",
                 }),
               }[provider]
             }

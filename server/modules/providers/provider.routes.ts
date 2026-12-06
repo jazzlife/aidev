@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { geminiLoginService } from '@/modules/providers/list/gemini/gemini-login.provider.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
@@ -288,6 +289,7 @@ const parseProvider = (value: unknown): LLMProvider => {
     || normalized === 'codex'
     || normalized === 'cursor'
     || normalized === 'opencode'
+    || normalized === 'gemini'
   ) {
     return normalized;
   }
@@ -716,6 +718,45 @@ router.get(
     const isSignedIn = async (provider: LLMProvider) => (await providerAuthService.getProviderAuthStatus(provider)).authenticated;
     // ?refresh=1: a sign-in just changed — no cached answer about who is signed in
     res.json(createApiSuccessResponse({ providers: await providerUsageLimitsService.snapshotLive(isSignedIn, Date.now(), req.query.refresh === '1') }));
+  }),
+);
+
+// In-app Gemini sign-in (settings, onboarding, mobile): agy's own login, its address shown and its code typed back.
+router.post(
+  '/gemini/login/start',
+  asyncHandler(async (_req: Request, res: Response) => {
+    try {
+      res.json(createApiSuccessResponse(await geminiLoginService.start()));
+    } catch (error) {
+      res.status(502).json({ success: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  }),
+);
+
+router.post(
+  '/gemini/login/code',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const loginId = typeof body.login_id === 'string' ? body.login_id : '';
+    const code = typeof body.code === 'string' ? body.code : '';
+    if (!loginId || !code) {
+      res.status(400).json({ success: false, error: 'login_id and code are required.' });
+      return;
+    }
+    try {
+      res.json(createApiSuccessResponse(await geminiLoginService.submitCode(loginId, code)));
+    } catch (error) {
+      res.status(400).json({ success: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  }),
+);
+
+router.post(
+  '/gemini/login/cancel',
+  asyncHandler(async (req: Request, res: Response) => {
+    const loginId = ((req.body ?? {}) as Record<string, unknown>).login_id;
+    if (typeof loginId === 'string') geminiLoginService.cancel(loginId);
+    res.json(createApiSuccessResponse({ ok: true }));
   }),
 );
 

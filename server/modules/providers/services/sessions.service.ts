@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import type {
@@ -642,6 +643,11 @@ export const sessionsService = {
       }
       if (session.provider === 'opencode' && session.provider_session_id) {
         removedFromDisk = (await deleteOpenCodeSession(session.provider_session_id)) || removedFromDisk;
+      }
+      if (session.provider === 'gemini') {
+        // agy indexes every conversation in its own store and the synchronizer would bring a chat deleted here only back
+        const result = await runAgy(['conversations', 'clean', '-y', session.provider_session_id || sessionId], OPENCODE_DELETE_TIMEOUT_MS);
+        removedFromDisk = result.code === 0 || removedFromDisk;
       }
     }
 

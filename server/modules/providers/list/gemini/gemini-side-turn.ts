@@ -1,0 +1,122 @@
+import { AcpClient, initializeAcp, runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
+import { isGeminiUsageLimit } from '@/modules/providers/list/gemini/gemini-runtime.provider.js';
+import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
+import type { AnyRecord } from '@/shared/types.js';
+
+/**
+ * Conversations of the platform's own side turns while they run. The session
+ * synchronizer skips them, and each is deleted from agy's store when its turn ends,
+ * so a verification or a curation never shows up as one of the user's chats.
+ */
+const sideTurnConversations = new Set<string>();
+
+/** Whether a conversation belongs to a running side turn; used by the Gemini session synchronizer. */
+export function isGeminiSideTurnConversation(conversationId: string): boolean {
+  return sideTurnConversations.has(conversationId);
+}
+
+/** ACP tool kinds a read-only turn may use; everything else (edit, delete, move, execute) is refused. */
+const READ_KINDS = new Set(['read', 'search', 'fetch', 'think']);
+
+/**
+ * One headless Gemini turn for the platform's own work — verification, lesson
+ * curation, agent design, knowledge checks — the Gemini counterpart of
+ * `askOpenCodeSideTurn` and the Claude/Codex calls in those services.
+ */
+export type GeminiSideTurn = {
+  /** What the turn is for ("verify", "curate", …), for the log line. */
+  label: string;
+  /** The role and rules of the turn, appended to agy's system prompt. */
+  instructions: string;
+  prompt: string;
+  cwd: string;
+  /** Base model (`gemini-4-hydrogen`); null = the account's default. */
+  model: string | null;
+  /** Thinking level (low·medium·high·xhigh); null = the model's default. */
+  effort: string | null;
+  /**
+   * 'read': reads and searches only — any edit or command is refused.
+   * 'check': every permission, for a turn that runs builds and tests (the verifier;
+   * its instructions forbid edits, as on the other engines).
+   */
+  access: 'read' | 'check';
+  timeoutMs: number;
+};
+
+/**
+ * Runs one side turn and resolves with the assistant's final answer (the text after
+ * its last tool call). Rejects on an error, a turn without an answer, or `timeoutMs`.
+ * A usage-limit refusal is recorded so the drawers and the next side turn know.
+ * Used by the aidev-tools services through the providers barrel.
+ */
+export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
+  const client = new AcpClient({ cwd: turn.cwd, args: turn.access === 'check' ? ['--dangerously-skip-permissions'] : [] });
+  let conversationId: string | null = null;
+  let segment = '';
+  let lastAnswer = '';
+  client.onNotification((method, params) => {
+    const update = method === 'session/update' ? (params as AnyRecord)?.update as AnyRecord | undefined : undefined;
+    if (!update) return;
+    if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+      segment += String(update.content.text ?? '');
+    } else if (update.sessionUpdate === 'tool_call') {
+      if (segment.trim()) lastAnswer = segment;
+      segment = '';
+    }
+  });
+  client.onRequest(async (method, params) => {
+    if (method !== 'session/request_permission') {
+      throw Object.assign(new Error(`Method not supported: ${method}`), { code: -32601 });
+    }
+    const request = (params ?? {}) as AnyRecord;
+    const options = Array.isArray(request.options) ? request.options as AnyRecord[] : [];
+    const kind = String(request.toolCall?.kind ?? '');
+    const allowed = turn.access === 'check' || READ_KINDS.has(kind);
+    const wanted = allowed ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
+    const option = options.find((candidate) => wanted.includes(String(candidate.kind)));
+    return { outcome: { outcome: 'selected', optionId: option?.optionId ?? (allowed ? 'allow' : 'deny') } };
+  });
+
+  const timer = setTimeout(() => { void client.close(500); }, turn.timeoutMs);
+  timer.unref?.();
+  try {
+    await initializeAcp(client);
+    const created = await client.request<AnyRecord>('session/new', {
+      cwd: turn.cwd,
+      mcpServers: [],
+      _meta: { antigravity: { systemPrompt: { append: turn.instructions } } },
+    });
+    conversationId = typeof created?.sessionId === 'string' ? created.sessionId : null;
+    if (!conversationId) {
+      throw new Error(`Gemini ${turn.label} turn got no session`);
+    }
+    sideTurnConversations.add(conversationId);
+    if (turn.model) {
+      await client.request('session/set_config_option', { sessionId: conversationId, configId: 'model', value: turn.model }).catch(() => undefined);
+    }
+    if (turn.effort) {
+      await client.request('session/set_config_option', { sessionId: conversationId, configId: 'thought_level', value: turn.effort }).catch(() => undefined);
+    }
+    const result = await client.request<AnyRecord>('session/prompt', { sessionId: conversationId, prompt: [{ type: 'text', text: turn.prompt }] }, 0);
+    const answer = (segment.trim() ? segment : lastAnswer).trim();
+    if (!answer) {
+      throw new Error(`Gemini ${turn.label} turn gave no answer (${String(result?.stopReason ?? 'no stop reason')})`);
+    }
+    providerUsageLimitsService.recordClear('gemini');
+    return answer;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (isGeminiUsageLimit(message)) {
+      providerUsageLimitsService.recordBlock('gemini', { type: 'unknown', resetsAt: null });
+    }
+    throw new Error(`Gemini ${turn.label}: ${message}`);
+  } finally {
+    clearTimeout(timer);
+    await client.close();
+    if (conversationId) {
+      const finished = conversationId;
+      // agy's own cleanup removes the conversation from its index and disk
+      void runAgy(['conversations', 'clean', '-y', finished], 30_000).finally(() => sideTurnConversations.delete(finished));
+    }
+  }
+}

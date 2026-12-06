@@ -8,7 +8,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 export default {
   darkMode: ['media'],
-  content: [path.join(here, 'index.html'), path.join(here, '{screens,components,lib}/**/*.{ts,tsx}'), path.join(here, 'App.tsx'), path.join(here, '..', 'src/modules/aidev-router/UsageLimitPanel.tsx'), path.join(here, '..', 'src/shared/ui/{LLMProviderLogo,ClaudeLogo,CodexLogo,OpenCodeLogo}.tsx')],
+  content: [path.join(here, 'index.html'), path.join(here, '{screens,components,lib}/**/*.{ts,tsx}'), path.join(here, 'App.tsx'), path.join(here, '..', 'src/modules/aidev-router/UsageLimitPanel.tsx'), path.join(here, '..', 'src/shared/ui/{LLMProviderLogo,ClaudeLogo,CodexLogo,OpenCodeLogo,GeminiLogo}.tsx')],
   theme: {
     extend: {
       fontFamily: { sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Noto Sans KR"', 'sans-serif'], mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'] },

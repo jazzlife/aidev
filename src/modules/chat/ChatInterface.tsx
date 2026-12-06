@@ -16,7 +16,7 @@ import type {
   SessionNavigationOptions,
 } from '@/shared/types';
 import type { AidevEngine } from '@/shared/types';
-import { AIDEV_ENGINES, ENGINE_LABELS } from '@/shared/constants';
+import { AIDEV_ENGINES, ENGINE_LABELS, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { isAidevEngine, parseProviderUsageLimit } from '@/shared/utils';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
@@ -469,9 +469,9 @@ function ChatInterface({
   // the router's effort levels are the pinned engine's (the session's last model may accept none, e.g. haiku); the
   // ladder lists the engines this account routes to
   const { ladder: effortLadder } = useEffortCap();
-  // Routing covers chats on the engines the account routes to. A chat on another provider (an old Cursor session, or
-  // OpenCode where no administrator enabled it) is sent unrouted and keeps its own model picker. Until the engines are
-  // known, Claude and Codex count as routed (every account has had them) and OpenCode does not.
+  // Routing covers chats on the engines the account routes to. A chat on another provider (an old Cursor or OpenCode
+  // session) is sent unrouted and keeps its own model picker. Until the engines are known, the offered providers
+  // (Claude, Codex, Gemini — on for every account) count as routed.
   const routedProvider = isPolicyProvider(provider) && (effortLadder ? Boolean(effortLadder[provider]) : provider !== 'opencode');
   const routingOn = routingState.mode !== 'off' && routedProvider;
   const pinnedModel = routingState.overrides.model;
@@ -518,6 +518,8 @@ function ChatInterface({
         ? t('messageTypes.codex')
         : provider === 'opencode'
             ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+          : provider === 'gemini'
+            ? t('messageTypes.gemini', { defaultValue: 'Gemini' })
           : t('messageTypes.claude');
 
   if (!selectedProject) {
@@ -614,6 +616,7 @@ function ChatInterface({
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
+          toolRulesKey={PROVIDER_PERMISSION_PREFERENCE_KEYS[provider]}
           activity={sessionActivity}
           isLoading={isProcessing}
           onAbortSession={handleAbortSession}

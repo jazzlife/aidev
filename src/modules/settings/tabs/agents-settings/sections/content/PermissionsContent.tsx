@@ -55,7 +55,9 @@ const removeValue = (items: string[], value: string): string[] => (
 
 type ClaudePermissionsProps = {
   agent: 'claude';
-  /** The mode every new Claude chat starts in; null = the provider default (ask on every tool). */
+  /** Whose rules these are (default Claude); Gemini's tools carry Claude's names, so it uses this editor too. */
+  agentName?: string;
+  /** The mode every new chat of the agent starts in; null = the provider default (ask on every tool). */
   defaultPermissionMode: PermissionMode | null;
   onDefaultPermissionModeChange: (value: PermissionMode | null) => void;
   skipPermissions: boolean;
@@ -67,6 +69,7 @@ type ClaudePermissionsProps = {
 };
 
 function ClaudePermissions({
+  agentName = 'Claude',
   defaultPermissionMode,
   onDefaultPermissionModeChange,
   skipPermissions,
@@ -109,7 +112,7 @@ function ClaudePermissions({
         </div>
         <label className="block rounded-lg border border-border p-4" data-testid="default-permission-mode">
           <div className="font-medium text-foreground">{t('permissions.defaultMode.label')}</div>
-          <div className="mb-2 text-sm text-muted-foreground">{t('permissions.defaultMode.description')}</div>
+          <div className="mb-2 text-sm text-muted-foreground">{t('permissions.defaultMode.description', { agent: agentName })}</div>
           <select
             aria-label={t('permissions.defaultMode.label')}
             value={defaultPermissionMode ?? ''}

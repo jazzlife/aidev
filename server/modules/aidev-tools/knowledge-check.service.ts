@@ -125,6 +125,8 @@ export const knowledgeCheckService = {
     const system = input.prompt?.trim() || DEFAULT_PROMPT;
     const prompt = buildRequest(input);
     const text = input.engine === 'opencode' ? await askOpenCodeSideTurn({ label: 'knowledge', instructions: system, prompt, cwd: os.homedir(), model: input.model, effort: null, access: 'read', timeoutMs: OPENCODE_CHECK_TIMEOUT_MS })
+      // Gemini checks read-only (web search and fetch allowed); lazy: providers imports this module's barrel
+      : input.engine === 'gemini' ? await (await import('@/modules/providers/index.js')).askGeminiSideTurn({ label: 'knowledge', instructions: system, prompt, cwd: os.homedir(), model: input.model, effort: null, access: 'read', timeoutMs: OPENCODE_CHECK_TIMEOUT_MS })
       : input.engine === 'codex' ? await askCodex(system, prompt, input.model) : await askClaude(system, prompt, input.model);
     const parsed = parseKnowledgeCheck(text);
     console.log(`[aidev-tools] knowledge-check "${clip(input.title, 60)}" via ${input.engine} → ${parsed?.status ?? 'unparsed'}`);

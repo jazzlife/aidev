@@ -136,6 +136,10 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const [claudePermissions, setClaudePermissions] = useState<ClaudePermissionsState>(() => (
     createEmptyClaudePermissions()
   ));
+  // Gemini's rules have Claude's shape: agy's tools reach the app under Claude's tool names (Bash, Edit, …)
+  const [geminiPermissions, setGeminiPermissions] = useState<ClaudePermissionsState>(() => (
+    createEmptyClaudePermissions()
+  ));
   const [cursorPermissions, setCursorPermissions] = useState<CursorPermissionsState>(() => (
     createEmptyCursorPermissions()
   ));
@@ -163,6 +167,14 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         defaultPermissionMode: typeof savedClaudeSettings.defaultPermissionMode === 'string' ? savedClaudeSettings.defaultPermissionMode as ClaudePermissionsState['defaultPermissionMode'] : null,
       });
       setProjectSortOrder(readUserPreference<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name');
+
+      const savedGeminiSettings = readUserPreference<ClaudeSettingsStorage>('geminiPermissions', {});
+      setGeminiPermissions({
+        allowedTools: savedGeminiSettings.allowedTools || [],
+        disallowedTools: savedGeminiSettings.disallowedTools || [],
+        skipPermissions: Boolean(savedGeminiSettings.skipPermissions),
+        defaultPermissionMode: typeof savedGeminiSettings.defaultPermissionMode === 'string' ? savedGeminiSettings.defaultPermissionMode as ClaudePermissionsState['defaultPermissionMode'] : null,
+      });
 
       const savedCursorSettings = readUserPreference<CursorSettingsStorage>('cursorPermissions', {});
       setCursorPermissions({
@@ -193,6 +205,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     } catch (error) {
       console.error('Error loading settings:', error);
       setClaudePermissions(createEmptyClaudePermissions());
+      setGeminiPermissions(createEmptyClaudePermissions());
       setCursorPermissions(createEmptyCursorPermissions());
       setNotificationPreferences(createDefaultNotificationPreferences());
       setCodexPermissionMode('default');
@@ -212,7 +225,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
 
     void (async () => {
       const authStatus = await checkProviderAuthStatus(loginProvider);
-      // a terminal login (Codex, OpenCode accounts): the drawer's usage and the composer's models follow it now
+      // a terminal login (Codex, Gemini): the drawer's usage and the composer's models follow it now
       window.dispatchEvent(new Event(PROVIDER_MODELS_CHANGED_EVENT));
 
       if (exitCode !== 0) {
@@ -245,6 +258,12 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         codexPermissions: {
           permissionMode: codexPermissionMode,
         },
+        geminiPermissions: {
+          allowedTools: geminiPermissions.allowedTools,
+          disallowedTools: geminiPermissions.disallowedTools,
+          skipPermissions: geminiPermissions.skipPermissions,
+          defaultPermissionMode: geminiPermissions.defaultPermissionMode ?? null,
+        },
       });
 
       const notificationResponse = await api.settings.saveNotificationPreferences(
@@ -265,6 +284,10 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     claudePermissions.skipPermissions,
     claudePermissions.defaultPermissionMode,
     codexPermissionMode,
+    geminiPermissions.allowedTools,
+    geminiPermissions.disallowedTools,
+    geminiPermissions.skipPermissions,
+    geminiPermissions.defaultPermissionMode,
     cursorPermissions.allowedCommands,
     cursorPermissions.disallowedCommands,
     cursorPermissions.skipPermissions,
@@ -377,6 +400,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     setNotificationPreferences,
     codexPermissionMode,
     setCodexPermissionMode,
+    geminiPermissions,
+    setGeminiPermissions,
     providerAuthStatus,
     openLoginForProvider,
     logoutProvider,

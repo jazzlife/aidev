@@ -46,10 +46,10 @@ test('a switch made in this tab reaches the panel', () => {
   const { result } = renderHook(() => useSelectedProvider());
 
   act(() => {
-    writeSelectedProvider('opencode');
+    writeSelectedProvider('gemini');
   });
 
-  assert.equal(result.current, 'opencode');
+  assert.equal(result.current, 'gemini');
 });
 
 test('a switch made elsewhere reaches the panel', () => {
@@ -58,10 +58,10 @@ test('a switch made elsewhere reaches the panel', () => {
   const { result } = renderHook(() => useSelectedProvider());
 
   act(() => {
-    writeUserPreference('selectedProvider', 'opencode');
+    writeUserPreference('selectedProvider', 'gemini');
   });
 
-  assert.equal(result.current, 'opencode');
+  assert.equal(result.current, 'gemini');
 });
 
 test('an unrelated preference change does not change the reported provider', () => {
@@ -92,7 +92,7 @@ test('the panel releases its subscription when it unmounts', () => {
 
   unmount();
   liveSubscribers = 0;
-  writeUserPreference('selectedProvider', 'opencode');
+  writeUserPreference('selectedProvider', 'gemini');
 
   stopCounting();
   assert.equal(withPanelMounted, 1, 'the counter itself must be notified once per write');

@@ -25,6 +25,8 @@ export type UserPreferences = {
   cursorPermissions: unknown;
   codexPermissions: unknown;
   opencodePermissions: unknown;
+  /** Gemini's tool permissions — the same shape as Claude's (agy's tools reach the app under Claude's tool names) */
+  geminiPermissions: unknown;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   selectedProvider: string;
@@ -67,6 +69,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',
   opencodePermissions: 'opencode-settings',
+  // Unused: new with Gemini (2026-12-06), there is nothing to migrate.
+  geminiPermissions: '',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
   codeEditorSettings: '',
@@ -163,7 +167,7 @@ function queueServerWrite(updates: PreferenceRecord): void {
  */
 /**
  * The permission mode the user chose for new chats of `provider` in Settings, or null when none is set.
- * Claude/Cursor/OpenCode keep it as `defaultPermissionMode` on their permission settings; Codex has had
+ * Claude/Cursor/OpenCode/Gemini keep it as `defaultPermissionMode` on their permission settings; Codex has had
  * a `permissionMode` field there since before this reader (it was saved but never applied — 2026-10-07).
  */
 export function readDefaultPermissionMode(provider: string): string | null {

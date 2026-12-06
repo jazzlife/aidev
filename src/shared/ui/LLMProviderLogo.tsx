@@ -2,6 +2,7 @@ import type { LLMProvider } from '@/shared/types';
 import ClaudeLogo from '@/shared/ui/ClaudeLogo';
 import CodexLogo from '@/shared/ui/CodexLogo';
 import CursorLogo from '@/shared/ui/CursorLogo';
+import GeminiLogo from '@/shared/ui/GeminiLogo';
 import OpenCodeLogo from '@/shared/ui/OpenCodeLogo';
 
 type LLMProviderLogoProps = {
@@ -20,6 +21,10 @@ export function LLMProviderLogo({
 
   if (provider === 'codex') {
     return <CodexLogo className={className} />;
+  }
+
+  if (provider === 'gemini') {
+    return <GeminiLogo className={className} />;
   }
 
   if (provider === 'opencode') {

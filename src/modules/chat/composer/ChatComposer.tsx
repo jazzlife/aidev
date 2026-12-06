@@ -15,6 +15,7 @@ import { PaperclipIcon, MessageSquareIcon, XIcon, Loader2, ListPlusIcon, PencilI
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import type { QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { UserPreferenceKey } from '@/shared/userSettings';
 import {
   PromptInput,
   PromptInputHeader,
@@ -49,6 +50,8 @@ type ChatComposerProps = {
     decision: { allow?: boolean; message?: string; rememberEntry?: string | null; updatedInput?: unknown },
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+  /** Where the chat's provider keeps its allow-list, for the permission banner's "saved" label. */
+  toolRulesKey?: UserPreferenceKey;
   activity: SessionActivity | null;
   isLoading: boolean;
   onAbortSession: () => void;
@@ -137,6 +140,7 @@ export default function ChatComposer({
   pendingPermissionRequests,
   handlePermissionDecision,
   handleGrantToolPermission,
+  toolRulesKey,
   activity,
   isLoading,
   onAbortSession,
@@ -306,6 +310,7 @@ export default function ChatComposer({
             pendingPermissionRequests={pendingPermissionRequests}
             handlePermissionDecision={handlePermissionDecision}
             handleGrantToolPermission={handleGrantToolPermission}
+            toolRulesKey={toolRulesKey}
           />
         </div>
       )}

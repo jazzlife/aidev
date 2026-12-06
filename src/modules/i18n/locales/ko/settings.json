@@ -351,6 +351,9 @@
       },
       "opencode": {
         "description": "OpenCode CLI 어시스턴트"
+      },
+      "gemini": {
+        "description": "Google AI 구독으로 쓰는 Gemini (Antigravity CLI)"
       }
     },
     "connectionStatus": "연결 상태",
@@ -448,7 +451,7 @@
     },
     "defaultMode": {
       "label": "새 채팅의 기본 권한 모드",
-      "description": "모든 새 Claude 채팅이 이 모드로 시작합니다. 채팅 안에서 바꾼 모드는 그 채팅에만 남습니다. 모바일 앱과 같이 씁니다.",
+      "description": "모든 새 {{agent}} 채팅이 이 모드로 시작합니다. 채팅 안에서 바꾼 모드는 그 채팅에만 남습니다. 모바일 앱과 같이 씁니다.",
       "providerDefault": "엔진 기본값 (도구마다 확인)"
     },
     "modes": {
@@ -465,7 +468,8 @@
       "claude": "Model Context Protocol 서버는 Claude에 추가 도구와 데이터 소스를 제공합니다",
       "cursor": "Model Context Protocol 서버는 Cursor에 추가 도구와 데이터 소스를 제공합니다",
       "codex": "Model Context Protocol 서버는 Codex에 추가 도구와 데이터 소스를 제공합니다",
-      "opencode": "Model Context Protocol 서버는 OpenCode에 추가 도구와 데이터 소스를 제공합니다"
+      "opencode": "Model Context Protocol 서버는 OpenCode에 추가 도구와 데이터 소스를 제공합니다",
+      "gemini": "Model Context Protocol 서버는 Gemini에 추가 도구와 데이터 소스를 제공합니다"
     },
     "addButton": "MCP 서버 추가",
     "empty": "설정된 MCP 서버 없음",

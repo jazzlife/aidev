@@ -100,10 +100,10 @@ export type ScoreIndex = 'coding' | 'intelligence' | 'agentic';
  * model floor..ceiling × effort floor..ceiling ('split'). `preview` is what D0..D4 run at — computed by the gateway.
  */
 export type ProviderPolicyEntry = {
-  /** whether this account routes to the provider (OpenCode is on where an administrator enabled it) */
+  /** whether this account routes to the provider (an administrator may switch it per account) */
   allowed?: boolean;
   mode: 'tier' | 'split';
-  /** false for a provider without a tier table (OpenCode): it always runs the split — over the model it starts on until the user sets a ladder (`own_ladder`) */
+  /** false for a provider without a tier table (Gemini, OpenCode): it always runs the split — over the model it starts on until the user sets a ladder (`own_ladder`) */
   tier_table?: boolean; own_ladder?: boolean;
   ladder: string[] | null; floor: string | null; ceiling: string | null; effort_floor: string | null; effort_cap: string | null;
   effort_ladder: string[];
@@ -309,6 +309,10 @@ export const aidevApi = {
   claudeLoginStart: () => post('/api/aidev-tools/claude-login/start', {}).then((response) => readRuntimeData<{ loginId: string; url: string }>(response)),
   claudeLoginCode: (loginId: string, code: string) => post('/api/aidev-tools/claude-login/code', { login_id: loginId, code }).then((response) => readRuntimeData<{ issuedAt: number; expiresAt: number }>(response)),
   claudeLoginCancel: (loginId: string) => post('/api/aidev-tools/claude-login/cancel', { login_id: loginId }).then(() => undefined),
+  /** In-app Gemini login (runtime `/api/providers/gemini/login/*`): agy's Google sign-in address, then the code it shows. */
+  geminiLoginStart: () => post('/api/providers/gemini/login/start', {}).then((response) => readRuntimeData<{ loginId: string; url: string }>(response)),
+  geminiLoginCode: (loginId: string, code: string) => post('/api/providers/gemini/login/code', { login_id: loginId, code }).then((response) => readRuntimeData<{ authenticated: true }>(response)),
+  geminiLoginCancel: (loginId: string) => post('/api/providers/gemini/login/cancel', { login_id: loginId }).then(() => undefined),
   /** The providers OpenCode holds a credential for in this runtime (ids only). */
   openCodeLoginProviders: () => authenticatedFetch('/api/aidev-tools/opencode-login').then((response) => readRuntimeData<{ providers: string[] }>(response)),
   /** Stores an API key as one OpenCode provider's sign-in; the key goes to the user's runtime and is never read back. */
@@ -387,7 +391,7 @@ export const aidevApi = {
   /** Provider policy: the whole view, one provider's range, the verification order, the score index. */
   providerPolicy: () => authenticatedFetch('/api/aidev/settings/provider-policy').then((response) => readJson<ProviderPolicyView>(response)),
   setProviderPolicy: (patch: ProviderPolicyPatch) => post('/api/aidev/settings/provider-policy', patch, 'PUT').then((response) => readJson<ProviderPolicyView>(response)),
-  /** Administrators: whether this account routes to `engine` at all (OpenCode is off until switched on). */
+  /** Administrators: whether this account routes to `engine` at all. */
   setAccountEngine: (engine: Engine, enabled: boolean) => post('/api/aidev/settings/account-engines', { engine, enabled }, 'PUT').then((response) => readJson<ProviderPolicyView>(response)),
   setVerifyPriority: (order: Engine[] | null) => post('/api/aidev/settings/verify-priority', { order }, 'PUT').then((response) => readJson<ProviderPolicyView>(response)),
   setScoreIndex: (index: ScoreIndex) => post('/api/aidev/settings/score-index', { index }, 'PUT').then((response) => readJson<ProviderPolicyView>(response)),

@@ -21,7 +21,7 @@ const { MODEL_LADDER, EFFORT_LADDER, ENGINES } = await import('../dist/store-aid
 const { TIER_TABLE } = await import('../dist/routing.js');
 
 // ---- the catalog is the tier table's models (same names, weakest first) ----------------------------------------
-assert.deepEqual(ENGINES.filter((engine) => !MODEL_CATALOG[engine]), ['opencode'], 'OpenCode has no fixed catalog: its models are per account');
+assert.deepEqual(ENGINES.filter((engine) => !MODEL_CATALOG[engine]), ['gemini', 'opencode'], 'Gemini and OpenCode have no fixed catalog: their models are per account');
 for (const engine of ENGINES.filter((e) => MODEL_CATALOG[e])) {
   assert.deepEqual(MODEL_CATALOG[engine].map((m) => m.model), MODEL_LADDER[engine], `${engine} catalog = MODEL_LADDER`);
   for (const m of MODEL_CATALOG[engine]) for (const effort of m.efforts) assert.ok(EFFORT_LADDER[engine].includes(effort), `${engine} ${m.model} ${effort}`);
@@ -98,7 +98,7 @@ assert.throws(() => store.setEffortCap(uid, { claude: 'medium' }), /below its fl
 store.setEffortFloor(uid, { claude: 'low' });
 assert.equal(store.scoreIndex(uid), 'coding', 'Coding Index by default');
 store.setScoreIndex(uid, 'agentic'); assert.equal(store.scoreIndex(uid), 'agentic'); store.setScoreIndex(uid, null);
-assert.throws(() => store.setVerifyPriority(uid, ['gemini']), /engines must be among/);
+assert.throws(() => store.setVerifyPriority(uid, ['mistral']), /engines must be among/);
 // a chat floor above the account ceiling lifts the ceiling with it
 store.setSessionModelFloor(uid, 'chat-f', { claude: 'best' });
 assert.equal(store.providerPolicy(uid, 'claude', 'chat-f').ceiling, 'best');

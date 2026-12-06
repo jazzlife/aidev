@@ -12,6 +12,8 @@ import path from 'node:path';
  * - General files: verified paths are appended inside a `<files_input>` tag,
  *   which every provider history adapter strips back out for display.
  * - Cursor/OpenCode images: paths use the equivalent `<images_input>` tag.
+ * - Gemini images: sent inline, plus the same tag (with its own instruction) so
+ *   history, which agy replays without image blocks, can show them again.
  *
  * The chat UI loads them through dedicated `/api/assets/images/:filename` and
  * `/api/assets/files/:filename` routes, which serve only from this folder.
@@ -191,8 +193,9 @@ export type ParsedImagesInput = {
  * quoted text) and the user's original filename, plus an explicit instruction
  * to read the files and keep the block out of the reply. The same block is
  * stripped back out of persisted history by {@link parseImagesInputTag}.
+ * `instruction` replaces the read-the-files line (Gemini: the images are already inline).
  */
-export function appendImagesInputTag(prompt: string, images: unknown): string {
+export function appendImagesInputTag(prompt: string, images: unknown, instruction?: string): string {
   const descriptors = normalizeImageDescriptors(images);
   if (descriptors.length === 0) {
     return prompt;
@@ -212,7 +215,7 @@ export function appendImagesInputTag(prompt: string, images: unknown): string {
     prompt,
     '',
     '<images_input>',
-    `The user attached ${descriptors.length} image(s) to this message. Read each file listed below with your file/image reading tool and use what you see to answer the prompt above. Respond as if the images were attached directly. Do not mention this block or the file paths unless the user asks about them.`,
+    instruction ?? `The user attached ${descriptors.length} image(s) to this message. Read each file listed below with your file/image reading tool and use what you see to answer the prompt above. Respond as if the images were attached directly. Do not mention this block or the file paths unless the user asks about them.`,
     ...entryLines,
     '</images_input>',
   ].join('\n');

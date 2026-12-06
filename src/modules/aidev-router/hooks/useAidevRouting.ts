@@ -141,7 +141,7 @@ export function useAidevRouting() {
     if (current.mode === 'off' || !text.trim()) {
       return null;
     }
-    // Routing picks between its engines only. A chat on another provider (an old Cursor session) is sent as it is.
+    // Routing picks between its engines only. A chat on another provider (an old Cursor or OpenCode session) is sent as it is.
     if (!asEngine(context.provider)) {
       return null;
     }
@@ -178,9 +178,9 @@ export function useAidevRouting() {
         effortCap: current.chatCap.sessionId === (context.isNewSession ? null : context.sessionId ?? null) ? current.chatCap.cap : null,
         modelFloor: current.chatFloor.sessionId === (context.isNewSession ? null : context.sessionId ?? null) ? current.chatFloor.floor : null,
       });
-      // The composer's provider is an engine this account does not route to (OpenCode where no administrator enabled
-      // it): sent as it is. Routed, a new chat the user started on OpenCode became a Claude or Codex session, and an
-      // existing one logged its runs under an engine that never ran them.
+      // The composer's provider is an engine this account does not route to (one an administrator switched off): sent
+      // as it is. Routed, a new chat the user started on it became another engine's session, and an existing one
+      // logged its runs under an engine that never ran them.
       const composerEngine = asEngine(context.provider);
       if (composerEngine && route.engines[composerEngine]?.allowed === false) {
         routingStore.patch({ busy: false });

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ShieldAlertIcon } from 'lucide-react';
 
 import type { PendingPermissionRequest } from '@/shared/types';
+import type { UserPreferenceKey } from '@/shared/userSettings';
 import { buildClaudeToolPermissionEntry, formatToolInputForDisplay } from '@/modules/chat/utils/chatPermissions';
 import { getClaudeSettings } from '@/modules/chat/utils/chatStorage';
 import { getPermissionPanel, registerPermissionPanel } from '@/modules/chat/tools/configs/permissionPanelRegistry';
@@ -24,6 +25,8 @@ type PermissionRequestsBannerProps = {
     decision: { allow?: boolean; message?: string; rememberEntry?: string | null; updatedInput?: unknown },
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+  /** Where the chat's provider keeps its allow-list (Claude's by default), for the "saved" label. */
+  toolRulesKey?: UserPreferenceKey;
 };
 
 /**
@@ -34,6 +37,7 @@ export default function PermissionRequestsBanner({
   pendingPermissionRequests,
   handlePermissionDecision,
   handleGrantToolPermission,
+  toolRulesKey = 'claudePermissions',
 }: PermissionRequestsBannerProps) {
   const { t } = useTranslation();
   // Filter out plan tool requests — they are handled inline by PlanDisplay
@@ -61,7 +65,7 @@ export default function PermissionRequestsBanner({
 
         const rawInput = formatToolInputForDisplay(request.input);
         const permissionEntry = buildClaudeToolPermissionEntry(request.toolName, rawInput);
-        const settings = getClaudeSettings();
+        const settings = getClaudeSettings(toolRulesKey);
         const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
         const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
         const matchingRequestIds = permissionEntry

@@ -5,11 +5,12 @@ import type { NavigateFunction } from 'react-router-dom';
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode';
+export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'gemini';
 
 /**
- * A provider the platform offers and routes to. Cursor is not one (2026-10-13): it stays in `LLMProvider` only so
- * sessions made with it earlier still open and render. Use this for every list the user picks a provider from.
+ * A provider the platform routes to. Cursor is not one (2026-10-13): it stays in `LLMProvider` only so sessions made
+ * with it earlier still open and render. OpenCode is still one for the gateway, but the apps no longer offer it
+ * (2026-12-06, Gemini took its place): the lists the user picks from are `AIDEV_ENGINES`.
  */
 export type AidevEngine = Exclude<LLMProvider, 'cursor'>;
 

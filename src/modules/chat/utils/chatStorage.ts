@@ -1,5 +1,5 @@
 import type { ClaudeSettings } from '@/shared/types';
-import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
+import { readUserPreference, writeUserPreference, type UserPreferenceKey } from '@/shared/userSettings';
 
 export const safeLocalStorage = {
   setItem: (key: string, value: string) => {
@@ -44,13 +44,14 @@ export const safeLocalStorage = {
 
 /**
  * Claude's tool-permission settings, stored in auth.db so the allow-list a user
- * builds up on one machine applies on the next.
+ * builds up on one machine applies on the next. `key` reads another provider's
+ * rules of the same shape (Gemini's, whose tools carry Claude's names).
  *
  * `projectSortOrder` is a separate preference now, but stays on the returned
  * object because ClaudeSettings still describes the whole legacy blob.
  */
-export function getClaudeSettings(): ClaudeSettings {
-  const stored = readUserPreference<Partial<ClaudeSettings>>('claudePermissions', {});
+export function getClaudeSettings(key: UserPreferenceKey = 'claudePermissions'): ClaudeSettings {
+  const stored = readUserPreference<Partial<ClaudeSettings>>(key, {});
 
   return {
     allowedTools: Array.isArray(stored.allowedTools) ? stored.allowedTools : [],
@@ -60,11 +61,12 @@ export function getClaudeSettings(): ClaudeSettings {
   };
 }
 
-/** Persists Claude's tool permissions after the user grants one from the chat. */
+/** Persists Claude's (or, by `key`, Gemini's) tool permissions after the user grants one from the chat. */
 export function saveClaudePermissions(permissions: {
   allowedTools: string[];
   disallowedTools: string[];
   skipPermissions: boolean;
-}): void {
-  writeUserPreference('claudePermissions', permissions);
+}, key: UserPreferenceKey = 'claudePermissions'): void {
+  // keep what the settings store next to the rules (the default permission mode)
+  writeUserPreference(key, { ...readUserPreference<Record<string, unknown>>(key, {}), ...permissions });
 }

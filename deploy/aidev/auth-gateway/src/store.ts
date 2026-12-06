@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { aidevMethods, migrateAidev, agentName, type AgentRow } from './store-aidev.js';
+import { aidevMethods, migrateAidev, agentName, DEFAULT_ENGINES, type AgentRow } from './store-aidev.js';
 import { API_KEY_SCOPES, hashApiKey, mintApiKey, type ApiKeyScope } from './api-keys.js';
 
 /** Gateway server and offline administration share this persistent identity store. */
@@ -197,7 +197,7 @@ export function openStore(filename: string) {
     },
     async add(username: string, password: string, runtime: string, active = 1, mustChange = false) {
       if (!/^[a-z0-9_.-]{3,64}$/.test(username) || password.length < 4 || password.length > 256) throw new Error('Use a lowercase username and a password of 4–256 characters');
-      db.prepare('INSERT INTO accounts(username,password_hash,runtime,active,must_change_password) VALUES(?,?,?,?,?)').run(username, await hashPassword(password), runtime, active, mustChange ? 1 : 0);
+      db.prepare('INSERT INTO accounts(username,password_hash,runtime,active,must_change_password,engines) VALUES(?,?,?,?,?,?)').run(username, await hashPassword(password), runtime, active, mustChange ? 1 : 0, DEFAULT_ENGINES.join(','));
     },
     /** A new password (the user's own change, or the administrator's reset with `mustChange`); every session ends. */
     async setPassword(userId: number, password: string, mustChange: boolean) {

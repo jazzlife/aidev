@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 
 import { StandaloneShell } from '@/modules/standalone-shell';
-import { ClaudeLoginPanel, OpenCodeLoginPanel } from '@/modules/aidev-router';
+import { ClaudeLoginPanel, GeminiLoginPanel, OpenCodeLoginPanel } from '@/modules/aidev-router';
 import { IS_PLATFORM } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
 
@@ -64,6 +64,11 @@ const getProviderCommand = ({
     return 'opencode auth login';
   }
 
+  if (provider === 'gemini') {
+    // only with a custom command: the modal signs Gemini in through its in-app panel
+    return 'agy';
+  }
+
   return 'claude --dangerously-skip-permissions /login';
 };
 
@@ -72,6 +77,7 @@ const getProviderTitle = (provider: LLMProvider) => {
   if (provider === 'cursor') return 'Cursor CLI Login';
   if (provider === 'codex') return 'Codex CLI Login';
   if (provider === 'opencode') return 'OpenCode 로그인';
+  if (provider === 'gemini') return 'Gemini 로그인';
   return 'Claude CLI Login';
 };
 
@@ -123,6 +129,9 @@ export default function ProviderLoginModal({
             the runtime) instead of `claude /login` in a terminal, whose refresh-based login expires. */}
         {provider === 'claude' && !customCommand ? (
           <div className="flex-1 overflow-auto p-4"><ClaudeLoginPanel onClose={close} onDone={() => handleComplete(0)} /></div>
+        ) : provider === 'gemini' && !customCommand ? (
+          // Nado AI Dev: Gemini signs in through agy's own login driven by the runtime (address + pasted code)
+          <div className="flex-1 overflow-auto p-4"><GeminiLoginPanel onClose={close} onDone={() => handleComplete(0)} /></div>
         ) : provider === 'opencode' && !customCommand && !openCodeTerminal ? (
           // Nado AI Dev: OpenCode signs in with a provider's API key; the terminal list hides OpenCode Go behind a search
           <div className="flex-1 overflow-auto p-4"><OpenCodeLoginPanel onClose={close} onDone={() => handleComplete(0)} onUseTerminal={() => setOpenCodeTerminal(true)} /></div>
