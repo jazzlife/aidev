@@ -58,12 +58,12 @@
 - Dockerfile에 `AGY_URL`·`AGY_SHA512` 빌드 인자로 `/usr/local/bin/agy` 설치, `ENV AGY_CLI_DISABLE_AUTO_UPDATE=1 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`(웹 셸의 agy도 같은 저장소). `.env.example`·`runtime-image.sh`·`verify-b.sh`. **서버의 Dockerfile·runtime-image.sh·.env는 ship이 안 바꾸는 사본**이라 재빌드 전에 맞춘다.
 
 ## 4. 체크리스트
-- [~] GM-01 로그인 흐름·자격 저장 설계(로컬 실측: 주소 3회 704자·state·7 scope, 틀린 코드 거절 2.3초). 실제 성공 로그인은 서버에서 사용자가 1회
+- [~] GM-01 로그인 흐름·자격 저장(로컬: 주소 3회 704자·state·7 scope, 틀린 코드 거절 2.3초. 서버 2026-12-07: 새 이미지의 uid 1001 컨테이너에서 메뉴 → 704자 주소, redirect `antigravity.google/oauth-callback`). 실제 성공 로그인은 사용자가 1회
 - [~] GM-02 런타임 provider(§3.1) + 테스트
 - [~] GM-03 서버 공용 타입·라우트·감시·토큰·한도·셸 로그인에 `gemini`
 - [~] GM-04 aidev-tools: 엔진 화이트리스트, 부가 턴(설계·지식·판정·교훈·검증), 하위 작업, remote_agent
 - [~] GM-05 게이트웨이 엔진 + 테스트
 - [~] GM-06 프런트·모바일(OpenCode 숨김, Gemini 추가) + 테스트
-- [~] GM-07 런타임 이미지·verify-b·.env.example
+- [x] GM-07 런타임 이미지·verify-b·.env.example
 - [ ] GM-08 로컬 e2e(실제 agy + 실제 계정): 새 대화, 이어가기, 승인, 중단, 기록, 모델·강도, MCP
-- [ ] GM-09 배포·서버 확인(이미지 재빌드는 사용자 런타임 재생성 시점을 물어본 뒤)
+- [~] GM-09 배포·서버 확인: 릴리스 `4cc6fdaf` 배포, 계정 엔진 `claude,codex,gemini` 이전 확인, 이미지 `tools-20261207-agy`(agy 1.5.25) 빌드, 대화 없는 런타임 6개 재생성(verify-b: Gemini CLI 설치됨 PASS). 대화 중이던 2개(u9f1a54…, u5cc03f…)는 끝난 뒤 재생성
