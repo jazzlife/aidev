@@ -5,6 +5,7 @@ import { aidevApi, type NextAction, type RouteResult, type RunView } from '@/mod
 import { useAidevRouting } from '@/modules/aidev-router/hooks/useAidevRouting';
 import { useEscalation } from '@/modules/aidev-router/hooks/useEscalation';
 import { routingStore } from '@/modules/aidev-router/store';
+import { api } from '@/shared/api';
 
 /**
  * Runs go on in several chats at once while one is on screen. Server run #1736 (2026-11-09): the MyDrives chat's
@@ -80,6 +81,34 @@ describe('a routed run stays with the chat it ran in', () => {
     const escalation = renderHook(() => useEscalation({ sessionId: 'mydrives', resend: vi.fn(), busy: false, openSession: vi.fn(), getProjectPath: () => null }));
     await act(async () => { await escalation.result.current.handoffOnUsageLimit({ sessionId: 'mydrives', blockedEngine: 'claude', reason: 'limit' }); });
     expect(routingStore.get().escalations.mydrives?.text).toBe('');
+  });
+
+  // 2026-12-07: a chat left running in one project hit a usage limit while another project was on screen, and its
+  // handoff session was created — and opened — in the project on screen.
+  it("a usage-limit handoff lands in the limited chat's own project, never the one on screen", async () => {
+    vi.spyOn(aidevApi, 'engines').mockResolvedValue({ engines: { claude: { allowed: true, authenticated: true }, codex: { allowed: true, authenticated: true } }, engine_priority: [] } as never);
+    vi.spyOn(aidevApi, 'handoffBrief').mockResolvedValue({ text: '[인계] 브리프', files: [], userTurns: 1, projectPath: '/work/mydrives' });
+    const createSession = vi.spyOn(api.providers, 'createSession').mockResolvedValue(new Response(JSON.stringify({ data: { sessionId: 'mydrives-codex' } })));
+    routingStore.setFor('sent', 'mydrives', { runId: 30, text: '드라이브 동기화 고쳐줘', agent: 'generalist', reported: true });
+
+    // NewHyOn is on screen: nothing is created or opened, and MyDrives keeps a one-tap handoff
+    const openElsewhere = vi.fn();
+    const elsewhere = renderHook(() => useEscalation({ sessionId: 'mydrives', resend: vi.fn(), busy: false, openSession: openElsewhere, getProjectPath: () => '/work/newhyon' }));
+    let result: unknown;
+    await act(async () => { result = await elsewhere.result.current.handoffOnUsageLimit({ sessionId: 'mydrives', blockedEngine: 'claude', reason: 'claude_usage_limit:five_hour' }); });
+    expect(result).toEqual({ status: 'blocked', otherEngine: 'codex' });
+    expect(createSession).not.toHaveBeenCalled();
+    expect(openElsewhere).not.toHaveBeenCalled();
+    expect(routingStore.get().escalations.mydrives).toMatchObject({ next: { action: 'switch_engine', engine: 'codex', from_engine: 'claude' }, text: '드라이브 동기화 고쳐줘' });
+    expect(elsewhere.result.current.error).toBeNull();
+
+    // opened in MyDrives' own project, the tap carries it over there
+    const openHere = vi.fn();
+    const here = renderHook(() => useEscalation({ sessionId: 'mydrives', resend: vi.fn(), busy: false, openSession: openHere, getProjectPath: () => '/work/mydrives/' }));
+    await act(async () => { await here.result.current.run(); });
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ provider: 'codex', projectPath: '/work/mydrives' }));
+    expect(openHere).toHaveBeenCalledWith('mydrives-codex', 'codex', expect.any(String));
+    expect(routingStore.get().escalations.mydrives).toBeUndefined();
   });
 
   it("a verifier's retry waits in its own chat and is sent there, never into the chat on screen", async () => {

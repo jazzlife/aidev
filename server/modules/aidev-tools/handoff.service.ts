@@ -1,3 +1,5 @@
+import { sessionsDb } from '@/modules/database/index.js';
+
 /**
  * Engine handoff (IMPLEMENTATION-PLAN §3.8, E-03): when a failed run moves to the other engine, the
  * new session starts from a compact brief of the old one — original and latest request, files the
@@ -55,12 +57,17 @@ export function buildHandoffBrief(messages: HistoryMessage[], input: Omit<Handof
   return { text: lines.join('\n\n'), files: [...files], userTurns: userTexts.length };
 }
 
-/** Used by aidev-tools.routes.ts (`POST /handoff`). */
+/**
+ * Used by aidev-tools.routes.ts (`POST /handoff`). `projectPath` is the project the old session belongs to (null: not
+ * recorded): the new session is created there, never in whatever project the screen shows (2026-12-07: a usage-limit
+ * handoff of a chat left running opened in the project the user had moved to).
+ */
 export const handoffService = {
-  async build(input: HandoffInput): Promise<{ text: string; files: string[]; userTurns: number }> {
+  async build(input: HandoffInput): Promise<{ text: string; files: string[]; userTurns: number; projectPath: string | null }> {
     // Lazy: the providers module imports this module's barrel (see lesson-curator.service.ts).
     const { sessionsService } = await import('@/modules/providers/index.js');
     const history = await sessionsService.fetchHistory(input.sessionId, { limit: 400, offset: 0 });
-    return buildHandoffBrief(history.messages as HistoryMessage[], input);
+    const session = sessionsDb.getSessionById(input.sessionId) ?? sessionsDb.getSessionByProviderSessionId(input.sessionId);
+    return { ...buildHandoffBrief(history.messages as HistoryMessage[], input), projectPath: session?.project_path?.trim() || null };
   },
 };

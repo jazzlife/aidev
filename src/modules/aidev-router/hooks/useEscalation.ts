@@ -15,7 +15,10 @@ type UseEscalationArgs = {
   busy: boolean;
   /** Opens another session (the handoff target, bound to `engine`) in the host UI. */
   openSession: (sessionId: string, engine: Engine, title: string) => void;
-  /** Project path of the open session; the handoff session is created in the same project. */
+  /**
+   * Project path shown on screen. The handoff session is created in the old session's own project (the server's
+   * record), and only when that is this one: `openSession` registers it under the project on screen.
+   */
   getProjectPath: () => string | null;
 };
 
@@ -33,6 +36,11 @@ type HandoffArgs = {
   /** a request typed now, sent in the new session after the brief (engine switch-back) */
   appendText?: string;
 };
+
+/** Whether two project paths name the same folder (a trailing slash aside). */
+function samePath(a: string, b: string): boolean {
+  return a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+}
 
 /**
  * The provider a usage-limited chat continues on: the first of the user's work order (then the rest) that is not the
@@ -75,13 +83,22 @@ export function useEscalation({ sessionId: openSessionId, resend, busy: chatBusy
 
   const dismiss = useCallback(() => { routingStore.setFor('escalations', openSessionId, null); setError(null); }, [openSessionId]);
 
-  /** Builds the brief, opens a session on `engine` in the same project, and queues the brief for it. */
-  const handoff = useCallback(async ({ engine, fromEngine, sessionId, text, reason, plan, oneShotAgent, title, appendText }: HandoffArgs) => {
-    const projectPath = getProjectPath();
-    if (!projectPath) { setError('인계할 프로젝트 경로를 찾지 못했습니다'); return; }
+  /**
+   * Builds the brief, opens a session on `engine` in the old session's project, and queues the brief for it. False
+   * when nothing was opened — among others when that chat belongs to another project than the one on screen
+   * (2026-12-07: a chat left running in one project was handed off into the project the user had moved to).
+   */
+  const handoff = useCallback(async ({ engine, fromEngine, sessionId, text, reason, plan, oneShotAgent, title, appendText }: HandoffArgs): Promise<boolean> => {
+    const screenPath = getProjectPath();
     setBusy(true);
     try {
       const brief = await aidevApi.handoffBrief(sessionId, { from_engine: fromEngine, to_engine: engine, reason });
+      const projectPath = brief.projectPath || screenPath;
+      if (!projectPath) { setError('인계할 프로젝트 경로를 찾지 못했습니다'); return false; }
+      if (screenPath && !samePath(projectPath, screenPath)) {
+        setError(`이 채팅은 다른 프로젝트(${projectPath})의 채팅입니다 — 그 프로젝트에서 채팅을 열고 다시 인계해주세요`);
+        return false;
+      }
       const response = await api.providers.createSession({ provider: engine, projectPath, initialMessage: text || brief.text });
       const body = await response.json() as { data?: { sessionId?: string } };
       const newId = body.data?.sessionId;
@@ -92,8 +109,10 @@ export function useEscalation({ sessionId: openSessionId, resend, busy: chatBusy
       routingStore.patch({ pendingHandoff: { sessionId: newId, text: appendText ? `${brief.text}\n\n## 이어서 할 요청\n${appendText}` : brief.text }, oneShotPlan: plan, oneShotAgent });
       routingStore.setFor('escalations', sessionId, null);
       openSession(newId, engine, title);
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '인계 실패');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -188,7 +207,7 @@ export function useEscalation({ sessionId: openSessionId, resend, busy: chatBusy
     const text = sent?.text ?? '';
     const agentName = sent?.agent ?? null;
     setError(null);
-    await handoff({
+    const handedOff = await handoff({
       engine: otherEngine,
       fromEngine: args.blockedEngine,
       sessionId: args.sessionId,
@@ -198,7 +217,18 @@ export function useEscalation({ sessionId: openSessionId, resend, busy: chatBusy
       oneShotAgent: agentName && agentName !== 'agent-architect' ? agentName : null,
       title: `[${ENGINE_LABELS[otherEngine]} 인계] ${(text || '이어서 작업').slice(0, 60)}`,
     });
-    return { status: 'handed-off', otherEngine };
+    if (handedOff) return { status: 'handed-off', otherEngine };
+    // Not carried over from here (the chat belongs to another project than the screen's, or the move failed): the
+    // chat keeps a one-tap handoff for when it is opened in its own project, instead of stopping without a word. The
+    // card names the move; an error left here would show on it later, in the chat's own project, where it is untrue.
+    setError(null);
+    routingStore.setFor('escalations', args.sessionId, {
+      next: { action: 'switch_engine', engine: otherEngine, from_engine: args.blockedEngine, model: null, effort: null, depth: null, from_run: 0, chain: 0, reason: args.reason },
+      text,
+      sessionId: args.sessionId,
+      agent: agentName,
+    });
+    return { status: 'blocked', otherEngine };
   }, [busy, handoff]);
 
   /**
@@ -239,7 +269,7 @@ export function useEscalation({ sessionId: openSessionId, resend, busy: chatBusy
     : next.action === 'retry_same' ? '같은 설정으로 다시 시도'
       : next.action === 'retry_worker' ? '지적된 문제를 작업자에게 다시 맡기기'
         : next.action === 'escalate_tier' ? `더 강한 모델로 다시 시도 (${next.model}${next.effort ? ` · ${next.effort}` : ''})`
-          : next.action === 'switch_engine' && next.engine ? `${ENGINE_LABELS[next.engine]}로 인계 (${next.model})`
+          : next.action === 'switch_engine' && next.engine ? `${ENGINE_LABELS[next.engine]}로 인계${next.model ? ` (${next.model})` : ''}`
             : null;
   return { escalation, agentName: last?.agent.name ?? null, label, busy, error, run, dismiss, takeHandoff, handoffOnUsageLimit, switchBack };
 }
