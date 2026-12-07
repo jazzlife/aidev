@@ -56,6 +56,20 @@ export function isGeminiUsageLimit(message: string): boolean {
   return /usage limit|limit reached|quota|rate[_ ]limit|resource[_ ]exhausted|too many requests/i.test(message);
 }
 
+/**
+ * A quota notice agy sends as the turn's answer instead of an error (2026-12-07, a None-project chat:
+ * "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h7m57s."):
+ * the run ended as a success, so neither the usage-limit hold nor the handoff happened. Matched against the whole
+ * last text of the turn, strictly — an answer that merely talks about quotas is not one. Exported for its test.
+ */
+export function parseGeminiQuotaReply(text: string, now = Date.now()): ProviderUsageLimit | null {
+  const match = /^\s*(?:⚠\uFE0F?\s*)?Individual quota reached\.[^\n]*?(?:Resets in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\.?)?\s*$/i.exec(text);
+  if (!match) return null;
+  const [hours, minutes, seconds] = [match[1], match[2], match[3]].map((part) => Number(part) || 0);
+  const wait = ((hours * 60 + minutes) * 60 + seconds) * 1000;
+  return { type: 'unknown', resetsAt: wait > 0 ? now + wait : null };
+}
+
 /** The limit window a refusal names, for the drawer and the handoff. */
 function readUsageLimit(message: string): ProviderUsageLimit {
   if (/5-hour|five[- ]hour/i.test(message)) return { type: 'five_hour', resetsAt: null };
@@ -247,8 +261,17 @@ async function queryGemini(
     sessionId: sessionId || capturedSessionId || null,
     mcpServerNames: mcpServers.map((server) => server.name),
   });
+  // the turn's last streamed answer, for a quota notice sent as the answer (parseGeminiQuotaReply)
+  let lastReply = '';
+  let replyOpen = false;
   const emit = (messages: ReturnType<GeminiTranscriptFolder['apply']>) => {
     for (const message of messages) {
+      if (message.kind === 'stream_delta') {
+        lastReply = replyOpen ? lastReply + (message.content ?? '') : message.content ?? '';
+        replyOpen = true;
+      } else if (message.kind !== 'stream_end') {
+        replyOpen = false;
+      }
       sendMessage(ws, message);
     }
   };
@@ -440,6 +463,11 @@ async function queryGemini(
           providerUsageLimitsService.recordBlock(PROVIDER, blockingUsageLimit);
         }
         notifyRunFailed({ userId: ws?.userId || null, provider: PROVIDER, sessionId: appSessionId, sessionName: sessionSummary, error: failure });
+      } else if (parseGeminiQuotaReply(lastReply)) {
+        // the answer is agy's quota notice: held and handed over like a refusal
+        blockingUsageLimit = parseGeminiQuotaReply(lastReply);
+        providerUsageLimitsService.recordBlock(PROVIDER, blockingUsageLimit!);
+        notifyRunFailed({ userId: ws?.userId || null, provider: PROVIDER, sessionId: appSessionId, sessionName: sessionSummary, error: new Error(lastReply.trim()) });
       } else {
         providerUsageLimitsService.recordClear(PROVIDER);
         notifyRunStopped({ userId: ws?.userId || null, provider: PROVIDER, sessionId: appSessionId, sessionName: sessionSummary, stopReason: 'completed' });

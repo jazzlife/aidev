@@ -233,6 +233,9 @@ export function useChatSessionState({
   const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadAllOverlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLoadedSessionKeyRef = useRef<string | null>(null);
+  // The project the chat view was last shown for: a running chat is kept on screen without a selected session only
+  // while that is still the project on screen.
+  const viewProjectIdRef = useRef<string | null>(null);
   /**
    * Tracks the last processed value from `useProjectsState.newSessionTrigger`.
    *
@@ -684,11 +687,17 @@ export function useChatSessionState({
   // after every load. Both are always current when the effect does run,
   // because React recreates the closure on each render.
   useEffect(() => {
+    const sameProject = viewProjectIdRef.current === (selectedProject?.projectId ?? null);
+    viewProjectIdRef.current = selectedProject?.projectId ?? null;
     if (!selectedSession || !selectedProject) {
       // A freshly created session can be mid-run before the router has a
       // canonical selectedSession (the URL effect synthesizes one on the
-      // next render). Keep the active view intact instead of wiping it.
-      if (currentSessionId && processingSessionsRef.current?.has(currentSessionId)) {
+      // next render). Keep the active view intact instead of wiping it —
+      // but not after the user moved to another project: the running chat
+      // stayed on screen there, and a command typed into it was sent to
+      // that chat with the other project's context (2026-12-07: a None
+      // chat's handoff opened in LEDgo).
+      if (sameProject && currentSessionId && processingSessionsRef.current?.has(currentSessionId)) {
         return;
       }
 
