@@ -66,4 +66,4 @@
 - [~] GM-06 프런트·모바일(OpenCode 숨김, Gemini 추가) + 테스트
 - [x] GM-07 런타임 이미지·verify-b·.env.example
 - [ ] GM-08 로컬 e2e(실제 agy + 실제 계정): 새 대화, 이어가기, 승인, 중단, 기록, 모델·강도, MCP
-- [~] GM-09 배포·서버 확인: 릴리스 `4cc6fdaf` 배포, 계정 엔진 `claude,codex,gemini` 이전 확인, 이미지 `tools-20261207-agy`(agy 1.5.25) 빌드, 대화 없는 런타임 6개 재생성(verify-b: Gemini CLI 설치됨 PASS). 대화 중이던 2개(u9f1a54…, u5cc03f…)는 끝난 뒤 재생성
+- [~] GM-09 배포·서버 확인: 릴리스 `4cc6fdaf` 배포, 계정 엔진 `claude,codex,gemini` 이전 확인, 이미지 `tools-20261207-agy`(agy 1.5.25) 빌드, 런타임 8개 모두 새 이미지로 재생성(12-07 6개, 12-08 대화가 끝난 2개; 모두 healthy·agy 1.5.25, verify-b: Gemini CLI 설치됨 PASS)
