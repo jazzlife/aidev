@@ -140,6 +140,7 @@
 - 노출: `AIDEV_DELEGATE=1`일 때만 `tools/list`에 `delegate_task`·`delegate_result` 두 개를 더한다(I-2). 하위 에이전트 턴에는 플랫폼 MCP 자체가 없다(재위임·원격 PC 조작 불가).
 - `delegate_task` 입력: `task`(필수, 자기완결적 지시, ≤ 60000자), `mode`(`read`|`edit`, 기본 read), `role?`, `agent?`(전문가 이름), `depth?`(0~4), `sessionId?`(같은 지휘자 run 안의 하위 대화 이어 가기), `waitSec?`(0~600, 기본 240).
 - `delegate_result` 입력: `taskId`, `waitSec?`(0~600, 기본 240). 기존 `platform_ship_status`처럼 끝날 때까지 이어서 기다린다 — 엔진별 MCP 호출 제한 시간에 기대지 않고, 읽기 작업 여러 개를 먼저 맡기고 나중에 모아 받는 병렬도 된다.
+- 엔진별 MCP 호출 제한: Codex 45분(`tool_timeout_sec 2700`)·OpenCode 45분(설정값), **agy(Gemini)는 3분**(12-09 실측, "MCP tool call … timed out after 3m0s"; ACP로 넘기는 서버 설정엔 제한 시간 칸이 없다) → Gemini 지휘자는 호출당 최대 150초만 기다리고 `running`을 돌려준다(`MAX_WAIT_SEC_BY_ENGINE`).
 - 출력: `{ status, taskId, role, agent, engine, model, effort, seconds, report, sessionId, runId, message? }`
   - `running` 아직 진행 중(`delegate_result`로 이어서) / `done` 보고 완료 / `paused` 사용량 한도로 일시정지(§7) / `expired` 하위 세션이 사라짐(지휘자 run 종료·런타임 재시작·20분 미사용) — 요약을 담아 새로 보낼 것 / `busy` 수정 잠금 중 / `unavailable` 스위치 꺼짐·오케스트레이션 세션 아님·엔진 로그아웃·지정 모델 없음 / `refused` 권한(§6.3)·상한 초과 / `failed` 실행 오류 / `cancelled` 지휘자 run이 끝나 중단됨.
 - 지휘자 지시문(`composeAgentInstructions`에 오케스트레이션 세션의 턴만 추가): 역할표, 위임 규칙(자기완결 지시·보고 재확인·수정 위임 중 직접 수정 금지), `paused`를 받으면 받은 결과까지 정리하고 사용자에게 일시정지를 알린 뒤 턴을 마칠 것.
@@ -201,6 +202,7 @@
 - 지휘자 턴의 Fable 일시정지는 `complete { exitCode:0, aborted:true, modelLimit:{model:'fable', resetsAt} }`로 끝낸다. ① `usageLimit`으로 싣지 않는다 — 게이트웨이가 Claude 엔진 전체를 막아 다른 일반 채팅의 라우팅이 바뀐다(§2, §17-3). ② exit 1로 끝내지 않는다 — 실패로 세어 `decideNext`·교훈을 탄다. 중단(exit 0, verify:false)은 outcome `unknown`으로 아무것도 배우지 않는다. 채팅에는 "Fable 주간 한도 — 일시정지, 해제되면 자동으로 이어 갑니다" 상태 문구를 보낸다. `recordBlock`도 하지 않는다(엔진 차단 아님).
 - 하위 작업의 Fable 일시정지: 하위 run 결과에 `usage_limit`을 싣지 않고(같은 이유) exit 0·`verify:false`로 기록, `delegate_task`는 `paused`.
 - 해제 판별: Fable 창은 SDK가 이름을 주지 않으므로(`claude-runtime.provider.js:707`) 기억한 해제 시각(`fableLimitedUntil`/거절의 `resetsAt`)이 지났으면 재개를 시도한다. 다시 거절되면 다시 일시정지(같은 행 갱신).
+- 다른 모델 몫(Opus 주간 등, `rate_limit_event`에 `seven_day_<모델>`로 이름이 옴, 12-09 추가): 오케스트레이션 세션의 턴이 그 거절로 오류로 끝나면(던진 오류 또는 `is_error` 결과) 지휘자·하위 작업 모두 같은 방식으로 일시정지 — `modelLimit:{model, resetsAt}`(시각이 없으면 5시간 뒤), 계정 한도로 싣지 않음. 일반 세션은 지금처럼 오류 문구("다른 Claude 모델로 다시 보내세요").
 
 ### 7.5 5분 확인과 재개 (런타임)
 - `delegate_pauses`에 행이 있을 때만 5분 타이머가 돈다(행이 없으면 타이머 없음). 런타임 시작 시 행이 있으면 다시 켠다(재시작에도 이어짐).
@@ -312,6 +314,7 @@
 - [x] OR-00b 재검증(§17, 12-09)
 - [x] OR-01 실측 — 필요 없어짐: 하위 대화 이어 가기를 상태 없는 요약 재전송으로 구현(§6.2), 해제 판별은 `snapshot()`(§7.5)
 - [~] OR-10~18 게이트웨이(로컬: 기존 38개 + `delegation-test.mjs` 통과, 배포 전)
+- [x] 배포 전 빈틈(12-09): Opus 등 모델 몫 거절도 지휘자·하위 작업 일시정지(§7.4), Gemini 지휘자 대기 150초(§5)
 - [~] OR-20~27 런타임(로컬: 새 테스트 + 서버 전체 테스트 통과 — Codex 런타임 테스트 12개는 이 Mac의 node_modules에 Codex CLI 바이너리가 없어 원래 실패, 배포 전)
 - [~] OR-30~33 앱(로컬: vitest 전체·빌드 통과, 배포 전)
 - [~] OR-40~46 무영향 테스트(필드 없음 → payload·지시문·MCP 환경·`tools/list`·registry 끝 보고 동일을 테스트로 고정)
@@ -324,7 +327,7 @@
 2. **`session_settings`에 칸 추가 금지**: 그 표의 정리 DELETE 네 곳(`store-aidev.ts:404, 421, 454, 487`)이 기존 네 칸만 보고 행을 지워, 사용자가 채팅의 강도 상한을 지우면 오케스트레이션 설정까지 사라진다 → 별도 표 `session_orchestration`(기존 SQL 무수정).
 3. **Fable 몫을 한도로 보고하면 기존 서비스가 바뀐다**: run의 `usage_limit_resets_at`은 Claude 엔진 전체 차단이 되어 다른 일반 채팅의 라우팅이 Claude를 건너뛴다. exit 1로 끝내면 실패로 세어 `decideNext`·교훈 정리를 탄다 → 중단(exit 0, verify:false) + `modelLimit`(§7.4).
 4. **새 next action 불필요**: `pause_limit`을 만들면 옛 앱·새 앱 escalation 코드를 건드린다 → 오케스트레이션 세션의 한도 실패는 `decideNext`를 건너뛰고(next 없음), 일시정지 카드는 런타임 목록에서(§7.3).
-5. **MCP 중단 처리와 호출 제한 시간**: 동기 `delegate_task`는 엔진별 MCP 호출 제한 시간(agy 미확인)에 걸리고, 중단을 위해 MCP 프로세스(기존 도구 공용)를 고쳐야 했다 → `waitSec` + `delegate_result`(기존 긴 도구와 같은 방식), 하위 턴 수명은 지휘자 run 감시로(§5, §6.5). MCP 프로세스 무수정(I-8).
+5. **MCP 중단 처리와 호출 제한 시간**: 동기 `delegate_task`는 엔진별 MCP 호출 제한 시간(agy 3분, 12-09 실측)에 걸리고, 중단을 위해 MCP 프로세스(기존 도구 공용)를 고쳐야 했다 → `waitSec` + `delegate_result`(기존 긴 도구와 같은 방식), 하위 턴 수명은 지휘자 run 감시로(§5, §6.5). MCP 프로세스 무수정(I-8).
 6. **권한 모드 전달**: 세 엔진 런타임의 MCP 환경에 `AIDEV_PERMISSION_MODE`를 넣는 대신 `dispatchRun`(턴 옵션이 모이는 한 곳)에서 오케스트레이션 턴만 지휘자 맥락을 기록하고 `AIDEV_RUN_ID`로 찾는다(§6.3). 엔진 런타임 수정은 Claude의 `strictModel` 하나로 줄었다.
 7. **지휘자 엔진 변경 인계(`switch_back`) 제외**: 인계는 새 세션을 만들어 토글 상속·일시정지 이전이 필요했다 → 1단계는 지휘자 엔진을 세션 동안 고정, 오케스트레이션 세션의 `/route`는 `switch_back`을 내지 않는다(§4.0). 같은 엔진 안의 모델 변경만.
 8. **새 응답 필드는 참일 때만**: `orchestration:false`·`delegation_allowed:false`도 응답 바이트를 바꾼다 → 참일 때만 넣는다(I-2, OR-40).

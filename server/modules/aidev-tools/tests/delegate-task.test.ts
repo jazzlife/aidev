@@ -129,3 +129,21 @@ test('only an orchestration turn\'s MCP process is told to list the delegate too
   // no run to find the conductor by: nothing to delegate from
   assert.equal(aidevToolsService.getMcpServerConfig({ runId: null, delegation: true })?.env.AIDEV_DELEGATE, undefined);
 });
+
+test('a Gemini conductor waits at most 150 s per call: agy cuts an MCP tool call at 3 minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // the sub-task never gets past its route: only the wait decides when the call returns
+  globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+  try {
+    for (const [provider, returned] of [['gemini', 'running'], ['claude', null]] as const) {
+      delegateTaskService.configure({ activeConductor: (id) => (id === 900 ? { appSessionId: 'orch-1', conductor: conductor({ provider }) } : null) });
+      let status: string | null = null;
+      void delegateTaskService.start(900, { task: 'look', waitSec: 600 }).then((result) => { status = result.status; });
+      t.mock.timers.tick(150_000);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(status, returned, provider);
+    }
+  } finally {
+    delegateTaskService.closeAll();
+  }
+});

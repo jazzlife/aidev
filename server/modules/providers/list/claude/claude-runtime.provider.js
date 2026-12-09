@@ -968,18 +968,24 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
   // This turn runs on Fable; a refusal that is Fable's own weekly share re-runs the turn on Opus below.
   let fableTurn = false;
   let retryOnOpus = false;
-  // An orchestration turn whose user named Fable (ORCHESTRATION-PLAN §7.4): Fable's own share running out pauses the
-  // turn — the runtime resumes the chat once it is back — instead of re-running it on Opus. Every other turn: false.
-  const strictFable = sanitizeAidevOptions(options.aidev)?.delegation?.strictModel === true;
+  // An orchestration turn (ORCHESTRATION-PLAN §7.4): one model's own share running out pauses it — the runtime resumes the
+  // chat once it is back. Every other turn: null, and nothing below pauses.
+  const delegation = sanitizeAidevOptions(options.aidev)?.delegation ?? null;
+  // ... whose user named Fable: Fable's own share pauses the turn instead of re-running it on Opus.
+  const strictFable = delegation?.strictModel === true;
   // Ends the turn as stopped (exit 0: nothing to learn or verify), naming the model whose share ran out. No usage limit:
   // the account has room, and naming one would block Claude for every chat of the account.
-  const sendFablePause = () => {
+  const sendModelPause = (model, resetsAt) => {
     turnCompleteSent = true;
-    const resetsAt = fableLimitedUntil || null;
-    ws.send(createNormalizedMessage({ kind: 'status', text: `Fable 주간 한도 도달 — 일시정지합니다. 한도가 풀리면 자동으로 이어 갑니다${resetsAt ? ` (${new Date(resetsAt).toLocaleString()} 이후)` : ''}`, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
-    ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0, aborted: true, modelLimit: { model: 'fable', resetsAt } }));
-    console.log(`[Claude SDK] Fable weekly share spent until ${resetsAt ? new Date(resetsAt).toISOString() : 'unknown'}: orchestration turn paused (strict model)`);
+    const name = model.charAt(0).toUpperCase() + model.slice(1);
+    ws.send(createNormalizedMessage({ kind: 'status', text: `${name} 주간 한도 도달 — 일시정지합니다. 한도가 풀리면 자동으로 이어 갑니다${resetsAt ? ` (${new Date(resetsAt).toLocaleString()} 이후)` : ''}`, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+    ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0, aborted: true, modelLimit: { model, resetsAt } }));
+    console.log(`[Claude SDK] ${name} share spent until ${resetsAt ? new Date(resetsAt).toISOString() : 'unknown'}: orchestration turn paused`);
   };
+  const sendFablePause = () => sendModelPause('fable', fableLimitedUntil || null);
+  // An orchestration turn refused on its own model's window (Opus weekly …, named in `rate_limit_event`): paused as that
+  // model, its reset time else five hours (a pause with none would retry every five minutes).
+  const sendRefusedModelPause = () => sendModelPause(modelLimitHit.type.replace(/^seven_day_/, ''), modelLimitHit.resetsAt ?? Date.now() + 5 * 3600_000);
 
   // A new turn supersedes any earlier one still holding this session's process
   // open, so held runs cannot stack up across a conversation.
@@ -1301,6 +1307,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             retryOnOpus = true;
           }
         }
+        if (delegation && !usageLimit && modelLimitHit && message.is_error && !abortPending && !turnCompleteSent && !retryOnOpus) sendRefusedModelPause();
         if (usageLimit) providerUsageLimitsService.recordBlock('claude', usageLimit); else providerUsageLimitsService.recordClear('claude');
         if (!turnCompleteSent && !abortPending && !retryOnOpus) {
           turnCompleteSent = true;
@@ -1422,7 +1429,9 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     if (installed && !blockingUsageLimit && !modelLimitHit && isClaudeUsageLimit(String(error?.message ?? ''))) {
       blockingUsageLimit = { type: 'unknown', resetsAt: null };
     }
-    if (blockingUsageLimit && fableTurn && !turnCompleteSent && isFableOnlyRefusal(blockingUsageLimit, providerUsageLimitsService.snapshot().claude)) {
+    if (delegation && modelLimitHit && !blockingUsageLimit && !turnCompleteSent) {
+      sendRefusedModelPause();
+    } else if (blockingUsageLimit && fableTurn && !turnCompleteSent && isFableOnlyRefusal(blockingUsageLimit, providerUsageLimitsService.snapshot().claude)) {
       // Fable's own share refused (the account has room): the turn re-runs on Opus below instead of failing
       rememberFableLimit(blockingUsageLimit, providerUsageLimitsService.snapshot().claude);
       providerUsageLimitsService.recordClear('claude');

@@ -63,6 +63,8 @@ type Task = {
   timedOut: boolean;
   startedAt: number;
   finishedAt: number;
+  /** The longest one delegate_task / delegate_result call waits, by the conductor's engine (MAX_WAIT_SEC_BY_ENGINE). */
+  maxWaitSec: number;
   base: Pick<DelegateResult, 'role' | 'agent' | 'engine' | 'model' | 'effort' | 'runId' | 'sessionId'>;
   result: DelegateResult | null;
   done: Promise<DelegateResult>;
@@ -82,6 +84,8 @@ const FINISHED_KEEP_MS = 30 * 60_000;
 const REPORT_CHARS = 20_000;
 const DEFAULT_WAIT_SEC = 240;
 const MAX_WAIT_SEC = 600;
+/** agy cuts an MCP tool call at 3 minutes ("timed out after 3m0s", measured 12-09): a Gemini conductor waits less per call. */
+const MAX_WAIT_SEC_BY_ENGINE: Record<string, number> = { gemini: 150 };
 const EDIT_MODES = new Set(['acceptEdits', 'auto', 'bypassPermissions']);
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 const ENGINE_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
@@ -130,7 +134,7 @@ export function subTaskPrompt(task: string, history: Array<{ task: string; repor
   return `## 이 하위 대화의 앞선 작업과 네 보고 (이어서 하는 작업이다)\n${earlier}\n\n## 이번 작업\n${task}`;
 }
 
-const clampWait = (value: number | null | undefined) => Math.max(0, Math.min(MAX_WAIT_SEC, typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_WAIT_SEC));
+const clampWait = (value: number | null | undefined, max: number) => Math.max(0, Math.min(max, typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_WAIT_SEC));
 const errorText = (error: unknown) => (typeof (error as { message?: unknown } | null)?.message === 'string' ? (error as { message: string }).message : String(error));
 
 async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
@@ -152,6 +156,8 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
   let lastText = '';
   let result = '';
   let error: string | null = null;
+  // the turn ended in an error (a thrown query or an error result): what decides that a model-scoped rejection refused it
+  let failed = false;
   const access = turn.access === 'read'
     ? { tools: READ_TOOLS, allowedTools: READ_TOOLS, permissionMode: 'bypassPermissions' }
     : turn.access === 'bypass'
@@ -182,17 +188,19 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
         if (text.trim()) lastText = text;
       } else if (record.type === 'result') {
         if (typeof record.result === 'string') result = record.result;
+        if (record.is_error) failed = true;
         if (record.is_error && !result) error = `Claude 턴 오류 (${record.subtype ?? 'error'})`;
       }
     }
   } catch (caught) {
     error = errorText(caught);
-    if (modelScoped && !blocking) return { text: result || lastText, limit: { kind: 'model', model: modelScoped.type.replace(/^seven_day_/, ''), resetsAt: modelScoped.resetsAt ?? Date.now() + 5 * 3600_000 }, error: null };
-    if (!blocking && isClaudeUsageLimit(error)) blocking = { type: 'unknown', resetsAt: null };
+    failed = true;
+    if (!blocking && !modelScoped && isClaudeUsageLimit(error)) blocking = { type: 'unknown', resetsAt: null };
   } finally {
     turn.signal.removeEventListener('abort', stop);
   }
   const text = result || lastText;
+  if (modelScoped && !blocking && failed) return { text, limit: { kind: 'model', model: modelScoped.type.replace(/^seven_day_/, ''), resetsAt: modelScoped.resetsAt ?? Date.now() + 5 * 3600_000 }, error: null };
   if (blocking) {
     const claude = providerUsageLimitsService.snapshot().claude;
     if (fable() && isFableOnlyRefusal(blocking, claude)) {
@@ -376,7 +384,7 @@ function ensureWatch(): void {
 async function waitFor(task: Task, waitSec: number | null | undefined): Promise<DelegateResult> {
   if (task.result) return task.result;
   let timer: NodeJS.Timeout | null = null;
-  const result = await Promise.race([task.done, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), clampWait(waitSec) * 1000); })]);
+  const result = await Promise.race([task.done, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), clampWait(waitSec, task.maxWaitSec) * 1000); })]);
   if (timer) clearTimeout(timer);
   return result ?? { ...task.base, status: 'running', taskId: task.id, seconds: Math.round((Date.now() - task.startedAt) / 1000), message: '진행 중 — delegate_result{taskId}로 이어서 기다리세요. 결과를 받기 전에 턴을 끝내면 중단됩니다.' };
 }
@@ -409,6 +417,7 @@ export const delegateTaskService = {
     }
     const task: Task = {
       id: randomUUID(), conductorRunId, cwd: conductor.cwd, mode, abort: new AbortController(), timedOut: false, startedAt: Date.now(), finishedAt: 0,
+      maxWaitSec: MAX_WAIT_SEC_BY_ENGINE[conductor.provider] ?? MAX_WAIT_SEC,
       base: { role: input.role?.trim() || session?.role || null, agent: input.agent?.trim() || session?.agent || null, engine: null, model: null, effort: null, runId: null, sessionId: session?.id },
       result: null, done: Promise.resolve(null as never),
     };
