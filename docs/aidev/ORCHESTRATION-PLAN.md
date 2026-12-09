@@ -319,7 +319,8 @@
 - [~] OR-30~33 앱(로컬: vitest 전체·빌드 통과, 배포 전)
 - [~] OR-40~46 무영향 테스트(필드 없음 → payload·지시문·MCP 환경·`tools/list`·registry 끝 보고 동일을 테스트로 고정)
 - [x] OR-05 배포(스위치 off) — 12-10 `ece53ff3` ship ok, 게이트웨이 새 표·칸 생성·`delegation` 없음(=off), 런타임 `delegate_pauses` 생성, verify-b는 10-14부터 계속 실패하던 Laya 벤치 1건(fused routing accuracy) 외 통과
-- [ ] OR-06 A단계 / OR-07 B단계 / OR-08 C단계
+- [~] OR-06 A단계 — 12-10 `app_kv delegation=admin`(관리자 = jazzlife 하나), jazzlife `/engines`에 `delegation_allowed:true` 확인, §13.3 시나리오 대기
+- [ ] OR-07 B단계 / OR-08 C단계
 
 ## 17. 재검증 결과 (2026-12-09, 구현 전)
 "기존 서비스 운영에 영향을 주지 않는다는 전제를 다시 검증하고 로직의 오류를 다시 검토" — 현재 코드를 다시 읽고 찾은 오류와 고친 설계:
