@@ -1,5 +1,5 @@
 import { api, authenticatedFetch } from '@/shared/api';
-import type { AidevEngine, NormalizedMessage } from '@/shared/types';
+import type { AidevEngine, DelegatePause, NormalizedMessage } from '@/shared/types';
 
 /**
  * Gateway `/api/aidev/*` client (IMPLEMENTATION-PLAN §3.3). Shared, non-visual: the
@@ -47,6 +47,9 @@ export type RouteTargetOption = { id: number; name: string; platform: string | n
 
 export type ArchitectDefinition = { name: string; version: number; description: string; prompt: string; tools: string[] | null; maxTurns: number | null; model: string | null };
 
+/** The engine (and the model/effort when named) the user gave the conductor or one role of an orchestration chat. */
+type OrchestrationSpec = { engine: Engine; model?: string | null; effort?: string | null };
+
 export type RouteResult = {
   decision_id: number;
   decision: 'use' | 'generalist' | 'create' | 'create_background';
@@ -78,6 +81,11 @@ export type RouteResult = {
   latency_ms: number | null;
   total_ms: number;
   device: string | null;
+  /**
+   * Orchestration turns only (ORCHESTRATION-PLAN §4.0): the chat's conductor and the roles the user named, notes on names
+   * that could not be used, and whether a model the user named must not fall back. Absent on every other route.
+   */
+  orchestration?: { conductor: OrchestrationSpec | null; roles: Record<string, OrchestrationSpec>; notes: string[]; strict_model: boolean };
 };
 
 export type DecideResult = {
@@ -140,6 +148,8 @@ export type EnginesResult = {
   weights: Record<string, Partial<Record<Engine, number>>>;
   /** provider policy (2026-10-13) */
   policy?: ProviderPolicyView;
+  /** present (true) only when the account may start orchestration chats: the new-chat toggle shows then */
+  delegation_allowed?: boolean;
 };
 
 export type CatalogAgent = {
@@ -189,6 +199,10 @@ export type RouteRequest = {
   model?: string | null;
   effort?: string | null;
   forceAgent?: string | null;
+  /** sent only while the chat's orchestration toggle is on and the gateway has not confirmed the chat as one yet */
+  orchestration?: boolean;
+  /** the decision the new chat's first command was marked on (sent with `orchestration` once known) */
+  orchestrationDecision?: number;
 };
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -275,7 +289,9 @@ export type SessionEffortCap = { effort_cap: Partial<Record<Engine, string>> | n
   /** the chat's model floor, the account default and what routing will use (GET only) */
   model_floor?: Partial<Record<Engine, string>> | null; model_floor_default?: Partial<Record<Engine, string>>; model_floor_effective?: Partial<Record<Engine, string>>;
   /** the engine this chat is pinned to by hand, or null */
-  pinned_engine?: Engine | null };
+  pinned_engine?: Engine | null;
+  /** present only for an orchestration chat (GET only) */
+  orchestration?: { conductor: OrchestrationSpec | null; roles: Record<string, OrchestrationSpec> } };
 /** PUT/DELETE /session-settings/:id/model-floor */
 export type SessionModelFloor = { model_floor: Partial<Record<Engine, string>> | null; default: Partial<Record<Engine, string>>; effective: Partial<Record<Engine, string>> };
 
@@ -405,5 +421,9 @@ export const aidevApi = {
     : authenticatedFetch(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}/model-floor`, { method: 'DELETE' })).then((response) => readJson<SessionModelFloor>(response)),
   /** One run with its verification verdict (polled after a run completes until the verifier answers). */
   run: (id: number) => authenticatedFetch(`/api/aidev/runs/${id}`).then((response) => readJson<RunView>(response)),
+  /** Orchestration chats only (runtime): the chat's turns paused on a usage limit, resumed by the runtime once it lifts. */
+  delegatePauses: (sessionId: string) => authenticatedFetch(`/api/aidev-tools/delegate-pauses?session=${encodeURIComponent(sessionId)}`).then((response) => readRuntimeData<{ pauses?: DelegatePause[] }>(response)).then((data) => data?.pauses ?? []),
+  /** Drops one paused turn: it is not resumed. */
+  cancelDelegatePause: (id: string, sessionId: string) => authenticatedFetch(`/api/aidev-tools/delegate-pauses/${encodeURIComponent(id)}?session=${encodeURIComponent(sessionId)}`, { method: 'DELETE' }).then((response) => readRuntimeData<{ cancelled: boolean }>(response)),
   routeEval: () => post('/api/aidev/route/eval', {}).then((response) => readJson<Record<string, unknown>>(response)),
 };

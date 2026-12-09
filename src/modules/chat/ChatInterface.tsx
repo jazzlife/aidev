@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -31,7 +31,7 @@ import {
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
-import { AidevRouterBar, aidevApi, chatRouteOf, isPolicyProvider, ClarifyPrompt, announceRunComplete, changedFilesSince, EscalationCard, routingStore, sessionKey, useAidevRouting, useEffortCap, useEscalation, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard } from '@/modules/aidev-router';
+import { AidevRouterBar, aidevApi, chatRouteOf, isPolicyProvider, ClarifyPrompt, announceRunComplete, changedFilesSince, DelegatePauseCard, EscalationCard, isOrchestrationChat, routingStore, sessionKey, useAidevRouting, useDelegatePauses, useEffortCap, useEscalation, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard } from '@/modules/aidev-router';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 
 type ChatInterfaceProps = {
@@ -87,6 +87,8 @@ function ChatInterface({
   const switchBackRef = useRef<((args: { sessionId: string; engine: AidevEngine; fromEngine: AidevEngine; text: string; reason: string }) => Promise<boolean>) | null>(null);
   // Assigned from useEscalation below; the complete subscriber is installed before it exists.
   const handoffOnUsageLimitRef = useRef<((args: { sessionId: string; blockedEngine: AidevEngine; reason: string }) => Promise<unknown>) | null>(null);
+  // OR-32: bumped when a run of the open orchestration chat ends, so its paused turns are read again (a plain chat never bumps it)
+  const [pausesCheck, setPausesCheck] = useState(0);
   // C-06: the chat on show here has no unread news on the phone either — on open, on coming back to the window,
   // on leaving, and shortly after a run here ends (the runtime's event reaches the gateway around the `complete`)
   const seenSessionId = isActive ? selectedSession?.id ?? null : null;
@@ -120,10 +122,13 @@ function ChatInterface({
     // the work order instead of stopping — this engine cannot answer again until
     // the window resets (E-03, no tap). handoffOnUsageLimit blocks instead if no
     // other provider is usable, rather than attempting a handoff that cannot work.
+    // An orchestration chat is never handed off (OR-31): the runtime pauses it and resumes it once the limit lifts.
     const limitedSessionId = event.sessionId ?? selectedSession?.id ?? null;
-    if (usageLimit && limitedSessionId && isAidevEngine(event.provider)) {
+    const orchestrationChat = isOrchestrationChat(routingStore.get(), limitedSessionId);
+    if (usageLimit && limitedSessionId && isAidevEngine(event.provider) && !orchestrationChat) {
       void handoffOnUsageLimitRef.current?.({ sessionId: limitedSessionId, blockedEngine: event.provider, reason: `${event.provider}_usage_limit:${usageLimit.type}` });
     }
+    if (orchestrationChat) setPausesCheck((count) => count + 1);
     // the workbench opens a changed file and brings the right pane forward (C-10)
     announceRunComplete({ sessionId: event.sessionId ?? selectedSession?.id ?? null, exitCode, changedFiles: changedFilesSince(chatMessagesRef.current) });
   }), [reportAidevOutcome, selectedSession?.id, subscribe]);
@@ -464,6 +469,8 @@ function ChatInterface({
   // this chat's own verdict; a verification of a run in another chat waits there
   const openChatId = currentSessionId || selectedSession?.id || null;
   const openVerification = routingState.verifications[sessionKey(openChatId)] ?? null;
+  // OR-32: an orchestration chat's turns paused on a usage limit; any other chat reads nothing
+  const delegatePauses = useDelegatePauses(isOrchestrationChat(routingState, openChatId) ? openChatId : null, pausesCheck);
   // a model, effort, engine or agent picked by hand holds for its chat only: another chat is routed afresh
   useEffect(() => { routingStore.followSession(selectedSession?.id ?? null); }, [selectedSession?.id]);
   // the router's effort levels are the pinned engine's (the session's last model may accept none, e.g. haiku); the
@@ -699,6 +706,7 @@ function ChatInterface({
           ) : null}
           {clarify ? <ClarifyPrompt key={clarify.decisionId} question={clarify.question} onAnswer={(answer) => releaseClarify(answer)} onProceed={() => releaseClarify(null)} onDismiss={dismissClarify} /> : null}
           <ReturnCard back={returnFromHandoff} />
+          <DelegatePauseCard pauses={delegatePauses.pauses} error={delegatePauses.error} onCancel={(id) => { void delegatePauses.cancel(id); }} />
           {openVerification ? <VerificationCard status={openVerification.status} result={openVerification.result} onDismiss={() => routingStore.setFor('verifications', openChatId, null)} /> : null}
           {escalation.escalation ? <EscalationCard next={escalation.escalation.next} label={escalation.label} busy={escalation.busy} error={escalation.error} onRun={() => { void escalation.run(); }} onDismiss={escalation.dismiss} /> : null}
           <AidevRouterBar sessionId={selectedSession?.id ?? null} />

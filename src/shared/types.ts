@@ -1781,3 +1781,24 @@ export type RemoteDebugLaunch = {
   /** device bridges: an Android app over adb (jvm), an iOS Simulator app (lldb-dap/codelldb); a GDB server to start (`{port}`) */
   mobile?: 'android' | 'ios-sim'; appId?: string; activity?: string; server?: string[]; arch?: 'x86' | 'x64';
 };
+
+// ---------------------------
+
+//----------------- ORCHESTRATION ------------
+
+/**
+ * One turn of an orchestration chat paused on a usage limit (runtime `GET /api/aidev-tools/delegate-pauses`): the
+ * conductor's own turn or one sub-task. The runtime resumes it once the limit lifts (`blockedUntil`, epoch ms, when known);
+ * `detail` is the line to show. Read by useDelegatePauses, listed by the workbench DelegatePauseCard and the mobile
+ * DelegatePausePrompt.
+ */
+export type DelegatePause = {
+  id: string;
+  kind: 'subtask' | 'conductor';
+  role: string | null;
+  engine: string;
+  model: string | null;
+  blockedUntil: number | null;
+  createdAt: number;
+  detail: string;
+};

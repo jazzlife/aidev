@@ -84,6 +84,9 @@ vi.mock('@/modules/aidev-router', () => ({
   // no verification card in these tests
   useRoutingState: () => ({ verifications: {} }),
   VerificationCard: () => null,
+  // plain chats in these tests: no orchestration, no paused turns
+  isOrchestrationChat: () => false,
+  useDelegatePauses: () => ({ pauses: [], error: null, cancel: vi.fn() }),
   // not a handoff session in these tests: nothing to return to
   useReturnFromHandoff: () => ({ engine: null, label: null, limitedUntil: null, busy: false, error: null, returnNow: async () => undefined, dismiss: () => undefined }),
   ReturnCard: () => null,

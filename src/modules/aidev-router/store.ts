@@ -30,6 +30,13 @@ export type Verification = { runId: number; status: 'pending' | 'done'; result: 
  * and that run's end and rating.
  */
 export type ChatRoute = { route: RouteResult; text: string; runId: number | null; finishedAt: number | null; feedback: 'up' | 'down' | null };
+/**
+ * The open chat's orchestration toggle (ORCHESTRATION-PLAN §4.0). A new chat (sessionId null) holds the user's choice and,
+ * once its first command was routed as an orchestration turn, that decision; adoptSession carries both to the new chat's
+ * id. `confirmed`: the gateway has the chat stored as an orchestration chat, so its sends no longer ask for it.
+ */
+type ChatOrchestration = { sessionId: string | null; enabled: boolean; decisionId: number | null; confirmed: boolean };
+const NO_ORCHESTRATION: ChatOrchestration = { sessionId: null, enabled: false, decisionId: null, confirmed: false };
 /** The per-chat maps below; their key is the session id ('' = a new chat whose id is not known yet). */
 type SessionKeyed = 'sent' | 'escalations' | 'verifications' | 'routes' | 'savedOverrides';
 
@@ -75,6 +82,11 @@ export type RoutingState = {
   chatCap: { sessionId: string | null; cap: Partial<Record<Engine, string>> | null };
   /** The open chat's own model floor (same lifecycle as chatCap). */
   chatFloor: { sessionId: string | null; floor: Partial<Record<Engine, string>> | null };
+  /**
+   * The open chat's orchestration toggle: beforeSend asks the gateway for an orchestration turn only from this, and the
+   * apps read it to tell an orchestration chat (no usage-limit handoff, the pause card) from a plain one.
+   */
+  chatOrchestration: ChatOrchestration;
   /** Each chat's verification of its last routed run (worker ≠ verifier), shown there until dismissed or its next send. */
   verifications: Record<string, Verification>;
 };
@@ -90,7 +102,7 @@ function readMode(): RoutingMode {
   }
 }
 
-let state: RoutingState = { mode: readMode(), oneShotAgent: null, busy: false, routes: {}, error: null, overrides: {}, overridesSessionId: null, savedOverrides: {}, oneShotPlan: null, sent: {}, escalations: {}, pendingHandoff: null, chatCap: { sessionId: null, cap: null }, chatFloor: { sessionId: null, floor: null }, verifications: {} };
+let state: RoutingState = { mode: readMode(), oneShotAgent: null, busy: false, routes: {}, error: null, overrides: {}, overridesSessionId: null, savedOverrides: {}, oneShotPlan: null, sent: {}, escalations: {}, pendingHandoff: null, chatCap: { sessionId: null, cap: null }, chatFloor: { sessionId: null, floor: null }, chatOrchestration: NO_ORCHESTRATION, verifications: {} };
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -140,7 +152,9 @@ export const routingStore = {
     const { targetId, ...left } = state.overrides;
     const { [sessionKey(state.overridesSessionId)]: _left, [sessionKey(sessionId)]: restored, ...others } = state.savedOverrides;
     const savedOverrides = Object.keys(left).length ? { ...others, [sessionKey(state.overridesSessionId)]: left } : others;
-    routingStore.patch({ overridesSessionId: sessionId, savedOverrides, overrides: { ...restored, ...(targetId === undefined ? {} : { targetId }) } });
+    // a new chat's orchestration toggle never follows the user into another chat: only adoptSession carries it, to its own id
+    const leftToggle = sessionId !== null && state.chatOrchestration.sessionId === null && state.chatOrchestration.enabled;
+    routingStore.patch({ overridesSessionId: sessionId, savedOverrides, overrides: { ...restored, ...(targetId === undefined ? {} : { targetId }) }, ...(leftToggle ? { chatOrchestration: NO_ORCHESTRATION } : {}) });
   },
   /**
    * The conversation continues in `sessionId` (a new chat's id, a handoff, the way back): the overrides go with it, and
@@ -150,6 +164,12 @@ export const routingStore = {
   adoptSession(sessionId: string, open = true) {
     // what a new chat sent, was routed, verified, offered or picked before its id existed is that chat's now
     const adopted: Partial<RoutingState> = {};
+    // A new chat started with the orchestration toggle on keeps it under its id, with its first decision — only when the
+    // route adopted here is the one routed as that orchestration turn: a handoff session or any other chat never gets it.
+    const toggle = state.chatOrchestration;
+    if (toggle.sessionId === null && toggle.enabled && toggle.decisionId !== null && !(sessionId in state.routes) && state.routes['']?.route.decision_id === toggle.decisionId) {
+      adopted.chatOrchestration = { ...toggle, sessionId };
+    }
     for (const key of ['sent', 'escalations', 'verifications', 'routes', 'savedOverrides'] as const) {
       const map = state[key] as Record<string, unknown>;
       if (!('' in map) || sessionId in map) continue;
@@ -172,6 +192,13 @@ export const routingStore = {
 
 /** The chat's own last routing decision, or null when nothing was routed there on this page. */
 export const chatRouteOf = (current: RoutingState, sessionId: string | null | undefined): ChatRoute | null => current.routes[sessionKey(sessionId)] ?? null;
+
+/**
+ * Whether a chat (with an id) runs as an orchestration chat: its last route on this page was an orchestration turn, or the
+ * gateway confirmed it. Used by both apps to skip the usage-limit handoff and to read the chat's paused turns.
+ */
+export const isOrchestrationChat = (current: RoutingState, sessionId: string | null | undefined): boolean => Boolean(sessionId
+  && (current.routes[sessionId]?.route.orchestration || (current.chatOrchestration.sessionId === sessionId && current.chatOrchestration.confirmed)));
 
 /** React binding for routingStore. Used by the router bar/chip and the composer hook. */
 export function useRoutingState(): RoutingState {

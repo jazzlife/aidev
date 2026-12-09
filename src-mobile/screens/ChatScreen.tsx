@@ -3,7 +3,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import { Clock, Download, Gauge, GitBranch, MoreHorizontal, Search } from 'lucide-react';
 
 import { api, grantClaudeToolPermission, buildClaudeToolPermissionEntry, useChatRealtimeHandlers, useSessionStore, useWebSocket, type LLMProvider, type NormalizedMessage, type PendingPermissionRequest, type ProjectSession } from '@/modules/chat-core';
-import { aidevApi, chatRouteOf, designHoldFor, GENERALIST, routingStore, sessionKey, shouldAskClarify, useAidevRouting, useDesignHolds, useEscalation, usePrejudge, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard, type AidevSendDecoration, type Engine } from '@/modules/aidev-router';
+import { aidevApi, chatRouteOf, designHoldFor, GENERALIST, isOrchestrationChat, routingStore, sessionKey, shouldAskClarify, useAidevRouting, useDelegatePauses, useDesignHolds, useEscalation, usePrejudge, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard, type AidevSendDecoration, type Engine } from '@/modules/aidev-router';
 import { isAidevEngine, parseProviderUsageLimit } from '@/shared/utils';
 import { hydrateChatDrafts, readQueuedMessages, subscribeToChatDrafts, writeQueuedMessages, type StoredQueuedMessage } from '@/shared/chatDrafts';
 import { Composer } from '@m/components/Composer';
@@ -13,6 +13,7 @@ import { PermissionSheet, type PermissionDecision } from '@m/components/Permissi
 import { PermissionModeSheet } from '@m/components/PermissionModeSheet';
 import { RouterChip } from '@m/components/RouterChip';
 import { RunFeedback } from '@m/components/RunFeedback';
+import { DelegatePausePrompt } from '@m/components/DelegatePausePrompt';
 import { SessionResults } from '@m/components/SessionResults';
 import { TopBar } from '@m/components/TopBar';
 import { usePreviewList } from '@/modules/remote-preview';
@@ -133,6 +134,8 @@ export function ChatScreen() {
   const sessionId = meta?.id ?? null;
   // this chat's own verdict; a verification of a run in another chat waits there
   const openVerification = routingState.verifications[sessionKey(sessionId)] ?? null;
+  // OR-32: an orchestration chat's turns paused on a usage limit, read on open and after each of its runs; any other chat reads nothing
+  const delegatePauses = useDelegatePauses(isOrchestrationChat(routingState, sessionId) ? sessionId : null, lastRunFinished);
   usePrejudge(draft, meta?.projectPath || project?.fullPath || null, sessionId);
   const provider: LLMProvider = meta?.provider ?? readProvider();
   const caps = useCapsMap();
@@ -592,6 +595,7 @@ export function ChatScreen() {
         onCancel={scheduled.cancel} />
       {actionError ? <div className="px-4 py-1 text-[13px] text-danger" role="alert">{actionError}</div> : null}
       {!busy ? <ReturnCard compact back={returnFromHandoff} /> : null}
+      <DelegatePausePrompt pauses={delegatePauses.pauses} error={delegatePauses.error} onCancel={(id) => { void delegatePauses.cancel(id); }} />
       {openVerification && !busy ? <VerificationCard compact status={openVerification.status} result={openVerification.result} onDismiss={() => routingStore.setFor('verifications', sessionId, null)} /> : null}
       {escalation.escalation && !busy ? <EscalationPrompt next={escalation.escalation.next} label={escalation.label} busy={escalation.busy} error={escalation.error} onRun={() => { void escalation.run(); }} onDismiss={escalation.dismiss} /> : null}
       {lastRunFinished && !busy ? <RunFeedback key={lastRunFinished} onFeedback={(value) => { void reportOutcome({ user_feedback: value }, chatRouteOf(routingStore.get(), sessionId)?.runId ?? null); }} /> : null}

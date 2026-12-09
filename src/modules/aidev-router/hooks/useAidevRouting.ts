@@ -125,6 +125,9 @@ function buildAidevPayload(route: RouteResult, runId: number | null) {
     // F-08: the attached device the run should address (adb/sdb -s <serial>)
     device: route.plan.device ? { serial: route.plan.device.serial, tool: route.plan.device.tool } : null,
     scope: { depth: route.scope.depth, taskKind: route.scope.task_kind, risk: route.scope.risk, remoteAction: route.scope.remote_action },
+    // orchestration turns only (OR-30): the conductor may delegate, with the roles the user named; any other route leaves
+    // the payload exactly as it was (no key added)
+    ...(route.orchestration ? { delegation: true, roles: route.orchestration.roles, roleNotes: route.orchestration.notes, strictModel: route.orchestration.strict_model } : {}),
   };
 }
 
@@ -163,6 +166,11 @@ export function useAidevRouting() {
       // E-03: an escalated retry / handoff pins engine, model and effort for this one send.
       const oneShot = staleRetry ? null : current.oneShotPlan;
       if (current.oneShotPlan) routingStore.patch({ oneShotPlan: null });
+      // Orchestration (ORCHESTRATION-PLAN §4.0) is asked for only while this chat's toggle is on and the gateway has not
+      // confirmed the chat yet: a new chat, or one that just got its id. Every other chat's request stays exactly as it was.
+      const chatKey = context.isNewSession ? null : context.sessionId ?? null;
+      const toggle = current.chatOrchestration;
+      const askOrchestration = toggle.enabled && !toggle.confirmed && toggle.sessionId === chatKey;
       const route = await aidevApi.route({
         text,
         sessionId: context.sessionId,
@@ -177,6 +185,7 @@ export function useAidevRouting() {
         // the chat's own ceiling and model floor: stored server-side for known sessions, sent inline for a new chat
         effortCap: current.chatCap.sessionId === (context.isNewSession ? null : context.sessionId ?? null) ? current.chatCap.cap : null,
         modelFloor: current.chatFloor.sessionId === (context.isNewSession ? null : context.sessionId ?? null) ? current.chatFloor.floor : null,
+        ...(askOrchestration ? { orchestration: true, ...(toggle.decisionId !== null ? { orchestrationDecision: toggle.decisionId } : {}) } : {}),
       });
       // The composer's provider is an engine this account does not route to (one an administrator switched off): sent
       // as it is. Routed, a new chat the user started on it became another engine's session, and an existing one
@@ -210,6 +219,12 @@ export function useAidevRouting() {
       routingStore.patch({ busy: false });
       routingStore.setFor('routes', context.sessionId, { route, text, runId, finishedAt: null, feedback: null });
       routingStore.setFor('sent', context.sessionId, { runId, text, agent: route.agent.name, reported: false });
+      // Routed as an orchestration turn: a new chat keeps the decision its command was marked on (adoptSession carries it
+      // to the chat's id, whose next send names it); a chat with an id is confirmed, and its later sends no longer ask.
+      const toggleNow = routingStore.get().chatOrchestration;
+      if (route.orchestration && toggleNow.sessionId === chatKey && (chatKey !== null || toggleNow.enabled)) {
+        routingStore.patch({ chatOrchestration: chatKey === null ? { ...toggleNow, decisionId: route.decision_id } : { ...toggleNow, enabled: true, confirmed: true } });
+      }
       // Pinned by hand to the other engine (bar chip, or a model from the other engine's list): sessions are
       // provider-bound, so this chat cannot run there — the send continues in a new session on that engine (handoff).
       const sessionEngine = context.isNewSession ? null : asEngine(context.provider);

@@ -7,7 +7,7 @@ export type { RouteResult, RouteScope, RouteTarget, DecideResult, EnginesResult,
 export { useRemoteApprovals, focusRemoteRun, REMOTE_RUN_FOCUS_EVENT } from '@/modules/aidev-router/hooks/useRemoteApprovals';
 export { useUiCommands } from '@/modules/aidev-router/hooks/useUiCommands';
 export { announceRunComplete, changedFilesSince, RUN_COMPLETE_EVENT } from '@/modules/aidev-router/runEvents';
-export { chatRouteOf, routingStore, sessionKey, useRoutingState } from '@/modules/aidev-router/store';
+export { chatRouteOf, isOrchestrationChat, routingStore, sessionKey, useRoutingState } from '@/modules/aidev-router/store';
 export type { RoutingMode, RoutingOverrides, RoutingState } from '@/modules/aidev-router/store';
 export { useAidevRouting, shouldAskClarify } from '@/modules/aidev-router/hooks/useAidevRouting';
 // §3.1 clarify card for the workbench composer (the mobile app has its own).
@@ -54,6 +54,11 @@ export { useChatEffortCap } from '@/modules/aidev-router/hooks/useChatEffortCap'
 // Model floor per engine (workbench settings/router bar + mobile settings/routing sheet) — 2026-10-07.
 export { useModelFloor, MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
 export { useChatModelFloor } from '@/modules/aidev-router/hooks/useChatModelFloor';
+// Orchestration (ORCHESTRATION-PLAN §4.0, §7.3): the new-chat toggle (workbench router bar + mobile router chip) and an
+// orchestration chat's paused turns (both apps; the card is the workbench's, the mobile app draws its own).
+export { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrchestration';
+export { useDelegatePauses } from '@/modules/aidev-router/hooks/useDelegatePauses';
+export { DelegatePauseCard } from '@/modules/aidev-router/DelegatePauseCard';
 // Independent verification of a finished run (worker ≠ verifier): the verdict card, both apps.
 export { VerificationCard } from '@/modules/aidev-router/VerificationCard';
 export type { RunVerification } from '@/modules/aidev-router/api';

@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { ChevronDown, Monitor, Sparkles, Star, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ChevronDown, Monitor, Sparkles, Star, ThumbsDown, ThumbsUp, Workflow } from 'lucide-react';
 
 import { aidevApi, type Engine, type EnginesResult } from '@/modules/aidev-router/api';
 import { chatRouteOf, routingStore, useRoutingState, type RoutingMode } from '@/modules/aidev-router/store';
@@ -8,6 +8,7 @@ import { claudeAuth, useClaudeAuth } from '@/modules/aidev-router/hooks/useClaud
 import { EFFORT_LABEL } from '@/modules/aidev-router/hooks/useEffortCap';
 import { useChatEffortCap } from '@/modules/aidev-router/hooks/useChatEffortCap';
 import { useChatModelFloor } from '@/modules/aidev-router/hooks/useChatModelFloor';
+import { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrchestration';
 import { MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
 import { ClaudeLoginDialog } from '@/modules/aidev-router/ClaudeLoginPanel';
 import { useTargetChoice } from '@/modules/aidev-router/hooks/useTargetChoice';
@@ -24,7 +25,8 @@ const MODES: Array<{ value: RoutingMode; label: string }> = [{ value: 'auto', la
  * Used by the workbench chat (ChatInterface, below the composer): one line summarising this chat's last
  * routing decision — scope chips, agent with probability, engine/model — with dropdowns to override
  * the agent, the engine and the routing mode (IMPLEMENTATION-PLAN §3.6 / C-09). Overrides are
- * recorded on the decision and applied to the next send.
+ * recorded on the decision and applied to the next send. An account allowed to orchestrate also gets
+ * a new chat's orchestration toggle here, and an orchestration chat's badge.
  */
 export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null }) {
   const state = useRoutingState();
@@ -43,6 +45,8 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
   const claudeAuthState = useClaudeAuth();
   const chatCap = useChatEffortCap(sessionId);
   const chatFloor = useChatModelFloor(sessionId);
+  // orchestration: a new chat's toggle, or an orchestration chat's badge (nothing for a plain chat or an account without it)
+  const orchestration = useChatOrchestration(sessionId);
   // F-08: which PC this chat's remote work goes to
   const targetChoice = useTargetChoice(sessionId);
   const tv = targetChoice.view;
@@ -171,6 +175,18 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
           <span className="ml-auto whitespace-nowrap text-muted-foreground">{last.latency_ms ?? '-'}ms{last.device ? ` · ${last.device}` : ''}</span>
         </>
       )}
+      {orchestration.allowed && state.mode !== 'off' && !orchestration.locked ? (
+        <span className="inline-flex items-center gap-1.5">
+          <button type="button" role="switch" aria-checked={orchestration.enabled} data-testid="orchestration-toggle" onClick={(event) => { event.stopPropagation(); orchestration.set(!orchestration.enabled); }}
+            className={`${chip} ${orchestration.enabled ? 'border-primary/60 bg-primary/10 text-primary' : ''}`}>
+            <Workflow size={11} />오케스트레이션 {orchestration.enabled ? '켬' : '끔'}
+          </button>
+          <span className="whitespace-nowrap text-muted-foreground">지휘자가 전문 에이전트에게 나눠 맡깁니다 — 시작할 때만 정할 수 있어요</span>
+        </span>
+      ) : null}
+      {orchestration.allowed && orchestration.locked && orchestration.enabled ? (
+        <span className={`${chip} border-primary/60 text-primary`} data-testid="orchestration-badge" title="이 채팅은 지휘자가 전문 에이전트에게 나눠 맡깁니다 (시작할 때 정한 설정)"><Workflow size={11} />오케스트레이션 세션</span>
+      ) : null}
       <span className="relative ml-auto">
         <button type="button" className={chip} onClick={(event) => { event.stopPropagation(); setOpen(open === 'mode' ? null : 'mode', event); }}>{MODES.find((mode) => mode.value === state.mode)?.label}<ChevronDown size={11} /></button>
         {open === 'mode' ? (
