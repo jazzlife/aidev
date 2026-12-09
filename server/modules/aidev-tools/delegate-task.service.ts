@@ -6,6 +6,7 @@ import { Codex } from '@openai/codex-sdk';
 import { callGateway } from '@/modules/aidev-tools/aidev-tools.service.js';
 import { delegatePauseService } from '@/modules/aidev-tools/delegate-pause.service.js';
 import { claudeCliModel, codexCheckSandboxMode, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
+import { isModelScopedUsageLimit } from '@/shared/utils.js';
 import type { ConductorTurn } from '@/shared/types.js';
 
 /**
@@ -146,6 +147,8 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
   const stop = () => abortController.abort();
   turn.signal.addEventListener('abort', stop, { once: true });
   let blocking: { type: string; resetsAt: number | null } | null = null;
+  // one model's own window refused (Opus weekly …): never the account — named as that model's pause, as the chat names it
+  let modelScoped: { type: string; resetsAt: number | null } | null = null;
   let lastText = '';
   let result = '';
   let error: string | null = null;
@@ -172,6 +175,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
         const info = record.rate_limit_info ?? {};
         providerUsageLimitsService.recordClaude(info);
         if (isBlockingRateLimit(info)) blocking = normalizeUsageLimit(info);
+        else if (info.status === 'rejected' && isModelScopedUsageLimit(info.rateLimitType)) modelScoped = normalizeUsageLimit(info);
         else if (info.status === 'allowed' || info.status === 'allowed_warning') blocking = null;
       } else if (record.type === 'assistant') {
         const text = (record.message?.content ?? []).filter((block) => block.type === 'text' && block.text).map((block) => block.text).join('\n');
@@ -183,6 +187,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     }
   } catch (caught) {
     error = errorText(caught);
+    if (modelScoped && !blocking) return { text: result || lastText, limit: { kind: 'model', model: modelScoped.type.replace(/^seven_day_/, ''), resetsAt: modelScoped.resetsAt ?? Date.now() + 5 * 3600_000 }, error: null };
     if (!blocking && isClaudeUsageLimit(error)) blocking = { type: 'unknown', resetsAt: null };
   } finally {
     turn.signal.removeEventListener('abort', stop);
