@@ -2,8 +2,10 @@ import { sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import type {
+  ConductorTurn,
   LLMProvider,
   NormalizedMessage,
+  ProviderModelLimit,
   ProviderUsageLimit,
   RealtimeClientConnection,
 } from '@/shared/types.js';
@@ -43,6 +45,8 @@ type ChatRun = {
   superseding?: boolean;
   /** The Nado AI Dev run this turn was routed as (`options.aidev.runId`), or null for an unrouted turn. */
   aidevRunId: number | null;
+  /** An orchestration chat's turn (aidev payload `delegation: true`): what it ran with; null for every other turn. */
+  conductor: ConductorTurn | null;
 };
 
 /**
@@ -87,6 +91,9 @@ type RunEnd = {
   exitCode: number;
   aborted: boolean;
   usageLimit: ProviderUsageLimit | null;
+  /** orchestration turns only (ORCHESTRATION-PLAN §7.3–7.4): what the turn ran with, and one model's own share refusing it */
+  conductor: ConductorTurn | null;
+  modelLimit: ProviderModelLimit | null;
 };
 
 /**
@@ -167,6 +174,8 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
         exitCode: typeof message.exitCode === 'number' ? message.exitCode : 1,
         aborted: message.aborted === true,
         usageLimit: message.usageLimit ?? null,
+        conductor: run.conductor,
+        modelLimit: run.conductor ? message.modelLimit ?? null : null,
       });
     }
   }
@@ -242,6 +251,8 @@ export const chatRunRegistry = {
     userId: string | number | null;
     /** The aidev run this turn was routed as, when it was. */
     aidevRunId?: number | null;
+    /** An orchestration chat's turn: what it runs with (ORCHESTRATION-PLAN §6.3). */
+    conductor?: ConductorTurn | null;
   }): ChatRun | null {
     const existing = runs.get(input.appSessionId);
     if (existing && existing.status === 'running') {
@@ -259,6 +270,7 @@ export const chatRunRegistry = {
       startedAt: Date.now(),
       completedAt: null,
       aidevRunId: input.aidevRunId ?? null,
+      conductor: input.conductor ?? null,
     };
 
     run.writer = new ChatSessionWriter({
@@ -386,6 +398,21 @@ export const chatRunRegistry = {
     }
 
     run.writer.sendComplete(opts);
+  },
+
+  /**
+   * The orchestration turn routed as aidev run `aidevRunId`, while it is its chat's current run: its chat and what it runs
+   * with. Null once the run ended, was replaced (a turn the user cut in with) or was no orchestration turn. Used by
+   * aidev-tools' delegate_task (through server/index.ts) to find the conductor of a sub-task and to stop the sub-task
+   * when the conductor's run is over.
+   */
+  activeConductor(aidevRunId: number): { appSessionId: string; conductor: ConductorTurn } | null {
+    for (const run of runs.values()) {
+      if (run.aidevRunId === aidevRunId && run.conductor && run.status === 'running' && !run.superseding) {
+        return { appSessionId: run.appSessionId, conductor: run.conductor };
+      }
+    }
+    return null;
   },
 
   /**

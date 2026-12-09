@@ -95,3 +95,20 @@ test('buildOpenCodeAidevConfig: the routed agent as an OpenCode agent, its MCP s
   // the engine survives sanitising now
   assert.equal(sanitizeAidevOptions({ ...validTurn, engine: 'opencode' })?.engine, 'opencode');
 });
+
+test('a turn without the orchestration flag sanitizes and composes exactly as before', () => {
+  const clean = sanitizeAidevOptions(validTurn);
+  assert.equal(clean && 'delegation' in clean, false);
+  assert.equal('delegation' in sanitizeAidevOptions({ ...validTurn, delegation: 'yes', roles: { 디자인: { engine: 'gemini' } } })!, false);
+  assert.doesNotMatch(composeAgentInstructions(clean!), /오케스트레이션|delegate_task/);
+});
+
+test('an orchestration turn carries the named roles to the conductor\'s instructions', () => {
+  const clean = sanitizeAidevOptions({ ...validTurn, delegation: true, roles: { 디자인: { engine: 'gemini', model: 'gemini-4-neon', effort: null }, ' ': { engine: 'claude' }, 코드: { model: 'opus' } }, roleNotes: ['테스트: sol은 로그인이 풀려 있습니다'], strictModel: true });
+  assert.deepEqual(clean?.delegation, { roles: { 디자인: { engine: 'gemini', model: 'gemini-4-neon', effort: null } }, notes: ['테스트: sol은 로그인이 풀려 있습니다'], strictModel: true });
+  const text = composeAgentInstructions(clean!);
+  assert.match(text, /## 오케스트레이션 — 너는 지휘자다/);
+  assert.match(text, /- 디자인: Gemini gemini-4-neon/);
+  assert.match(text, /- 테스트: sol은 로그인이 풀려 있습니다/);
+  assert.match(text, /"paused"/);
+});

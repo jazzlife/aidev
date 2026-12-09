@@ -8,6 +8,10 @@
 // and routed-run-end reports to the gateway).
 export { aidevToolsService, sanitizeAidevOptions, composeAgentInstructions, buildOpenCodeAidevConfig } from './aidev-tools.service.js';
 export type { AidevTurnOptions } from './aidev-tools.service.js';
+// delegateTaskService / delegatePauseService: wired by server/index.ts to the chat runs (orchestration chats' sub-tasks
+// and usage-limit pauses — docs/aidev/ORCHESTRATION-PLAN.md §6–§7), stopped on shutdown.
+export { delegateTaskService } from './delegate-task.service.js';
+export { delegatePauseService } from './delegate-pause.service.js';
 // aidevToolsMcpRoutes: mounted by server/index.ts at /api/aidev-tools-mcp (local token protected).
 export { default as aidevToolsMcpRoutes } from './aidev-tools-mcp.routes.js';
 // aidevToolsRoutes: mounted by server/index.ts at /api/aidev-tools (user-authenticated; called by the gateway for lesson curation).

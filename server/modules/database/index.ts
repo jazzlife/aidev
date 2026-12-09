@@ -25,3 +25,6 @@ export { userPreferencesDb } from '@/modules/database/repositories/user-preferen
 export { vapidKeysDb } from '@/modules/database/repositories/vapid-keys.js';
 export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
+// delegatePausesDb: used by aidev-tools (delegate-pause.service) to keep an orchestration chat's work paused on a usage limit across restarts.
+export { delegatePausesDb } from './repositories/delegate-pauses.db.js';
+export type { DelegatePauseRow } from './repositories/delegate-pauses.db.js';

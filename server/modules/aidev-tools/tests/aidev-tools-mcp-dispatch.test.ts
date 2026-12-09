@@ -21,3 +21,9 @@ test('every listed platform tool is dispatched', () => {
   assert.ok(listed.includes('opencode_task'));
   assert.deepEqual(listed.filter((name) => !dispatched.has(name)), []);
 });
+
+test('tools/list adds the delegate tools only for an orchestration turn (AIDEV_DELEGATE=1)', () => {
+  assert.match(source, /tools: process\.env\.AIDEV_DELEGATE === '1' \? \[\.\.\.tools, \.\.\.delegateTools\] : tools/);
+  const plainList = source.slice(source.indexOf('const tools: ToolDefinition[] = ['), source.indexOf('const delegateTools: ToolDefinition[] = ['));
+  assert.doesNotMatch(plainList, /name: 'delegate_/);
+});

@@ -15,7 +15,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
 } from '@/modules/providers/index.js';
-import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
+import { chatRunRegistry, createWebSocketServer, runDetachedChatTurn } from '@/modules/websocket/index.js';
 
 import { getConnectableHost } from '../shared/networkHosts.js';
 
@@ -53,7 +53,7 @@ import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
-import { aidevToolsMcpRoutes, aidevToolsRoutes, aidevToolsService } from './modules/aidev-tools/index.js';
+import { aidevToolsMcpRoutes, aidevToolsRoutes, aidevToolsService, delegatePauseService, delegateTaskService } from './modules/aidev-tools/index.js';
 import { claudeAuthStore } from './modules/providers/index.js';
 
 // Nado AI Dev: the platform-managed Claude subscription token (in-app login) applies to every
@@ -72,7 +72,21 @@ onNotificationEvent(({ event, sessionName }: { event: { code?: string; sessionId
 // independent verification no longer wait for the chat to be opened (a `superseded` end is not settled, as in the apps).
 chatRunRegistry.onRunSettled((sessionId, end) => {
   if (end.aidevRunId) void aidevToolsService.reportRunEnd(end.aidevRunId, { sessionId, exitCode: end.exitCode, aborted: end.aborted, usageLimit: end.usageLimit });
+  // An orchestration chat's turn (docs/aidev/ORCHESTRATION-PLAN.md §6.5, §7.3): its sub-tasks stop with it, and a usage
+  // limit (or the named Fable's own share) pauses the chat until it lifts. Every other turn has no conductor.
+  if (end.conductor && end.aidevRunId) {
+    delegateTaskService.conductorSettled(end.aidevRunId);
+    if (end.usageLimit || end.modelLimit) {
+      delegatePauseService.pause({
+        kind: 'conductor', sessionId, userId: end.conductor.userId, parentRunId: end.aidevRunId, role: null, engine: end.conductor.provider,
+        model: end.modelLimit?.model ?? end.conductor.model, effort: end.conductor.effort, task: end.conductor.command, lastReport: null,
+        resumeOptions: end.conductor.options, limitKind: end.modelLimit ? 'model' : 'account', blockedUntil: end.modelLimit?.resetsAt ?? end.usageLimit?.resetsAt ?? null,
+      });
+    }
+  }
 });
+// delegate_task finds an orchestration chat's running turn among the chat runs.
+delegateTaskService.configure({ activeConductor: (aidevRunId) => chatRunRegistry.activeConductor(aidevRunId) });
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush, onNotificationEvent } from './modules/notifications/index.js';
@@ -399,6 +413,12 @@ async function startServer() {
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
+            // Orchestration chats paused on a usage limit resume by themselves once it lifts (the check restarts for
+            // pauses left from before this start).
+            delegatePauseService.configure({
+                runDetachedTurn: (input) => runDetachedChatTurn(input, { runtime: providerRuntimeService }),
+                isBusy: (sessionId) => chatRunRegistry.isProcessing(sessionId),
+            });
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {
@@ -410,6 +430,9 @@ async function startServer() {
         closeScheduledMessageDispatcher();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
+            // running sub-tasks of orchestration chats stop; their pauses stay in the database for the next start
+            delegateTaskService.closeAll();
+            delegatePauseService.close();
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

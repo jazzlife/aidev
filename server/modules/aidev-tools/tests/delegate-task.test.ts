@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+// The gateway client reads these when its module loads: set before the dynamic imports below.
+process.env.AIDEV_RUNTIME = 'test-runtime';
+process.env.JWT_SECRET = 'test-secret';
+process.env.AIDEV_GATEWAY_URL = 'http://gateway.test';
+
+const { closeConnection, initializeDatabase, sessionsDb, delegatePausesDb } = await import('@/modules/database/index.js');
+const { delegatePauseService } = await import('@/modules/aidev-tools/delegate-pause.service.js');
+const { delegateTaskService, editAccess, subAgentInstructions, subTaskPrompt } = await import('@/modules/aidev-tools/delegate-task.service.js');
+const { aidevToolsService } = await import('@/modules/aidev-tools/aidev-tools.service.js');
+
+type Call = { method: string; path: string; body: Record<string, unknown> | null };
+
+function mockGateway(answer: (call: Call) => { status?: number; body: unknown }): Call[] {
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const call = { method: init?.method ?? 'GET', path: String(url).replace('http://gateway.test/internal/aidev', ''), body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null };
+    calls.push(call);
+    const { status = 200, body } = answer(call);
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  return calls;
+}
+
+const conductor = (overrides: Record<string, unknown> = {}) => ({
+  userId: 1, provider: 'claude', cwd: '/workspace/demo', permissionMode: 'default', skipPermissions: false, model: 'opus', effort: 'high',
+  options: { model: 'opus', permissionMode: 'default' }, command: 'build it', ...overrides,
+});
+
+async function withDatabase(run: () => Promise<void>): Promise<void> {
+  const previous = process.env.DATABASE_PATH;
+  const dir = await mkdtemp(path.join(tmpdir(), 'delegate-task-'));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(dir, 'auth.db');
+  await initializeDatabase();
+  try {
+    sessionsDb.createAppSession('orch-1', 'claude', '/workspace/demo', 'demo');
+    await run();
+  } finally {
+    delegateTaskService.closeAll();
+    delegatePauseService.close();
+    closeConnection();
+    if (previous === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('a sub-task may edit only when the conductor\'s turn accepts edits by itself, never in plan mode', () => {
+  assert.equal(editAccess({ permissionMode: 'default', skipPermissions: false }), null);
+  assert.equal(editAccess({ permissionMode: null, skipPermissions: false }), null);
+  assert.equal(editAccess({ permissionMode: 'acceptEdits', skipPermissions: false }), 'accept');
+  assert.equal(editAccess({ permissionMode: 'auto', skipPermissions: false }), 'accept');
+  assert.equal(editAccess({ permissionMode: 'bypassPermissions', skipPermissions: false }), 'bypass');
+  assert.equal(editAccess({ permissionMode: 'default', skipPermissions: true }), 'bypass');
+  assert.equal(editAccess({ permissionMode: 'plan', skipPermissions: true }), null);
+});
+
+test('the sub-agent\'s rules come before the specialist\'s prompt; a continued sub-conversation re-reads its earlier work', () => {
+  const read = subAgentInstructions({ role: '디자인', mode: 'read', agent: { name: 'designer', prompt: 'You design.' }, lessons: ['a → b'], knowledgeDigest: null });
+  assert.match(read, /^# 하위 에이전트 — 역할: 디자인 \(전문가 designer\)/);
+  assert.match(read, /파일을 수정·생성·삭제하지 않는다/);
+  assert.ok(read.indexOf('## 규칙') < read.indexOf('## 전문가 지침'));
+  assert.match(read, /- a → b/);
+  assert.match(subAgentInstructions({ role: null, mode: 'edit', agent: { name: 'generalist', prompt: 'p' }, lessons: [], knowledgeDigest: null }), /git push·reset·배포/);
+  assert.equal(subTaskPrompt('do it', []), 'do it');
+  assert.match(subTaskPrompt('next', [{ task: 'first', report: 'did first' }]), /### 작업 1\nfirst\n### 보고 1\ndid first\n\n## 이번 작업\nnext$/);
+});
+
+test('only an orchestration chat\'s running turn can delegate; edits need a mode that accepts them', async () => {
+  delegateTaskService.configure({ activeConductor: () => null });
+  assert.equal((await delegateTaskService.start(900, { task: 'look' })).status, 'unavailable');
+  assert.equal((await delegateTaskService.start(null, { task: 'look' })).status, 'unavailable');
+
+  delegateTaskService.configure({ activeConductor: (id) => (id === 900 ? { appSessionId: 'orch-1', conductor: conductor() } : null) });
+  const refused = await delegateTaskService.start(900, { task: 'change it', mode: 'edit' });
+  assert.equal(refused.status, 'refused');
+  assert.match(refused.message ?? '', /수정 위임/);
+  assert.equal((await delegateTaskService.start(900, { task: 'look', sessionId: 'gone' })).status, 'expired');
+  assert.equal((await delegateTaskService.result(900, 'no-such-task', 0)).status, 'expired');
+});
+
+test('the gateway\'s refusal reaches the conductor as it is; a limited engine pauses the sub-task instead of moving it', async () => {
+  await withDatabase(async () => {
+    delegateTaskService.configure({ activeConductor: (id) => (id === 900 ? { appSessionId: 'orch-1', conductor: conductor({ permissionMode: 'acceptEdits' }) } : null) });
+    let answer: { status?: number; body: unknown } = { body: { subtask: true, status: 'unavailable', message: 'Gemini 로그인이 풀려 있습니다 — 다시 로그인한 뒤 이어서 지시하세요' } };
+    const calls = mockGateway((call) => (call.path === '/route' ? answer : { body: { ok: true } }));
+
+    const unavailable = await delegateTaskService.start(900, { task: '시안을 만들어', role: '디자인', depth: 3, waitSec: 5 });
+    assert.equal(unavailable.status, 'unavailable');
+    assert.match(unavailable.message ?? '', /로그인이 풀려/);
+    const route = calls.find((call) => call.path === '/route');
+    assert.deepEqual(route?.body, { text: '시안을 만들어', sessionId: 'orch-1', projectPath: '/workspace/demo', subtask: { parent_run_id: 900, role: '디자인', agent: null, depth: 3 } });
+
+    const until = Date.now() + 3600_000;
+    answer = { body: { subtask: true, status: 'limited', engine: 'gemini', model: 'gemini-4-neon', limited_until: until, message: 'Gemini 사용량 한도' } };
+    const paused = await delegateTaskService.start(900, { task: '시안을 만들어', role: '디자인', mode: 'edit', waitSec: 5 });
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.engine, 'gemini');
+    assert.equal(paused.blockedUntil, until);
+    assert.match(paused.message ?? '', /다른 엔진·모델로 대신 맡기지 마세요/);
+    const [row] = delegatePausesDb.listForSession('orch-1');
+    assert.equal(row.kind, 'subtask');
+    assert.equal(row.role, '디자인');
+    assert.equal(row.blocked_until, until);
+    assert.equal(row.parent_run_id, 900);
+    assert.deepEqual(JSON.parse(row.resume_options), { model: 'opus', permissionMode: 'default' });
+    // no sub-run was opened for work that never ran
+    assert.equal(calls.filter((call) => call.path === '/runs').length, 0);
+
+    // the gateway refusing the sub-run (cap reached) stops it before any engine runs
+    answer = { body: { subtask: true, status: 'ok', role: null, agent: { id: 2, name: 'generalist', version: 1, definition: { prompt: 'p' } }, plan: { engine: 'claude', model: 'sonnet', effort: 'medium', strict_model: false }, scope: { depth: 2 }, lessons: [], knowledge_digest: null } };
+    const runCalls = mockGateway((call) => (call.path === '/route' ? answer : call.path === '/runs' ? { status: 409, body: { error: 'at most 12 sub-tasks per conductor run' } } : { body: {} }));
+    const capped = await delegateTaskService.start(900, { task: 'look', waitSec: 5 });
+    assert.equal(capped.status, 'refused');
+    assert.match(capped.message ?? '', /at most 12/);
+    assert.equal(runCalls.find((call) => call.path === '/runs')?.body?.parent_run_id, 900);
+  });
+});
+
+test('only an orchestration turn\'s MCP process is told to list the delegate tools', () => {
+  assert.equal(aidevToolsService.getMcpServerConfig({ runId: 12, agent: 'frontend' })?.env.AIDEV_DELEGATE, undefined);
+  assert.equal(aidevToolsService.getMcpServerConfig({ runId: 12, agent: 'frontend', delegation: false })?.env.AIDEV_DELEGATE, undefined);
+  assert.equal(aidevToolsService.getMcpServerConfig({ runId: 12, agent: 'frontend', delegation: true })?.env.AIDEV_DELEGATE, '1');
+  // no run to find the conductor by: nothing to delegate from
+  assert.equal(aidevToolsService.getMcpServerConfig({ runId: null, delegation: true })?.env.AIDEV_DELEGATE, undefined);
+});

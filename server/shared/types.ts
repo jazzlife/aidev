@@ -309,6 +309,40 @@ export type ProviderUsageLimit = {
 };
 
 /**
+ * One model's own share refusing a turn while the account still has room (Claude's Fable weekly share): carried on the
+ * terminal `complete` of an orchestration turn whose user named that model (`strictModel`), which pauses instead of
+ * falling back to another model (docs/aidev/ORCHESTRATION-PLAN.md §7.4). Never an account limit: nothing moves the
+ * engine or the work elsewhere because of it.
+ */
+export type ProviderModelLimit = {
+  /** The model whose share ran out (`fable`). */
+  model: string;
+  /** Epoch milliseconds when its share is expected back, when known. */
+  resetsAt: number | null;
+};
+
+/**
+ * What an orchestration chat's turn ran with (docs/aidev/ORCHESTRATION-PLAN.md §6.3): recorded by the chat gateway's
+ * dispatch only for a turn whose aidev payload has `delegation: true`, read by aidev-tools — `delegate_task` checks the
+ * permission mode and works in `cwd`, a usage-limit pause resumes the chat with the same options. Absent on every other turn.
+ */
+export type ConductorTurn = {
+  userId: string | number | null;
+  provider: string;
+  cwd: string | null;
+  /** The composer's permission mode for the turn ('default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan'). */
+  permissionMode: string | null;
+  /** The tools setting that skips permission prompts (outside plan mode it allows edits like bypassPermissions). */
+  skipPermissions: boolean;
+  model: string | null;
+  effort: string | null;
+  /** The turn's composer options without its aidev payload and attachments: a paused chat resumes with the same ones. */
+  options: Record<string, unknown>;
+  /** The turn's command (clipped): named in the resume message when the turn itself was paused. */
+  command: string;
+};
+
+/**
  * An `opencode run --format json` error event, read into what the runtime acts on (measured on opencode 1.19.0:
  * `{name:"APIError", data:{message, statusCode, …}}`, `{name:"UnknownError", data:{message, ref}}`, `{_tag:"BadRequest"}`).
  * `kind` says whether the provider refused on a usage limit (hand the work on, come back at the reset), the sign-in
@@ -381,6 +415,8 @@ export type NormalizedMessage = {
   isError?: boolean;
   /** Set on a `complete` whose run was refused by the provider usage limit. */
   usageLimit?: ProviderUsageLimit;
+  /** Set on the `complete` of an orchestration turn paused on one model's own share (ORCHESTRATION-PLAN §7.4). */
+  modelLimit?: ProviderModelLimit;
   text?: string;
   tokens?: number;
   canInterrupt?: boolean;

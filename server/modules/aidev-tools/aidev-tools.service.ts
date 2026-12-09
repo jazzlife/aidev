@@ -262,6 +262,12 @@ export type AidevTurnOptions = {
   /** F-08: the attached phone/TV/emulator on the target the router picked (adb/sdb serial), or null */
   device: { serial: string; tool: 'adb' | 'sdb' } | null;
   scope: { depth: number | null; taskKind: string | null; risk: number | null; remoteAction: string | null };
+  /**
+   * An orchestration chat's turn (docs/aidev/ORCHESTRATION-PLAN.md §5, §7.4): the roles the user named, notes on names
+   * that could not be used, and whether the turn's model was named Fable (pauses instead of falling back to Opus).
+   * Absent on every other turn — then nothing below changes.
+   */
+  delegation?: { roles: Record<string, { engine: string; model: string | null; effort: string | null }>; notes: string[]; strictModel: boolean };
 };
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
@@ -333,7 +339,20 @@ export function sanitizeAidevOptions(raw: unknown): AidevTurnOptions | null {
       return serial && /^[A-Za-z0-9._:-]+$/.test(serial) && (device?.tool === 'adb' || device?.tool === 'sdb') ? { serial, tool: device.tool } : null;
     })(),
     scope: { depth: numberOrNull(scope.depth), taskKind: clip(scope.taskKind, 40), risk: numberOrNull(scope.risk), remoteAction: clip(scope.remoteAction, 20) },
+    ...(value.delegation === true ? { delegation: sanitizeDelegation(value) } : {}),
   };
+}
+
+/** The orchestration part of the payload (`delegation: true` with `roles`, `roleNotes`, `strictModel`). */
+function sanitizeDelegation(value: Record<string, unknown>): NonNullable<AidevTurnOptions['delegation']> {
+  const roles: NonNullable<AidevTurnOptions['delegation']>['roles'] = {};
+  const raw = value.roles && typeof value.roles === 'object' ? value.roles as Record<string, unknown> : {};
+  for (const [role, spec] of Object.entries(raw).slice(0, 12)) {
+    const entry = spec && typeof spec === 'object' ? spec as Record<string, unknown> : null;
+    const engine = clip(entry?.engine, 20);
+    if (role.trim() && engine) roles[role.trim().slice(0, 40)] = { engine, model: clip(entry?.model, 80), effort: clip(entry?.effort, 20) };
+  }
+  return { roles, notes: (strings(value.roleNotes, 10) ?? []).map((note) => note.slice(0, 300)), strictModel: value.strictModel === true };
 }
 
 /**
@@ -363,7 +382,30 @@ export function composeAgentInstructions(aidev: AidevTurnOptions): string {
   parts.push('## 질문에는 답 먼저\n사용자의 말이 질문(상태·이유·가능 여부를 묻는 말, 예: "이거 진행 안 된 거야?")이면 확인해서 답만 하고 턴을 끝낸다. 앞서 멈춘 작업이 있어도 그 질문을 진행 지시로 받아 시작·재개하지 않는다 — 다시 할지는 사용자에게 묻는다. 답에 필요한 조회만 하고, 파일 변경·설치·원격 실행 같은 작업은 사용자가 시킬 때 한다.');
   parts.push('## 판단 도구\n여러 후보(수정안·파일·접근법·위험도) 중 골라야 하면 추측 대신 `aidev_decide` 도구(kind agent.pick / agent.score / agent.yesno)로 판정한다.');
   parts.push('## 사용자 PC에서 실행\n사용자가 자기 PC·Mac·원격 머신에서 실행·빌드·테스트·확인을 요청하면 이 작업공간의 셸이 아니라 `remote_targets`로 대상을 확인하고 `remote_exec`로 실행한다(허용 폴더 안에서, 결과의 종료 코드·출력을 근거로 판단). 이 작업공간의 프로젝트를 대상에서 돌려야 하면 먼저 `remote_sync`로 복사하고(돌려준 `dest`를 cwd로), 여기서 파일을 고친 뒤에는 다시 `remote_sync` 후 실행한다. 의존성은 복사되지 않으므로 대상에서 설치(npm ci 등)한다. 테스트가 실패하면 원인을 고치고 다시 실행해 통과를 확인한다. 개발 서버처럼 계속 도는 명령은 `background:true` 후 `remote_logs`로 확인하고, 끝나면 `remote_stop`. 웹 앱을 사용자에게 보여줘야 하면 `remote_preview{port}`를 먼저 호출해 `base`를 받고, 개발 서버를 그 base로 실행(Vite: `npm run dev -- --base <base> --port <port>`)한 뒤 `remote_preview`를 다시 호출하면 작업대 미리보기 패널에 열린다(HMR 포함). 돌려준 url을 사용자에게 알려준다. 실행 중 오류·잘못된 값의 원인을 찾을 때는 로그로 추측하기보다 `remote_debug_start`(언어·런타임에 맞는 어댑터: Node js-debug, Python debugpy, C/C++/Rust codelldb·gdb, Apple lldb-dap, .NET netcoredbg·.NET Framework clrdbg, Mono/Unity mono, Go delve, Java/Kotlin jvm, Dart/Flutter, MCU probe-rs·gdb+OpenOCD, attach(pid·주소)로 실행 중인 것·Android JDWP 포함 — 디버그 빌드 먼저)로 의심 줄에 중단점을 두고 멈춘 곳의 locals·`remote_debug_eval`로 값을 확인하며 `remote_debug_step`으로 진행하고, 끝나면 `remote_debug_stop`(사용자도 같은 세션을 디버그 창에서 본다). 맞는 어댑터가 없거나 디버거 고유 명령이 필요하면 `remote_console_start`로 그 PC의 CLI 디버거(gdb·lldb·cdb+SOS·jdb·pdb·dlv·adb shell·openocd 등)를 열어 `remote_console_send`로 한 줄씩 조작하고 `remote_console_stop`으로 끝낸다. 그 PC의 IDE·SDK·시뮬레이터/기기·GUI 디버거가 꼭 필요하거나 그 PC에서 긴 조사(빌드→실행→디버그→수정→재실행)가 필요하면 `remote_agent`로 그 PC에 설치된 agent CLI(Claude Code·Codex·Gemini)에 작업을 맡기고, 돌려준 보고는 직접 재확인한다(`resume`으로 이어서 지시). 데스크탑 앱·에뮬레이터 창처럼 화면을 직접 봐야 확인할 수 있는 것은 `remote_windows`로 창을 찾고 `remote_screenshot{window|query}`로 그 창을 보고 판단하고, 눌러 보거나 입력해야 하면 `remote_input{window, actions}`(스크린샷 픽셀 좌표 + imageWidth/imageHeight)로 클릭·입력한 뒤 다시 `remote_screenshot`으로 결과를 확인한다(그 PC에서 화면 캡처·원격 제어를 허용한 경우). 그 PC에 연결된 휴대폰·TV·시뮬레이터(adb·sdb·iOS 시뮬레이터)의 화면은 `remote_devices`로 기기를 확인하고 `remote_device_shot{serial}`로 본다. 기기 조작은 그 PC에서 `remote_exec`로 adb를 쓴다(SDK 폴더의 adb도 PATH에 있음, 여러 대면 `-s <serial>`): 설치 `adb install -r`, 실행 `adb shell am start -n …`, 로그 `adb logcat -d -t 500`, 입력 `adb shell input tap|swipe|text`, 기기의 파일은 `adb pull` 후 `remote_pull`. Windows PC는 `remote_exec{shell:"powershell"}`로 WinRM처럼 관리·감시한다(서비스·프로세스·이벤트 로그·CIM·레지스트리·성능 카운터, 명령은 .ps1처럼 그대로 씀); 대상의 `admin.elevated`가 true면 관리자 권한으로 실행되고, Linux·macOS는 `admin.sudo`가 "nopasswd"일 때만 sudo가 입력 없이 된다. 큰 로그·빌드 결과·덤프 같은 파일은 출력으로 찍지 말고 `remote_pull{path}`로 이 작업공간에 가져와 분석한다. 사용자에게 보여 줘야 할 것은 NadoVibe 앱을 직접 조작한다: PC에서 프로그램을 띄웠으면 `nadovibe_show{view:"screen", window:"full" 또는 창 id, note:"확인할 점"}`으로 사용자의 화면에 원격 화면(제어 포함)을 열고, 미리보기·디버거·PC 연결·설정·프로젝트도 `nadovibe_show`로 연다(viewers 0이면 사용자가 앱을 보고 있지 않다). 화면·제어가 꺼져 있거나 정책·기본 PC·추론 강도 상한·라우팅 모드를 바꿔야 하면 `nadovibe_settings`로 바로 바꾸고(get으로 현재 값 확인), 무엇을 바꿨는지 대화에 알린다. 파일 삭제·sudo·설치·강제 push 같은 명령은 사용자 승인이 필요하므로 꼭 필요할 때만 쓰고, 거부되면 같은 명령을 반복하지 않는다.');
+  if (aidev.delegation) parts.push(conductorInstructions(aidev.delegation));
   return parts.join('\n\n');
+}
+
+const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
+
+/** An orchestration chat's conductor: the roles the user named and how to hand work out (ORCHESTRATION-PLAN §5). */
+function conductorInstructions(delegation: NonNullable<AidevTurnOptions['delegation']>): string {
+  const roles = Object.entries(delegation.roles).map(([role, spec]) => `- ${role}: ${ENGINE_LABELS[spec.engine] ?? spec.engine}${spec.model ? ` ${spec.model}` : ''}${spec.effort ? ` (강도 ${spec.effort})` : ''}`);
+  return [
+    '## 오케스트레이션 — 너는 지휘자다',
+    '이 채팅은 오케스트레이션 세션이다. 일을 나눠 `delegate_task`로 하위 에이전트에게 맡기고, 돌아온 보고를 직접 확인하며 목표를 이룰 때까지 지시를 이어 간다.',
+    roles.length ? `사용자가 정한 역할별 모델(맡길 때 role에 이 이름을 그대로 쓴다):\n${roles.join('\n')}` : '사용자가 정한 역할별 모델: 없음.',
+    '역할표에 없는 일은 role 없이 맡긴다 — 너와 같은 엔진에서 난이도(depth 0~4)에 맞는 모델이 정해진다.',
+    delegation.notes.length ? `역할 지정 메모(사용자에게 알릴 것):\n${delegation.notes.map((note) => `- ${note}`).join('\n')}` : null,
+    '규칙:',
+    '- task는 그것만 읽고 할 수 있게 쓴다: 목표, 대상 파일·경로, 제약, 보고할 내용. 하위 에이전트는 이 대화를 보지 못한다.',
+    '- mode "read"(기본)는 읽기·분석만, "edit"는 프로젝트 안 수정·명령 실행(사용자의 권한 모드가 수정을 자동 허용할 때만). 수정은 한 번에 하나씩 맡기고, 맡긴 동안 같은 파일을 직접 고치지 않는다.',
+    '- 읽기 작업 여러 개는 waitSec:0으로 먼저 맡기고 `delegate_result{taskId}`로 모아 받을 수 있다. status "running"이면 `delegate_result`로 이어서 기다린다. 결과를 받기 전에 턴을 끝내면 진행 중인 하위 작업은 중단된다.',
+    '- 보고를 그대로 믿지 말고 파일·실행 결과로 확인한 뒤 다음 지시를 정한다. 같은 하위 대화를 이어 가려면 돌려받은 sessionId를 넘긴다.',
+    '- status "paused"(사용량 한도로 일시정지)를 받으면 받은 결과까지 정리하고, 어느 역할이 왜 멈췄는지 사용자에게 알린 뒤 턴을 마친다. 한도가 풀리면 플랫폼이 이 채팅을 자동으로 재개한다. 다른 엔진·모델로 대신 맡기거나 그 일을 직접 대신하지 않는다.',
+    '- "unavailable"(로그인 풀림·스위치 꺼짐)·"refused"·"failed"면 그 이유를 사용자에게 알리고, 할 수 있는 나머지를 진행한다.',
+    '- "[재개]"로 시작하는 메시지는 한도가 풀려 플랫폼이 보낸 것이다: 멈췄던 작업을 이어 간다.',
+  ].filter((line): line is string => line !== null).join('\n');
 }
 
 /**
@@ -388,7 +430,7 @@ const OPENCODE_PLATFORM_MCP_TIMEOUT_MS = 2_700_000;
 export function buildOpenCodeAidevConfig(rawAidev: unknown, opts: { planMode?: boolean } = {}): { config: Record<string, unknown> | null; agent: string | null } {
   const aidev = sanitizeAidevOptions(rawAidev);
   const mcp: Record<string, Record<string, unknown>> = {};
-  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name } : undefined);
+  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation) } : undefined);
   if (platformMcp) {
     mcp['aidev-tools'] = { type: 'local', command: [platformMcp.command, ...platformMcp.args], environment: { ...platformMcp.env, AIDEV_ENGINE: 'opencode' }, enabled: true, timeout: OPENCODE_PLATFORM_MCP_TIMEOUT_MS };
   }
@@ -420,7 +462,7 @@ export const aidevToolsService = {
    * MCP server definition injected by the providers (`sdkOptions.mcpServers['aidev-tools']`
    * for Claude, `mcp_servers.aidev-tools` config for Codex). Null outside the platform.
    */
-  getMcpServerConfig(turn?: { runId?: number | null; targetId?: number | null; agent?: string | null }): { command: string; args: string[]; env: Record<string, string> } | null {
+  getMcpServerConfig(turn?: { runId?: number | null; targetId?: number | null; agent?: string | null; delegation?: boolean }): { command: string; args: string[]; env: Record<string, string> } | null {
     if (!runtimeName) {
       return null;
     }
@@ -433,6 +475,8 @@ export const aidevToolsService = {
     if (turn?.runId) env.AIDEV_RUN_ID = String(turn.runId);
     if (turn?.targetId) env.AIDEV_TARGET_ID = String(turn.targetId);
     if (turn?.agent) env.AIDEV_AGENT = turn.agent;
+    // an orchestration chat's turn: the MCP process lists delegate_task / delegate_result (ORCHESTRATION-PLAN §5)
+    if (turn?.delegation && turn.runId) env.AIDEV_DELEGATE = '1';
     return { command, args, env };
   },
 

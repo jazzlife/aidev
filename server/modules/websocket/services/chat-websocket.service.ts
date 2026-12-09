@@ -291,6 +291,21 @@ async function dispatchRun(
   // A routed turn's end is reported to the gateway by this server (server/index.ts), not only by an app that saw it.
   const aidevRunId = Number((clientOptions.aidev as AnyRecord | undefined)?.runId);
 
+  // An orchestration chat's turn (docs/aidev/ORCHESTRATION-PLAN.md §6.3): what it runs with, for its sub-tasks and a
+  // usage-limit pause. Every other turn records nothing.
+  const aidevOptions = clientOptions.aidev as AnyRecord | undefined;
+  const conductor = aidevOptions?.delegation === true && Number.isInteger(aidevRunId) && aidevRunId > 0 ? {
+    userId,
+    provider,
+    cwd: typeof clientOptions.cwd === 'string' ? clientOptions.cwd : session.project_path ?? null,
+    permissionMode: typeof clientOptions.permissionMode === 'string' ? clientOptions.permissionMode : null,
+    skipPermissions: (clientOptions.toolsSettings as AnyRecord | undefined)?.skipPermissions === true,
+    model: typeof clientOptions.model === 'string' ? clientOptions.model : null,
+    effort: typeof clientOptions.effort === 'string' ? clientOptions.effort : null,
+    options: Object.fromEntries(Object.entries(clientOptions).filter(([key]) => !['aidev', 'attachments', 'images', 'files'].includes(key))),
+    command: typeof data.content === 'string' ? data.content.slice(0, 4000) : '',
+  } : null;
+
   const run = chatRunRegistry.startRun({
     appSessionId: sessionId,
     provider,
@@ -298,6 +313,7 @@ async function dispatchRun(
     connection: ws,
     userId,
     aidevRunId: Number.isInteger(aidevRunId) && aidevRunId > 0 ? aidevRunId : null,
+    conductor,
   });
 
   if (!run) {

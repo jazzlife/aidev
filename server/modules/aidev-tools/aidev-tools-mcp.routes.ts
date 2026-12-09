@@ -5,6 +5,7 @@ import { remotePull, remoteSync } from '@/modules/aidev-tools/remote-sync.servic
 import { appSettingsGet, appSettingsSet, appShow } from '@/modules/aidev-tools/app-control.service.js';
 import { platformShip, platformShipStatus } from '@/modules/aidev-tools/platform-ship.service.js';
 import { runOpenCodeTask } from '@/modules/aidev-tools/opencode-subagent.service.js';
+import { delegateTaskService } from '@/modules/aidev-tools/delegate-task.service.js';
 
 /**
  * Local HTTP endpoint used only by the aidev-tools stdio MCP process
@@ -208,6 +209,24 @@ router.post('/tools/:toolName', async (req, res) => {
           arch: input.arch === 'x86' || input.arch === 'x64' ? input.arch : undefined,
           waitSec: typeof input.waitSec === 'number' ? input.waitSec : undefined,
         }, readTurn(input));
+        break;
+      }
+      case 'delegate_task': {
+        const task = typeof input.task === 'string' ? input.task.trim() : '';
+        if (!task) throw new Error('task is required.');
+        if (task.length > 60_000) throw new Error('task is too long (≤ 60000 chars).');
+        const text = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null);
+        const depth = typeof input.depth === 'number' && Number.isFinite(input.depth) ? Math.max(0, Math.min(4, Math.round(input.depth))) : null;
+        result = await delegateTaskService.start(readTurn(input).runId, {
+          task, mode: input.mode === 'edit' ? 'edit' : 'read', role: text(input.role, 40), agent: text(input.agent, 41), depth,
+          sessionId: text(input.sessionId, 80), waitSec: typeof input.waitSec === 'number' ? input.waitSec : null,
+        });
+        break;
+      }
+      case 'delegate_result': {
+        const taskId = typeof input.taskId === 'string' ? input.taskId.trim().slice(0, 80) : '';
+        if (!taskId) throw new Error('taskId is required.');
+        result = await delegateTaskService.result(readTurn(input).runId, taskId, typeof input.waitSec === 'number' ? input.waitSec : null);
         break;
       }
       case 'opencode_task': {

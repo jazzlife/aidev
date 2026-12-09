@@ -30,6 +30,7 @@ import type {
   ProviderModelsDefinition,
   ProviderSkillSource,
   OpenCodeRunError,
+  ProviderModelLimit,
   ProviderUsageLimit,
   SubagentActivity,
   WorkspacePathValidationResult,
@@ -490,6 +491,8 @@ export function createCompleteMessage(opts: {
   aborted?: boolean;
   superseded?: boolean;
   usageLimit?: ProviderUsageLimit | null;
+  /** an orchestration turn paused on one model's own share (ORCHESTRATION-PLAN §7.4) */
+  modelLimit?: ProviderModelLimit | null;
 }): NormalizedMessage {
   const exitCode = typeof opts.exitCode === 'number' ? opts.exitCode : 1;
   const aborted = Boolean(opts.aborted);
@@ -504,6 +507,7 @@ export function createCompleteMessage(opts: {
     aborted,
     ...(aborted && opts.superseded ? { superseded: true } : {}),
     ...(opts.usageLimit ? { usageLimit: opts.usageLimit } : {}),
+    ...(opts.modelLimit ? { modelLimit: opts.modelLimit } : {}),
   });
 }
 

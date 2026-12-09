@@ -183,7 +183,7 @@ const toEnvList = (env: Record<string, string> | undefined) => Object.entries(en
  */
 function buildMcpServers(aidev: ReturnType<typeof sanitizeAidevOptions>): AcpMcpServer[] {
   const servers: AcpMcpServer[] = [];
-  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name } : undefined);
+  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation) } : undefined);
   if (platformMcp) {
     servers.push({ name: 'aidev-tools', command: platformMcp.command, args: platformMcp.args, env: toEnvList({ ...platformMcp.env, AIDEV_ENGINE: PROVIDER }) });
   }

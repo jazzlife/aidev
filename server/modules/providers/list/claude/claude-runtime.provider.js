@@ -240,7 +240,7 @@ export function modeAfterPlan(toolsSettings) {
  */
 function applyAidevRouting(sdkOptions, rawAidev) {
   const aidev = sanitizeAidevOptions(rawAidev);
-  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name } : undefined);
+  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation) } : undefined);
   if (platformMcp) {
     sdkOptions.mcpServers = { ...(sdkOptions.mcpServers || {}), 'aidev-tools': platformMcp };
     // the platform's own tools are gated server-side (remote_exec: risk + policy + the user's approval
@@ -968,6 +968,18 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
   // This turn runs on Fable; a refusal that is Fable's own weekly share re-runs the turn on Opus below.
   let fableTurn = false;
   let retryOnOpus = false;
+  // An orchestration turn whose user named Fable (ORCHESTRATION-PLAN §7.4): Fable's own share running out pauses the
+  // turn — the runtime resumes the chat once it is back — instead of re-running it on Opus. Every other turn: false.
+  const strictFable = sanitizeAidevOptions(options.aidev)?.delegation?.strictModel === true;
+  // Ends the turn as stopped (exit 0: nothing to learn or verify), naming the model whose share ran out. No usage limit:
+  // the account has room, and naming one would block Claude for every chat of the account.
+  const sendFablePause = () => {
+    turnCompleteSent = true;
+    const resetsAt = fableLimitedUntil || null;
+    ws.send(createNormalizedMessage({ kind: 'status', text: `Fable 주간 한도 도달 — 일시정지합니다. 한도가 풀리면 자동으로 이어 갑니다${resetsAt ? ` (${new Date(resetsAt).toLocaleString()} 이후)` : ''}`, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+    ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0, aborted: true, modelLimit: { model: 'fable', resetsAt } }));
+    console.log(`[Claude SDK] Fable weekly share spent until ${resetsAt ? new Date(resetsAt).toISOString() : 'unknown'}: orchestration turn paused (strict model)`);
+  };
 
   // A new turn supersedes any earlier one still holding this session's process
   // open, so held runs cannot stack up across a conversation.
@@ -1021,6 +1033,10 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // D4 turn is a Fable turn here too.
     sdkOptions.model = claudeCliModel(sdkOptions.model);
     fableTurn = /^fable/i.test(String(sdkOptions.model || ''));
+    if (fableTurn && strictFable && fableLimitedUntil > Date.now()) {
+      sendFablePause();
+      return;
+    }
     if (fableTurn && (options.fallbackFromFable || fableLimitedUntil > Date.now())) {
       sdkOptions.model = FABLE_FALLBACK_MODEL;
       fableTurn = false;
@@ -1279,7 +1295,11 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
           rememberFableLimit(usageLimit, providerUsageLimitsService.snapshot().claude);
           usageLimit = null;
           blockingUsageLimit = null;
-          retryOnOpus = true;
+          if (strictFable) {
+            if (!turnCompleteSent) sendFablePause();
+          } else {
+            retryOnOpus = true;
+          }
         }
         if (usageLimit) providerUsageLimitsService.recordBlock('claude', usageLimit); else providerUsageLimitsService.recordClear('claude');
         if (!turnCompleteSent && !abortPending && !retryOnOpus) {
@@ -1407,7 +1427,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
       rememberFableLimit(blockingUsageLimit, providerUsageLimitsService.snapshot().claude);
       providerUsageLimitsService.recordClear('claude');
       blockingUsageLimit = null;
-      retryOnOpus = true;
+      if (strictFable) sendFablePause(); else retryOnOpus = true;
     } else {
       if (blockingUsageLimit) providerUsageLimitsService.recordBlock('claude', blockingUsageLimit);
 

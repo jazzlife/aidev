@@ -62,7 +62,7 @@ const turnContext = {
   cwd: process.cwd(),
 };
 // approvals can take minutes and a build or test run longer: remote tools get their own ceiling
-const LONG_TOOLS = new Set(['platform_ship_status', 'opencode_task', 'remote_agent', 'remote_agent_result', 'remote_exec', 'remote_logs', 'remote_sync', 'remote_pull', 'remote_debug_start', 'remote_debug_step', 'remote_console_start', 'remote_console_send', 'remote_console_read']);
+const LONG_TOOLS = new Set(['delegate_task', 'delegate_result', 'platform_ship_status', 'opencode_task', 'remote_agent', 'remote_agent_result', 'remote_exec', 'remote_logs', 'remote_sync', 'remote_pull', 'remote_debug_start', 'remote_debug_step', 'remote_console_start', 'remote_console_send', 'remote_console_read']);
 const LONG_TIMEOUT_MS = 45 * 60_000;
 
 async function callApi(toolName: string, input: Record<string, unknown>) {
@@ -553,6 +553,43 @@ const tools: ToolDefinition[] = [
   },
 ];
 
+/**
+ * Orchestration chats only (docs/aidev/ORCHESTRATION-PLAN.md §5): the runtime sets AIDEV_DELEGATE=1 for a turn whose
+ * aidev payload says `delegation: true`; every other process lists exactly the tools above.
+ */
+const delegateTools: ToolDefinition[] = [
+  {
+    name: 'delegate_task',
+    description: [
+      'Hand one self-contained piece of the work to a specialist sub-agent and get its report back (this chat is an orchestration chat; you are the conductor).',
+      '`role`: a role the user named a model for (see your instructions) — it then runs on that engine and model; omit it for other work (your own engine, at the model `depth` calls for).',
+      'Write the task completely: goal, files/paths, constraints, what to report — the sub-agent cannot see this conversation.',
+      'mode "read" (default) = reads and analyses only; "edit" = may change files and run commands in the project (only when the user\'s permission mode auto-accepts edits; one edit task at a time).',
+      'Waits up to waitSec (default 240, max 600). status "running" → delegate_result{taskId}. "done" → check its report against the files before relying on it; pass sessionId to continue the same sub-conversation.',
+      '"paused" = a usage limit stopped it: wrap up what you have, tell the user, end your turn — the chat resumes by itself when the limit lifts; never hand that work to another engine or model.',
+      '"unavailable"/"refused"/"busy"/"failed"/"expired"/"cancelled" come with a message: tell the user or adjust.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The whole piece of work, self-contained (≤ 60000 chars).' },
+        mode: { type: 'string', enum: ['read', 'edit'], description: 'read (default): no file changes; edit: may change files in the project.' },
+        role: { type: 'string', description: 'A role the user named a model for, exactly as listed in your instructions.' },
+        agent: { type: 'string', description: 'A specialist agent name to use (default: the platform picks one).' },
+        depth: { type: 'number', description: 'How hard the piece is, 0 (lookup) to 4 (deep design/debugging); default 2.' },
+        sessionId: { type: 'string', description: 'Continue the sub-conversation a previous result returned.' },
+        waitSec: { type: 'number', description: 'How long to wait for the result (0-600, default 240); 0 = return at once with a taskId.' },
+      },
+      required: ['task'],
+    },
+  },
+  {
+    name: 'delegate_result',
+    description: 'Wait for a sub-task started with delegate_task (same turn): its status and, once done, its report. waitSec (0-600, default 240).',
+    inputSchema: { type: 'object', properties: { taskId: { type: 'string' }, waitSec: { type: 'number' } }, required: ['taskId'] },
+  },
+];
+
 async function callTool(name: string, args: Record<string, unknown>) {
   switch (name) {
     case 'aidev_decide':
@@ -584,6 +621,8 @@ async function callTool(name: string, args: Record<string, unknown>) {
     case 'opencode_task':
     case 'remote_agent':
     case 'remote_agent_result':
+    case 'delegate_task':
+    case 'delegate_result':
       return jsonResponse(await callApi(name, args));
     case 'remote_screenshot':
     case 'remote_device_shot':
@@ -598,7 +637,7 @@ async function handleMessage(message: JsonRpcRequest) {
     return { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'aidev-tools', version: '1.0.0' } };
   }
   if (message.method === 'tools/list') {
-    return { tools };
+    return { tools: process.env.AIDEV_DELEGATE === '1' ? [...tools, ...delegateTools] : tools };
   }
   if (message.method === 'tools/call') {
     const params = message.params || {};

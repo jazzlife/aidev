@@ -17,6 +17,8 @@ export function isGeminiSideTurnConversation(conversationId: string): boolean {
 
 /** ACP tool kinds a read-only turn may use; everything else (edit, delete, move, execute) is refused. */
 const READ_KINDS = new Set(['read', 'search', 'fetch', 'think']);
+/** ACP tool kinds an 'edit' turn may use on top of those: file edits and moves — never deletes or commands. */
+const EDIT_KINDS = new Set([...READ_KINDS, 'edit', 'move']);
 
 /**
  * One headless Gemini turn for the platform's own work — verification, lesson
@@ -36,11 +38,15 @@ export type GeminiSideTurn = {
   effort: string | null;
   /**
    * 'read': reads and searches only — any edit or command is refused.
+   * 'edit': reads and file edits — no deletes and no commands (a delegated sub-task
+   * whose conductor's permission mode auto-accepts edits only).
    * 'check': every permission, for a turn that runs builds and tests (the verifier;
    * its instructions forbid edits, as on the other engines).
    */
-  access: 'read' | 'check';
+  access: 'read' | 'edit' | 'check';
   timeoutMs: number;
+  /** Stops the turn (a delegated sub-task whose conductor is gone); it then rejects like a timeout. */
+  signal?: AbortSignal;
 };
 
 /**
@@ -71,7 +77,7 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
     const request = (params ?? {}) as AnyRecord;
     const options = Array.isArray(request.options) ? request.options as AnyRecord[] : [];
     const kind = String(request.toolCall?.kind ?? '');
-    const allowed = turn.access === 'check' || READ_KINDS.has(kind);
+    const allowed = turn.access === 'check' || (turn.access === 'edit' ? EDIT_KINDS : READ_KINDS).has(kind);
     const wanted = allowed ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
     const option = options.find((candidate) => wanted.includes(String(candidate.kind)));
     return { outcome: { outcome: 'selected', optionId: option?.optionId ?? (allowed ? 'allow' : 'deny') } };
@@ -79,6 +85,8 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
 
   const timer = setTimeout(() => { void client.close(500); }, turn.timeoutMs);
   timer.unref?.();
+  const stop = () => { void client.close(500); };
+  turn.signal?.addEventListener('abort', stop, { once: true });
   try {
     await initializeAcp(client);
     const created = await client.request<AnyRecord>('session/new', {
@@ -112,6 +120,7 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
     throw new Error(`Gemini ${turn.label}: ${message}`);
   } finally {
     clearTimeout(timer);
+    turn.signal?.removeEventListener('abort', stop);
     await client.close();
     if (conversationId) {
       const finished = conversationId;

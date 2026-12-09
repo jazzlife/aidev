@@ -21,3 +21,8 @@ export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 export { askGeminiSideTurn } from './list/gemini/gemini-side-turn.js';
 // isGeminiUsageLimit: used by the aidev-tools services to tell a Gemini usage-limit refusal from other failures.
 export { isGeminiUsageLimit } from './list/gemini/gemini-runtime.provider.js';
+// Claude and Codex usage-limit readers: used by aidev-tools' delegate_task to tell a sub-task refused on a usage limit
+// (docs/aidev/ORCHESTRATION-PLAN.md §7.2) the way the chat runtimes do.
+export { isBlockingRateLimit, isFableOnlyRefusal, normalizeUsageLimit } from './list/claude/claude-runtime.provider.js';
+export { isClaudeUsageLimit } from './services/claude-auth-store.service.js';
+export { isCodexUsageLimit } from './list/codex/codex-runtime.provider.js';

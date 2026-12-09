@@ -120,6 +120,36 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
 );
 `;
 
+/**
+ * Work of an orchestration chat paused on a usage limit (docs/aidev/ORCHESTRATION-PLAN.md §7): a sub-task or the
+ * conductor's own turn, resumed by the aidev-tools pause service once the limit lifts. Times are epoch milliseconds.
+ */
+export const DELEGATE_PAUSES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS delegate_pauses (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER,
+    session_id TEXT NOT NULL,
+    parent_run_id INTEGER,
+    -- subtask | conductor
+    kind TEXT NOT NULL,
+    role TEXT,
+    engine TEXT NOT NULL,
+    model TEXT,
+    effort TEXT,
+    -- the sub-task, or the conductor's last command
+    task TEXT,
+    last_report TEXT,
+    -- the conductor turn's composer options: the resumed turn runs with them
+    resume_options TEXT NOT NULL DEFAULT '{}',
+    -- account | model (one model's own share, e.g. Fable weekly)
+    limit_kind TEXT NOT NULL DEFAULT 'account',
+    blocked_until INTEGER,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
 export const SESSIONS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,

@@ -11,6 +11,8 @@ import { remoteSync } from '@/modules/aidev-tools/remote-sync.service.js';
 import { specialistJudgeService } from '@/modules/aidev-tools/specialist-judge.service.js';
 import { agentDesignerService } from '@/modules/aidev-tools/agent-designer.service.js';
 import { openCodeLoginService } from '@/modules/aidev-tools/opencode-login.service.js';
+import { roleAssignService } from '@/modules/aidev-tools/role-assign.service.js';
+import { delegatePauseService } from '@/modules/aidev-tools/delegate-pause.service.js';
 
 /**
  * Gateway → runtime calls made on behalf of the user (mounted at /api/aidev-tools behind
@@ -64,6 +66,32 @@ router.post('/specialist-judge', asyncHandler(async (req: Request, res: Response
   } catch (error) {
     res.status(502).json({ success: false, error: error instanceof Error ? error.message : 'judge failed' });
   }
+}));
+
+/** Gateway → runtime: which model the user gave the conductor and each role in an orchestration chat's command (ORCHESTRATION-PLAN §4.1). */
+router.post('/role-assign', asyncHandler(async (req: Request, res: Response) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 32000) : '';
+  if (!text) { res.status(400).json({ success: false, error: 'text is required.' }); return; }
+  const { engines, none } = sideEngines(body.engines, JUDGE_ENGINES);
+  if (none) { res.status(409).json({ success: false, error: NO_SIDE_ENGINE }); return; }
+  try {
+    res.json(createApiSuccessResponse(await roleAssignService.read(text, engines ?? [...JUDGE_ENGINES])));
+  } catch (error) {
+    res.status(502).json({ success: false, error: error instanceof Error ? error.message : 'role assignment failed' });
+  }
+}));
+
+/** The apps' pause card (ORCHESTRATION-PLAN §7.3): an orchestration chat's work paused on a usage limit, and its cancel button. */
+router.get('/delegate-pauses', asyncHandler(async (req: Request, res: Response) => {
+  const session = typeof req.query.session === 'string' ? req.query.session.slice(0, 200) : '';
+  if (!session) { res.status(400).json({ success: false, error: 'session is required.' }); return; }
+  res.json(createApiSuccessResponse({ pauses: delegatePauseService.list(session) }));
+}));
+router.delete('/delegate-pauses/:id', asyncHandler(async (req: Request, res: Response) => {
+  const session = typeof req.query.session === 'string' ? req.query.session.slice(0, 200) : '';
+  if (!session) { res.status(400).json({ success: false, error: 'session is required.' }); return; }
+  res.json(createApiSuccessResponse({ cancelled: delegatePauseService.cancel(String(req.params.id).slice(0, 80), session) }));
 }));
 
 /** Workbench "프로젝트 동기화" (F-04): copy a project of this runtime to one of the user's machines. */

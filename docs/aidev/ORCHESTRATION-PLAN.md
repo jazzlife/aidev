@@ -149,17 +149,17 @@
 1. MCP 환경의 `AIDEV_RUN_ID`로 지휘자 맥락(§6.3)을 찾는다. 없으면(오케스트레이션 턴이 아님) `unavailable`. 런타임 상한(§6.4) 확인.
 2. `POST /internal/aidev/route { text: task, sessionId: 지휘자 채팅, subtask: { parent_run_id, role?, agent?, depth? }, projectPath }` — 게이트웨이가 매 호출 운영 스위치·오케스트레이션 세션·부모 run 소유권·하위 run 상한을 확인(스위치를 끄면 즉시 막힘). 부수효과 없음(I-4). 역할이 지정됐으면 엔진·모델 고정, 아니면 지휘자 엔진(`engineStrict`, 한도여도 다른 엔진으로 안 넘김).
 3. `POST /internal/aidev/runs { …, parent_run_id }`.
-4. 엔진 별도 턴: Claude `query`(`persistSession:false`, 이어 가기는 스트리밍 입력), Codex `startThread({threadSource:'subagent'})`(이어 가기는 같은 thread), Gemini ACP 클라이언트를 열어 둔 채 같은 세션에 `session/prompt`. 지시문 = 하위 에이전트 규칙 + 전문가 프롬프트·교훈·지식.
+4. 엔진 별도 턴(호출마다 한 턴, 끝나면 프로세스 없음): Claude `query`(`persistSession:false`, `settingSources:[]`), Codex `startThread({threadSource:'subagent'})`, Gemini `askGeminiSideTurn`(끝나면 대화 삭제). 지시문 = 하위 에이전트 규칙 + 전문가 프롬프트·교훈·지식. 하위 턴에는 플랫폼 MCP가 없다.
 5. `PATCH /runs/:id/outcome`(exit_code, tool_errors, usage_limit, verify:false) — 하위 run은 기록만(I-4).
 6. 결과 반환(보고는 마지막 20000자).
 
-### 6.2 메모리 세션
-- `sessionId` → 살아 있는 하위 세션(그 지휘자 run 안에서만). 20분 미사용·지휘자 run 종료·런타임 종료 시 닫는다. 런타임당 최대 4개(초과 시 가장 오래된 것부터).
-- 런타임 재시작 등으로 사라지면 `expired`. 저장하지 않으므로 채팅 목록 오염 없음(I-6).
+### 6.2 하위 대화 이어 가기 (구현: 상태 없는 요약 재전송)
+- `sessionId` → 그 하위 대화의 앞선 작업·보고 쌍(최근 6개)을 런타임 메모리에 두고, 이어 가는 호출은 그것을 프롬프트 앞에 다시 실어 **새 턴**으로 보낸다. 호출 사이에 살아 있는 엔진 프로세스가 없으므로 고아 프로세스가 생길 수 없고, 엔진별 이어 가기 실측(OR-01)이 필요 없다.
+- 그 지휘자 run 안에서만 유효. 20분 미사용·지휘자 run 종료·런타임 종료 시 지운다. 런타임당 최대 4개(초과 시 가장 오래된 것부터). 사라졌으면 `expired`. 저장하지 않으므로 채팅 목록 오염 없음(I-6).
 
 ### 6.3 권한
 - `read`: 각 엔진의 읽기 전용(Claude plan·Codex read-only·Gemini read 종류만).
-- `edit`: 프로젝트 안 수정·명령 실행. 하위 에이전트 규칙으로 삭제·push·배포·설치·reset 금지.
+- `edit`: 프로젝트 안 수정·명령 실행. 하위 에이전트 규칙으로 삭제·push·배포·설치·reset 금지. 권한은 지휘자 턴의 모드를 그대로 따른다: `bypassPermissions`·`skipPermissions` → 모두 허용(Claude bypass, Codex danger-full-access, Gemini check), `acceptEdits`·`auto` → 수정만 자동(Claude는 같은 모드 + 사용자에게 물어야 하는 도구는 거부, Codex workspace-write — Landlock 서버에서는 채팅과 같이 danger-full-access, Gemini는 읽기+edit·move만). 하위 턴은 사용자 승인 카드를 띄울 수 없다.
 - `edit`는 **지휘자 턴의 권한 모드가 수정을 자동 허용할 때만**(`acceptEdits`·`auto`·`bypassPermissions`, 또는 설정 `skipPermissions`이면서 `plan`이 아님 — 앱의 권한 모드는 세 엔진 공통 값). 아니면 `refused`.
 - 지휘자 맥락: `dispatchRun`이 aidev payload `delegation:true`인 턴(만)에서 `{ runId, sessionId, provider, cwd, permissionMode, skipPermissions, model, effort }`를 런타임 메모리에 기록한다(그 run이 끝나면 지움). 세 엔진 런타임·MCP 환경은 고치지 않는다(§17-6).
 
@@ -169,7 +169,7 @@
 
 ### 6.5 중단 전파 (I-8, I-10)
 ```
-하위 턴이 도는 동안 10초마다: 그 지휘자 run(runId)이 여전히 채팅의 진행 중 run인가? (run 표 읽기 전용 조회)
+하위 턴이 도는 동안 10초마다: 그 지휘자 run(runId)이 여전히 채팅의 진행 중 run인가? (chatRunRegistry.activeConductor — 런타임 메모리)
   아니면(사용자 정지·끼어들어 밀려남·지휘자가 기다리지 않고 턴 종료) → 하위 턴 중단
     (Claude abortController / Codex AbortSignal / Gemini client.close) → 하위 run exit_code=130, verify:false, status cancelled
 지휘자 run의 settled 알림 → 그 run의 하위 턴·하위 세션 즉시 정리(감시는 settled가 없는 밀려남까지 덮는 안전망)
@@ -204,7 +204,7 @@
 
 ### 7.5 5분 확인과 재개 (런타임)
 - `delegate_pauses`에 행이 있을 때만 5분 타이머가 돈다(행이 없으면 타이머 없음). 런타임 시작 시 행이 있으면 다시 켠다(재시작에도 이어짐).
-- 확인: 계정 한도는 `providerUsageLimitsService.snapshotLive`(엔진별 캐시가 이미 호출 빈도를 제한) → 그 엔진의 `blockedUntil`이 null이면 해제. 모델 몫(Fable)은 §7.4의 해제 시각.
+- 확인(구현): 행의 `blocked_until`(알면)이 지났고, 계정 한도면 `providerUsageLimitsService.snapshot()`의 그 엔진 `blockedUntil`이 null일 때 해제(창의 재설정 시각, 시각을 모르는 거절은 5시간 뒤 풀린다 — 외부 호출 없음). 모델 몫(Fable)은 §7.4의 해제 시각만. 한 채팅의 풀린 기록은 재개 메시지 하나로 묶는다.
 - 재개: `runDetachedChatTurn`(지휘자 채팅, `interruptActiveRun` 없음 — 채팅이 바쁘면 다음 확인 때 다시). 옵션은 일시정지 기록의 지휘자 맥락(model·effort·permissionMode·cwd). 재개 턴의 aidev payload는 런타임이 만든다: `/route { text: 재개 메시지, sessionId, resume:true }`(지휘자 전문가·엔진 고정, 판정·학습 생략, 오케스트레이션 세션이 아니면 거부) → `POST /runs` → payload(`delegation:true`). 재개 run의 끝 보고는 기존 settled 경로가 한다(`aidevRunId`).
   - 하위 작업 재개 메시지: "[재개] 사용량 한도로 멈췄던 '디자인'(Gemini neon) 작업을 이어서 진행하세요. 작업: … 마지막 보고: …" → 지휘자가 같은 역할로 다시 위임(새 하위 세션, 요약으로 시작).
   - 지휘자 재개 메시지: "[재개] 사용량 한도로 멈췄던 작업을 이어서 진행하세요. 마지막 명령: …".
@@ -310,11 +310,11 @@
 ## 16. 체크리스트
 - [x] OR-00 선행: 로그아웃된 Gemini의 대체 목록이 계정 모델 목록을 덮어쓰던 버그 수정(`db0504b4`, 서버 확인)
 - [x] OR-00b 재검증(§17, 12-09)
-- [ ] OR-01 실측(런타임 단계)
+- [x] OR-01 실측 — 필요 없어짐: 하위 대화 이어 가기를 상태 없는 요약 재전송으로 구현(§6.2), 해제 판별은 `snapshot()`(§7.5)
 - [~] OR-10~18 게이트웨이(로컬: 기존 38개 + `delegation-test.mjs` 통과, 배포 전)
-- [ ] OR-20~27 런타임
-- [ ] OR-30~33 앱
-- [ ] OR-40~46 무영향 테스트
+- [~] OR-20~27 런타임(로컬: 새 테스트 + 서버 전체 테스트 통과 — Codex 런타임 테스트 12개는 이 Mac의 node_modules에 Codex CLI 바이너리가 없어 원래 실패, 배포 전)
+- [~] OR-30~33 앱(로컬: vitest 전체·빌드 통과, 배포 전)
+- [~] OR-40~46 무영향 테스트(필드 없음 → payload·지시문·MCP 환경·`tools/list`·registry 끝 보고 동일을 테스트로 고정)
 - [ ] OR-05 배포(스위치 off)
 - [ ] OR-06 A단계 / OR-07 B단계 / OR-08 C단계
 

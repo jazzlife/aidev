@@ -466,3 +466,28 @@ test('a run started from one device streams to another device that has the sessi
     assert.equal(gone.frames.length, 0);
   });
 });
+
+test('an orchestration turn is found by its aidev run while it runs, and its end carries what it ran with', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('app-run-orch', 'claude', '/workspace/demo');
+    const conductor = { userId: 1, provider: 'claude', cwd: '/workspace/demo', permissionMode: 'acceptEdits', skipPermissions: false, model: 'fable', effort: 'high', options: { model: 'fable' }, command: 'build it' };
+    const ends: Array<{ conductor: unknown; modelLimit: unknown }> = [];
+    const stop = chatRunRegistry.onRunSettled((_sessionId, end) => ends.push({ conductor: end.conductor, modelLimit: end.modelLimit }));
+    try {
+      const run = chatRunRegistry.startRun({ appSessionId: 'app-run-orch', provider: 'claude', providerSessionId: null, connection: null, userId: 1, aidevRunId: 900, conductor });
+      assert.ok(run);
+      assert.deepEqual(chatRunRegistry.activeConductor(900), { appSessionId: 'app-run-orch', conductor });
+      assert.equal(chatRunRegistry.activeConductor(901), null);
+      run.writer.send({ kind: 'complete', provider: 'claude', sessionId: 'native-orch', exitCode: 0, aborted: true, modelLimit: { model: 'fable', resetsAt: 123 } });
+      assert.equal(chatRunRegistry.activeConductor(900), null);
+      // a plain turn records no conductor, and a model limit on its complete is not carried
+      assert.ok(chatRunRegistry.startRun({ appSessionId: 'app-run-orch', provider: 'claude', providerSessionId: null, connection: null, userId: 1, aidevRunId: 902 }));
+      assert.equal(chatRunRegistry.activeConductor(902), null);
+      chatRunRegistry.completeRun('app-run-orch', { exitCode: 0 });
+      await nextTick();
+      assert.deepEqual(ends, [{ conductor, modelLimit: { model: 'fable', resetsAt: 123 } }, { conductor: null, modelLimit: null }]);
+    } finally {
+      stop();
+    }
+  });
+});
