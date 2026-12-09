@@ -95,6 +95,8 @@ export const alphaFor = (name: string) => (nb.count(name) >= MIN_EXAMPLES ? LAYA
  */
 type Store = ReturnType<typeof openStore>;
 export type EngineAvailability = Record<Engine, { allowed: boolean; authenticated: boolean; error?: string | null; /** epoch ms until which the engine refuses on a usage limit (2026-10-09); absent/null = not limited */ limited_until?: number | null }>;
+/** The conductor of an orchestration chat (ORCHESTRATION-PLAN §4.4): an engine, and the model/effort when the user named one. */
+export type OrchestrationConductor = { engine: Engine; model?: string | null; effort?: string | null };
 export type RouteInput = { text: string; sessionId?: string | null; sessionEngine?: Engine | null; preferEngine?: Engine | null; targetId?: number | null; projectHint?: string | null; /** the project folder in the runtime: the judge reads its technology (a new chat; a chat's own project wins) */ projectPath?: string | null; recentFiles?: string[] | null; model?: string | null; effort?: string | null; /** user override: use this agent regardless of Laya's pick */ forceAgent?: string | null; /** D-04: create the specialist of this create-queue entry (the architect turn) */ createProposal?: number | null;
   /** this chat's own ceiling (a new chat sends it with its first message; later it is stored per session) */ effortCap?: Partial<Record<Engine, string>> | null;
   /** this chat's own model floor (same lifecycle as effortCap) */ modelFloor?: Partial<Record<Engine, string>> | null };
@@ -115,9 +117,9 @@ export function tierOf(engine: Engine, depth: number): { model: string | null; e
   const tier = TIER_TABLE[Math.max(0, Math.min(4, Math.round(depth)))][engine];
   return tier ? { ...tier } : { model: null, effort: null };
 }
-const LESSON_TOPK = [0, 3, 5, Infinity, Infinity];
-const PROMPT_BUDGET_CHARS = [2000 * 4, 4000 * 4, 8000 * 4, Infinity, Infinity];
-const KNOWLEDGE_DIGEST_CHARS = [0, 0, 2000 * 4, 8000 * 4, 8000 * 4];
+export const LESSON_TOPK = [0, 3, 5, Infinity, Infinity];
+export const PROMPT_BUDGET_CHARS = [2000 * 4, 4000 * 4, 8000 * 4, Infinity, Infinity];
+export const KNOWLEDGE_DIGEST_CHARS = [0, 0, 2000 * 4, 8000 * 4, 8000 * 4];
 
 /**
  * The effort a tier runs at under the user's ceiling (§3.4): the top level (D4) uses the ceiling itself
@@ -548,7 +550,49 @@ export function prejudge(store: Store, userId: number, input: { text: string; pr
   return { status: 'started' as const };
 }
 
-export async function route(store: Store, laya: LayaClient, userId: number, engines: EngineAvailability, input: RouteInput, opts: { judge?: SpecialistJudge; /** how long this send waits for the judge (default JUDGE_WAIT_MS) */ judgeWaitMs?: number } = {}) {
+/**
+ * The model and effort `engine` runs `agent`'s work at for `depth` (§3.4): the provider policy's split when the user gave the
+ * engine a ladder, else the tier table with tier_policy, the agent's pinned model, the model floor and the effort ceiling.
+ * route() and the orchestration sub-task route (orchestration.ts) share it; the reasons go to `reason`.
+ */
+export function tierFor(store: Store, userId: number, engine: Engine, depth: number, agent: { domain: string; model: string | null }, input: Pick<RouteInput, 'sessionId' | 'modelFloor' | 'effortCap'>, reason: string[]) {
+  const tier = tierOf(engine, depth);
+  // a provider the user gave a ladder: the split over their model and effort range (no tier_policy — their range rules)
+  const step = splitTier(store, userId, engine, depth, input.sessionId, { modelFloor: input.modelFloor, effortCap: input.effortCap });
+  if (step) {
+    tier.model = step.model; tier.effort = step.effort;
+    reason.push(describeStep(engine, depth, step));
+    // an agent-pinned model applies when it is in the range and stronger (it never weakens a run)
+    if (agent.model && agent.model !== step.model) {
+      const steps = policySteps(store.providerPolicy(userId, engine, input.sessionId, { modelFloor: input.modelFloor, effortCap: input.effortCap }));
+      const own = steps.filter((s) => s.model === agent.model);
+      if (own.length && steps.findIndex((s) => s.model === agent.model) > step.index) { tier.model = agent.model; tier.effort = (own.find((s) => s.effort === step.effort) ?? own[0]).effort; reason.push(`agent pins model ${agent.model}`); }
+      else reason.push(`agent model ${agent.model} ignored (outside the range or not stronger than ${step.model})`);
+    }
+  } else if (TIER_TABLE[depth][engine]) {
+    const tp = store.tierPolicy(agent.domain, depth, engine);
+    if (tp?.model) { tier.model = tp.model; tier.effort = tp.effort ?? tier.effort; reason.push(`tier_policy override ${tp.model}/${tp.effort}`); }
+    // an agent-pinned model applies only when it is at least as strong as the tier's (it never weakens a run) — and
+    // never a model of another engine's ladder (an agent pinned to opus running on Codex keeps Codex's model)
+    const foreign = agent.model !== null && ENGINES.some((other) => other !== engine && MODEL_LADDER[other].includes(agent.model!));
+    if (foreign) reason.push(`agent model ${agent.model} ignored (not a ${engine} model)`);
+    else if (agent.model && modelRank(engine, agent.model) >= modelRank(engine, tier.model)) { if (agent.model !== tier.model) reason.push(`agent pins model ${agent.model}`); tier.model = agent.model; }
+    else if (agent.model) reason.push(`agent model ${agent.model} ignored (weaker than ${tier.model})`);
+    // the user's model floor (account, or this chat's): never a weaker model than that, whatever the depth
+    const floorInfo = store.effectiveModelFloor(userId, input.sessionId, input.modelFloor);
+    const below = tier.model;
+    if (applyModelFloor(engine, tier, floorInfo.floor[engine])) reason.push(`model floor ${tier.model}/${tier.effort} (${floorInfo.chat?.[engine] ? 'this chat' : 'account'}) over ${below}`);
+    // the user's effort ceiling: the top tier runs at the ceiling, no tier goes above it
+    const capInfo = store.effectiveEffortCap(userId, input.sessionId, input.effortCap);
+    const ceiling = capInfo.cap[engine];
+    const capped = applyEffortCap(tier.effort, tp?.level ?? depth, engine, ceiling);
+    if (capped !== tier.effort) { reason.push(`effort ${tier.effort} → ${capped} (ceiling ${ceiling}${capInfo.chat?.[engine] ? ', this chat' : ''})`); tier.effort = capped; }
+  }
+  return { tier, step };
+}
+
+export async function route(store: Store, laya: LayaClient, userId: number, engines: EngineAvailability, input: RouteInput, opts: { judge?: SpecialistJudge; /** how long this send waits for the judge (default JUDGE_WAIT_MS) */ judgeWaitMs?: number;
+  /** an orchestration turn (ORCHESTRATION-PLAN §4): the conductor the user named, resolved alongside the judge; absent for every other turn */ orchestration?: { conductor: Promise<OrchestrationConductor | null> } } = {}) {
   const t0 = Date.now();
   const reason: string[] = [];
   const text = input.text.trim();
@@ -807,14 +851,15 @@ export async function route(store: Store, laya: LayaClient, userId: number, engi
     // a chat that landed on a lower engine (a limit, a handoff) goes back up once the higher one is usable —
     // unless the user pinned this chat or asked for this engine now
     const rank = (e: Engine) => { const index = priority.indexOf(e); return index < 0 ? priority.length : index; };
-    if (firstByPriority && !pinnedEngine && !input.preferEngine && firstByPriority !== engine && rank(firstByPriority) < rank(engine)) {
+    // (an orchestration chat keeps its conductor's engine: no handoff to a new session, a limit pauses it instead)
+    if (!opts.orchestration && firstByPriority && !pinnedEngine && !input.preferEngine && firstByPriority !== engine && rank(firstByPriority) < rank(engine)) {
       switchBack = { engine: firstByPriority, reason: `engine priority ${priority.join(' > ')}: ${firstByPriority} is usable again` };
       reason.push(`switch back → ${firstByPriority} (${switchBack.reason})`);
     }
     // the bound engine is refusing on a usage limit (2026-10-13, Q1: only a limit moves work to the next provider): the
     // chat continues on the next usable one — by priority, else the best score — unless the user pinned it here
     const limitedUntil = engines[engine].limited_until;
-    if (!switchBack && !pinnedEngine && !input.preferEngine && limitedUntil && limitedUntil > Date.now()) {
+    if (!opts.orchestration && !switchBack && !pinnedEngine && !input.preferEngine && limitedUntil && limitedUntil > Date.now()) {
       const next = firstByPriority ?? (usable.length ? [...usable].sort((a, b) => scores[b].score! - scores[a].score!)[0] : null);
       if (next && next !== engine) {
         switchBack = { engine: next, reason: `${engine} usage limit until ${new Date(limitedUntil).toISOString().slice(11, 16)}Z` };
@@ -830,39 +875,14 @@ export async function route(store: Store, laya: LayaClient, userId: number, engi
     engine = tied.length === 1 ? tied[0] : (acct.defaultEngine && tied.includes(acct.defaultEngine) ? acct.defaultEngine : (ENGINES.find((e) => tied.includes(e)) ?? tied[0]));
     reason.push(`engine ${engine} (${usable.map((e) => `${e} ${scores[e].score!.toFixed(2)}`).join(', ')})`);
   } else reason.push('no engine is available (none allowed+authenticated)');
+  // orchestration: a new chat starts on the engine of the conductor the user named (an ongoing chat keeps its own)
+  const conductor = opts.orchestration ? await opts.orchestration.conductor : null;
+  if (conductor && !input.sessionEngine && engines[conductor.engine]?.allowed && engines[conductor.engine].authenticated && engine !== conductor.engine) { engine = conductor.engine; reason.push(`orchestration: conductor on ${engine} (named by the user)`); }
   // ---- tier -----------------------------------------------------------------------------------
-  const tier = engine ? tierOf(engine, depth) : { model: null as string | null, effort: null as string | null };
-  // a provider the user gave a ladder: the split over their model and effort range (no tier_policy — their range rules)
-  const step = engine ? splitTier(store, userId, engine, depth, input.sessionId, { modelFloor: input.modelFloor, effortCap: input.effortCap }) : null;
-  if (engine && step) {
-    tier.model = step.model; tier.effort = step.effort;
-    reason.push(describeStep(engine, depth, step));
-    // an agent-pinned model applies when it is in the range and stronger (it never weakens a run)
-    if (agent.model && agent.model !== step.model) {
-      const steps = policySteps(store.providerPolicy(userId, engine, input.sessionId, { modelFloor: input.modelFloor, effortCap: input.effortCap }));
-      const own = steps.filter((s) => s.model === agent.model);
-      if (own.length && steps.findIndex((s) => s.model === agent.model) > step.index) { tier.model = agent.model; tier.effort = (own.find((s) => s.effort === step.effort) ?? own[0]).effort; reason.push(`agent pins model ${agent.model}`); }
-      else reason.push(`agent model ${agent.model} ignored (outside the range or not stronger than ${step.model})`);
-    }
-  } else if (engine && TIER_TABLE[depth][engine]) {
-    const tp = store.tierPolicy(agent.domain, depth, engine);
-    if (tp?.model) { tier.model = tp.model; tier.effort = tp.effort ?? tier.effort; reason.push(`tier_policy override ${tp.model}/${tp.effort}`); }
-    // an agent-pinned model applies only when it is at least as strong as the tier's (it never weakens a run) — and
-    // never a model of another engine's ladder (an agent pinned to opus running on Codex keeps Codex's model)
-    const foreign = agent.model !== null && ENGINES.some((other) => other !== engine && MODEL_LADDER[other].includes(agent.model!));
-    if (foreign) reason.push(`agent model ${agent.model} ignored (not a ${engine} model)`);
-    else if (agent.model && modelRank(engine, agent.model) >= modelRank(engine, tier.model)) { if (agent.model !== tier.model) reason.push(`agent pins model ${agent.model}`); tier.model = agent.model; }
-    else if (agent.model) reason.push(`agent model ${agent.model} ignored (weaker than ${tier.model})`);
-    // the user's model floor (account, or this chat's): never a weaker model than that, whatever the depth
-    const floorInfo = store.effectiveModelFloor(userId, input.sessionId, input.modelFloor);
-    const below = tier.model;
-    if (applyModelFloor(engine, tier, floorInfo.floor[engine])) reason.push(`model floor ${tier.model}/${tier.effort} (${floorInfo.chat?.[engine] ? 'this chat' : 'account'}) over ${below}`);
-    // the user's effort ceiling: the top tier runs at the ceiling, no tier goes above it
-    const capInfo = store.effectiveEffortCap(userId, input.sessionId, input.effortCap);
-    const ceiling = capInfo.cap[engine];
-    const capped = applyEffortCap(tier.effort, tp?.level ?? depth, engine, ceiling);
-    if (capped !== tier.effort) { reason.push(`effort ${tier.effort} → ${capped} (ceiling ${ceiling}${capInfo.chat?.[engine] ? ', this chat' : ''})`); tier.effort = capped; }
-  }
+  const { tier, step } = engine ? tierFor(store, userId, engine, depth, agent, input, reason) : { tier: { model: null as string | null, effort: null as string | null }, step: null };
+  // orchestration: the model the user named for the conductor (it outranks the floor and ceiling, like a model picked
+  // in the composer — which still wins below)
+  if (conductor?.model && engine === conductor.engine) { tier.model = conductor.model; if (conductor.effort) tier.effort = conductor.effort; reason.push(`orchestration: conductor ${conductor.model}${conductor.effort ? `/${conductor.effort}` : ''} (named by the user)`); }
   if (input.model) { tier.model = input.model; reason.push(`user model ${input.model}`); }
   if (input.effort) { tier.effort = input.effort; reason.push(`user effort ${input.effort}`); }
 

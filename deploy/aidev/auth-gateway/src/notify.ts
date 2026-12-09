@@ -27,6 +27,10 @@ export function describeEvent(e: NotifyEvent) {
     case 'agent.created': return e.detail ?? '새 전문 agent를 만들었습니다';
     case 'agent.design_failed': return e.detail ?? '새 전문 agent를 만들지 못했습니다';
     case 'run.verify_failed': return `검증 실패: 작업자의 보고가 실제와 다릅니다${e.detail ? ` — ${e.detail}` : ''}`;
+    // orchestration (ORCHESTRATION-PLAN §7): a usage limit paused a chat's work; the runtime resumes it when the limit lifts
+    case 'delegate.paused': return `일시정지: ${e.detail ?? '사용량 한도'} — 한도가 풀리면 자동으로 이어 갑니다`;
+    case 'delegate.resumed': return `재개: ${e.detail ?? '사용량 한도가 풀려 작업을 이어 갑니다'}`;
+    case 'delegate.expired': return `일시정지 만료: ${e.detail ?? '한도가 풀리지 않아 작업을 멈췄습니다'}`;
     default: return `${who}: ${e.detail ?? e.code}`;
   }
 }

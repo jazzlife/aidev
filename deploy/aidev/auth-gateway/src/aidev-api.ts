@@ -28,8 +28,11 @@ const JUDGE_ENGINES: Engine[] = ['claude', 'codex'];
 /** How long an account's OpenCode model list is trusted before the runtime is asked again (as the sign-in probe). */
 const ENGINE_MODELS_CACHE_MS = 60_000;
 import { syncModelScores } from './model-scores.js';
+import { adoptOnSessionAttached, adoptOrchestration, applyAssignment, decisionOrchestration, delegationAllowed, markDecision, MAX_CHILD_RUNS, nameDictionary, namesModels, routeResume, routeSubtask, runOrchestration, saveOrchestration, sessionOrchestration, strictModel, type Orchestration, type RoleAssign, type RoleAssignment } from './orchestration.js';
 /** Hard limit of one judge call in the runtime; a send waits less (routing.ts AIDEV_JUDGE_WAIT_MS) and the rest is cached. */
 const JUDGE_TIMEOUT_MS = Number(process.env.AIDEV_JUDGE_TIMEOUT_MS ?? 60_000);
+/** How long an orchestration command waits for the role-assign turn (ORCHESTRATION-PLAN §4.1); past it the roles stay as they were. */
+const ROLE_ASSIGN_TIMEOUT_MS = Number(process.env.AIDEV_ROLE_ASSIGN_TIMEOUT_MS ?? 15_000);
 
 /**
  * /api/aidev/* — routing, decisions, agent catalog, runs, lessons, knowledge, engines, targets
@@ -252,6 +255,58 @@ export function createAidevApi(deps: AidevDeps) {
     };
   }
 
+  /** Orchestration §4.1 stage 2: reads the conductor and the roles from a command, on the judge's engines (a short turn, no tools). */
+  function roleAssignFor(session: Session, engines: EngineAvailability): RoleAssign | undefined {
+    const priority = store.enginePriority(session.user.id);
+    const rank = (engine: Engine) => { const index = priority.indexOf(engine); return index < 0 ? priority.length : index; };
+    const usable = usableEngines(engines).filter((engine) => JUDGE_ENGINES.includes(engine)).sort((a, b) => rank(a) - rank(b));
+    if (!usable.length) return undefined;
+    return async (text) => {
+      const r = await deps.runtimeFetch(session, '/api/aidev-tools/role-assign', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, engines: usable }) }, ROLE_ASSIGN_TIMEOUT_MS);
+      const body = await r.json().catch(() => ({})) as { success?: boolean; data?: RoleAssignment; error?: string };
+      if (!r.ok || !body.data) { console.warn(`[aidev] role assign unavailable: ${body.error ?? r.status}`); return null; }
+      return body.data;
+    };
+  }
+
+  /**
+   * Whether this send is an orchestration turn (§4.0) and, when it is, the conductor it runs as and what to store after
+   * route(). Null — and nothing else runs — unless the operator switch allows the account and the chat is (or now starts
+   * as) an orchestration chat. A command naming no model gets no role-assign turn (§4.1 stage 1).
+   */
+  function orchestrationTurn(session: Session, engines: EngineAvailability, input: RouteInput, requested: boolean, firstDecision: number | null) {
+    const uid = session.user.id;
+    if (!delegationAllowed(store, uid)) return null;
+    const sid = input.sessionId ?? null;
+    let stored: Orchestration | null = sid ? sessionOrchestration(store, uid, sid) : null;
+    // the chat's first run had no end report yet (cut in), or this is its first send with an id: written once, guarded, with
+    // what its first command decided (the app names that decision)
+    if (sid && !stored && requested && adoptOrchestration(store, uid, sid, decisionOrchestration(store, firstDecision, uid) ?? { conductor: null, roles: {} })) stored = sessionOrchestration(store, uid, sid);
+    if (!stored && !(requested && !sid)) return null;
+    const assign = roleAssignFor(session, engines);
+    const reading: Promise<RoleAssignment | null> = assign && namesModels(input.text, nameDictionary(store, uid))
+      ? Promise.race([assign(input.text).catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), ROLE_ASSIGN_TIMEOUT_MS).unref?.(); })])
+      : Promise.resolve(null);
+    const chatEngine = input.sessionEngine ?? null;
+    const applied = reading.then((assignment) => applyAssignment(store, uid, engines, stored, assignment, chatEngine));
+    return {
+      conductor: applied.then((a) => a.conductor),
+      async settle(decisionId: number) {
+        const a = await applied;
+        const data: Orchestration = { conductor: a.conductor, roles: a.roles };
+        markDecision(store, decisionId, data);
+        if (sid && stored) saveOrchestration(store, uid, sid, data);
+        return { conductor: a.conductor, roles: a.roles, notes: a.notes, strict_model: strictModel(a.conductor) };
+      },
+    };
+  }
+
+  /** `{orchestration}` for an orchestration chat the switch still allows, else nothing (the response stays as it was). */
+  function orchestrationView(uid: number, sid: string) {
+    const data = delegationAllowed(store, uid) ? sessionOrchestration(store, uid, sid) : null;
+    return data ? { orchestration: { conductor: data.conductor, roles: data.roles } } : {};
+  }
+
   // E-04: weekly knowledge re-check on the owner's runtime (and on demand from the catalog).
   const asSession = (account: { id: number; username: string; runtime: string }): Session => ({ user: { id: account.id, username: account.username, runtime: account.runtime }, sid: 'knowledge-refresh' });
   const knowledgeRefresher = createKnowledgeRefresher({
@@ -303,7 +358,9 @@ export function createAidevApi(deps: AidevDeps) {
     const uid = session.user.id;
     if (final.decision_id) store.finalizeDecision(uid, final.decision_id, null, outcome);
     let next: NextAction | null = null;
-    if (outcome === 'fail' && before.outcome !== 'fail' && final.agent_id) {
+    // an orchestration chat's limit pauses the work and resumes it on the same engine (§7.3): no proposal to move it elsewhere
+    const pausesOnLimit = final.usage_limit_resets_at !== null && Boolean(runOrchestration(store, uid, final)) && delegationAllowed(store, uid);
+    if (outcome === 'fail' && before.outcome !== 'fail' && final.agent_id && !pausesOnLimit) {
       try {
         next = await decideNext(store, laya, final, await engineAvailability(session));
         store.db.prepare('UPDATE runs SET next_action=? WHERE id=?').run(JSON.stringify(next), final.id);
@@ -563,8 +620,21 @@ export function createAidevApi(deps: AidevDeps) {
           modelFloor: b.modelFloor && typeof b.modelFloor === 'object' ? perEngine(b.modelFloor, 100) as Partial<Record<Engine, string>> : null };
         const engines = await engineAvailability(session);
         const judge = judgeFor(session, engines);
+        // orchestration (ORCHESTRATION-PLAN §6.1, §7.5): a conductor's sub-task, or a paused chat resuming — runtime calls only
+        if (b.subtask && typeof b.subtask === 'object') {
+          const sub = b.subtask as Record<string, unknown>;
+          return json(res, 200, await routeSubtask(store, uid, engines, { text: input.text, sessionId: input.sessionId ?? null, projectPath: input.projectPath ?? null, parentRunId: num(sub.parent_run_id, 'subtask.parent_run_id'),
+            role: optStr(sub.role, 40) ?? null, agent: optStr(sub.agent, 41) ?? null, depth: sub.depth === undefined || sub.depth === null ? null : num(sub.depth, 'subtask.depth') }, judge)), true;
+        }
+        if (b.resume === true) {
+          const resumed = input.sessionId ? routeResume(store, uid, input.sessionId) : null;
+          if (!resumed) throw new HttpError(409, 'not an orchestration chat');
+          return json(res, 200, resumed), true;
+        }
+        const orchestration = orchestrationTurn(session, engines, input, b.orchestration === true, b.orchestrationDecision === undefined || b.orchestrationDecision === null ? null : num(b.orchestrationDecision, 'orchestrationDecision'));
         // the send waits for the judge (Codex alone answers in 12–28 s): no specialist is used without its verdict
-        const result = await route(store, laya, uid, engines, input, { judge });
+        const result = await route(store, laya, uid, engines, input, { judge, ...(orchestration ? { orchestration: { conductor: orchestration.conductor } } : {}) });
+        if (orchestration) Object.assign(result, { orchestration: await orchestration.settle(result.decision_id) });
         // an ongoing chat's command found no specialist: the generalist answers, the specialist is designed meanwhile
         if (result.create?.design && result.create.proposal) {
           void designAgent(session, engines, { proposal: result.create.proposal, catalog: result.create.catalog }, input.text, input.sessionId ?? null)
@@ -609,7 +679,7 @@ export function createAidevApi(deps: AidevDeps) {
       const sessMatch = rest.match(/^\/session-settings\/([A-Za-z0-9._:-]{1,200})$/);
       if (sessMatch) {
         const sid = sessMatch[1];
-        if (m === 'GET') { const info = store.effectiveEffortCap(uid, sid); const floor = store.effectiveModelFloor(uid, sid); return json(res, 200, { effort_cap: info.chat, default: info.account, effective: info.cap, model_floor: floor.chat, model_floor_default: floor.account, model_floor_effective: floor.floor, pinned_engine: store.sessionPinnedEngine(uid, sid), target_id: store.sessionTarget(uid, sid) }), true; }
+        if (m === 'GET') { const info = store.effectiveEffortCap(uid, sid); const floor = store.effectiveModelFloor(uid, sid); return json(res, 200, { effort_cap: info.chat, default: info.account, effective: info.cap, model_floor: floor.chat, model_floor_default: floor.account, model_floor_effective: floor.floor, pinned_engine: store.sessionPinnedEngine(uid, sid), target_id: store.sessionTarget(uid, sid), ...orchestrationView(uid, sid) }), true; }
         if (m === 'PUT' || m === 'DELETE') {
           const b = m === 'PUT' ? await readJson(req) : {};
           try {
@@ -804,7 +874,7 @@ export function createAidevApi(deps: AidevDeps) {
       if (rest === '/engines' && m === 'GET') {
         const acct = store.accountEngines(uid);
         // ?refresh=1 right after an in-app login, so the next route sees the engine at once
-        return json(res, 200, { engines: await engineAvailability(session, url.searchParams.get('refresh') === '1'), default_engine: acct.defaultEngine, role: acct.role, weights: store.engineWeights(), effort_cap: store.effortCap(uid), effort_ladder: EFFORT_LADDER, model_floor: store.modelFloor(uid), model_ladder: MODEL_LADDER, engine_priority: store.enginePriority(uid), verification: store.kvGet('run_verification') !== 'off', policy: policyView(uid) }), true;
+        return json(res, 200, { engines: await engineAvailability(session, url.searchParams.get('refresh') === '1'), default_engine: acct.defaultEngine, role: acct.role, weights: store.engineWeights(), effort_cap: store.effortCap(uid), effort_ladder: EFFORT_LADDER, model_floor: store.modelFloor(uid), model_ladder: MODEL_LADDER, engine_priority: store.enginePriority(uid), verification: store.kvGet('run_verification') !== 'off', policy: policyView(uid), ...(delegationAllowed(store, uid) ? { delegation_allowed: true } : {}) }), true;
       }
       // the order engines are used in (null / [] → the learned weights decide)
       if (rest === '/settings/engine-priority' && m === 'PUT') {
@@ -951,8 +1021,17 @@ export function createAidevApi(deps: AidevDeps) {
       // ---- runs -----------------------------------------------------------------------------
       if (rest === '/runs' && m === 'POST') {
         const b = await readJson(req);
-        const id = store.addRun({ userId: uid, sessionId: optStr(b.session_id, 200) ?? null, decisionId: b.decision_id === undefined ? null : num(b.decision_id, 'decision_id'), agentId: b.agent_id === undefined ? null : num(b.agent_id, 'agent_id'), agentVersion: b.agent_version === undefined ? null : num(b.agent_version, 'agent_version'),
+        // orchestration (§6.1 ③): a sub-task's run under its conductor's run — no chat of its own, so nothing that reads a
+        // chat's runs (its agent, depth floor, verification, judge) ever sees it
+        const parentId = b.parent_run_id === undefined || b.parent_run_id === null ? null : num(b.parent_run_id, 'parent_run_id');
+        if (parentId !== null) {
+          const parent = store.run(uid, parentId);
+          if (!delegationAllowed(store, uid) || !parent || parent.parent_run_id || !runOrchestration(store, uid, parent)) throw new HttpError(400, 'parent_run_id is not an orchestration run of this account');
+          if ((store.db.prepare('SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND parent_run_id=?').get(uid, parentId) as { n: number }).n >= MAX_CHILD_RUNS) throw new HttpError(409, `at most ${MAX_CHILD_RUNS} sub-tasks per conductor run`);
+        }
+        const id = store.addRun({ userId: uid, sessionId: parentId !== null ? null : optStr(b.session_id, 200) ?? null, decisionId: b.decision_id === undefined ? null : num(b.decision_id, 'decision_id'), agentId: b.agent_id === undefined ? null : num(b.agent_id, 'agent_id'), agentVersion: b.agent_version === undefined ? null : num(b.agent_version, 'agent_version'),
           engine: optStr(b.engine, 20) ?? null, model: optStr(b.model, 100) ?? null, effort: optStr(b.effort, 20) ?? null, depth: b.depth === undefined ? null : num(b.depth, 'depth'), taskKind: optStr(b.task_kind, 40) ?? null, risk: b.risk === undefined ? null : num(b.risk, 'risk'), targetId: b.target_id === undefined ? null : num(b.target_id, 'target_id'), escalatedFromRun: b.escalated_from_run === undefined ? null : num(b.escalated_from_run, 'escalated_from_run') });
+        if (parentId !== null) store.db.prepare('UPDATE runs SET parent_run_id=? WHERE id=?').run(parentId, id);
         return json(res, 201, { run_id: id }), true;
       }
       if (rest === '/runs' && m === 'GET') return json(res, 200, { runs: store.runs(uid, { agentId: url.searchParams.has('agent') ? Number(url.searchParams.get('agent')) : undefined, sessionId: url.searchParams.get('session') ?? undefined, limit: Number(url.searchParams.get('limit') ?? 50) }) }), true;
@@ -996,8 +1075,15 @@ export function createAidevApi(deps: AidevDeps) {
         let settled: () => void = () => {};
         if (ending) endingRuns.set(id, new Promise<void>((resolve) => { settled = resolve; }));
         try {
-          const row = store.updateRun(uid, id, { usageLimitResetsAt, sessionId: optStr(b.session_id, 200) ?? undefined, finishedAt: b.finished === false ? undefined : Date.now(), exitCode: b.exit_code === undefined ? undefined : (b.exit_code === null ? null : num(b.exit_code, 'exit_code')), toolErrors: b.tool_errors === undefined ? undefined : num(b.tool_errors, 'tool_errors'),
+          const row = store.updateRun(uid, id, { usageLimitResetsAt, sessionId: owner.parent_run_id ? undefined : optStr(b.session_id, 200) ?? undefined, finishedAt: b.finished === false ? undefined : Date.now(), exitCode: b.exit_code === undefined ? undefined : (b.exit_code === null ? null : num(b.exit_code, 'exit_code')), toolErrors: b.tool_errors === undefined ? undefined : num(b.tool_errors, 'tool_errors'),
             userFeedback: fb as string | null | undefined, reverted: b.reverted === undefined ? undefined : (b.reverted ? 1 : 0), reasked: b.reasked === undefined ? undefined : (b.reasked ? 1 : 0), testResult: tr as string | null | undefined, costTokens: b.cost_tokens === undefined ? undefined : num(b.cost_tokens, 'cost_tokens') });
+          // orchestration: a new chat's first run got its chat — a run routed as an orchestration turn makes it one (§4.0)
+          adoptOnSessionAttached(store, uid, owner, row);
+          // a sub-task's run is a record only (I-4): no lesson, next step, example or verification comes from it
+          if (row.parent_run_id) {
+            const final = store.updateRun(uid, id, { outcome: row.exit_code !== null && row.exit_code !== 0 ? 'fail' : 'unknown' });
+            return json(res, 200, { run: runView(final), classified: null, next: null, verifying: false }), true;
+          }
           // §3.8 outcome rule; explicit signals first, then Laya on a summary, else unknown
           let outcome: string = 'unknown'; let classified: unknown = null;
           if ((row.exit_code !== null && row.exit_code !== 0) || row.tool_errors >= 3 || row.user_feedback === 'down' || row.reverted || row.test_result === 'fail') outcome = 'fail';
