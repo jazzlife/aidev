@@ -104,6 +104,7 @@ const createTestService = (options: {
   sessions?: ReturnType<typeof createSessionStore>;
   activeModel?: (provider: LLMProvider, sessionId?: string) => string;
   onCatalogRead?: (provider: LLMProvider) => void;
+  supported?: (provider: LLMProvider) => ProviderModelsDefinition;
 } = {}) => {
   const catalog = options.catalog ?? createCatalogStore();
   const sessions = options.sessions ?? createSessionStore();
@@ -114,7 +115,7 @@ const createTestService = (options: {
       models: {
         getSupportedModels: async () => {
           options.onCatalogRead?.(provider);
-          return createModels(`${provider}-default`);
+          return options.supported?.(provider) ?? createModels(`${provider}-default`);
         },
         getCurrentActiveModel: async (sessionId) => createCurrentActiveModel(
           options.activeModel?.(provider, sessionId) ?? `${provider}-default`,
@@ -140,6 +141,13 @@ test('provider catalogs merge source-controlled defaults with custom persistence
     isCustom: false,
   });
   assert.deepEqual(catalog.rows.get('codex'), undefined);
+});
+
+test('a provider\'s stand-in list keeps its FALLBACK mark through the merge (the gateway skips storing it)', async () => {
+  const { service } = createTestService({ supported: (provider) => ({ ...createModels(`${provider}-default`), FALLBACK: true }) });
+  assert.equal((await service.getProviderModels('gemini')).FALLBACK, true);
+  const plain = createTestService();
+  assert.equal('FALLBACK' in await plain.service.getProviderModels('codex'), false);
 });
 
 test('custom models can be created, edited, and deleted', async () => {

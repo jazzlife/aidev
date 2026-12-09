@@ -55,6 +55,7 @@ const mergeProviderModels = (
       ...custom.map(toCustomProviderModelOption),
     ],
     DEFAULT: predefined.DEFAULT,
+    ...(predefined.FALLBACK ? { FALLBACK: true } : {}),
   };
 };
 

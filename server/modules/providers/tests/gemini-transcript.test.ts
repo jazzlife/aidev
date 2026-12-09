@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseGeminiModels } from '@/modules/providers/list/gemini/gemini-models.provider.js';
+import { GeminiProviderModels, parseGeminiModels } from '@/modules/providers/list/gemini/gemini-models.provider.js';
 import { GeminiTranscriptFolder, mapGeminiTool } from '@/modules/providers/list/gemini/gemini-transcript.js';
 import { geminiUsageWindows } from '@/modules/providers/services/provider-usage-limits.service.js';
 import { appendImagesInputTag } from '@/shared/image-attachments.js';
@@ -116,6 +116,17 @@ test('parseGeminiModels groups agy\'s model-and-level ids into one model with ef
     DEFAULT: 'gemini-4-hydrogen',
   });
   assert.equal(parseGeminiModels('Error: Please sign in to view available models.'), null);
+});
+
+test('a signed-out agy gives the picker its stand-in list marked FALLBACK; a real list is not marked', async () => {
+  const signedOut = new GeminiProviderModels(async () => ({ code: 1, stdout: 'Error: Please sign in to view available models.', stderr: '' }));
+  const fallback = await signedOut.getSupportedModels();
+  assert.equal(fallback.FALLBACK, true);
+  assert.deepEqual(fallback.OPTIONS.map((option) => option.value), ['gemini-4-hydrogen']);
+  const signedIn = new GeminiProviderModels(async () => ({ code: 0, stdout: 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)', stderr: '' }));
+  const listed = await signedIn.getSupportedModels();
+  assert.equal(listed.FALLBACK, undefined);
+  assert.deepEqual(listed.OPTIONS.map((option) => option.value), ['gemini-4-neon', 'gemini-4-hydrogen']);
 });
 
 test('geminiUsageWindows reads agy usage buckets as drawer windows', () => {

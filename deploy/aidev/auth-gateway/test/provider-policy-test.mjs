@@ -155,9 +155,10 @@ console.log('PASS escalation: Q1 and the range');
 
 // ---- verifier candidates: the verification order, each provider's pick at max(depth, 3) ---------------------------------
 const session = { user: { id: uid, username: 'alice', runtime: 'u' + 'a'.repeat(24) }, sid: 's1' };
-let verifyBody = null; let curateBody = null; let modelsBody = null; let verifyVerdict = 'pass'; let onVerify = null;
+let verifyBody = null; let curateBody = null; let modelsBody = null; let geminiModelsBody = null; let verifyVerdict = 'pass'; let onVerify = null;
 const runtimeFetch = async (_s, p, init = {}) => {
   if (p === '/api/providers/opencode/models' && modelsBody) return Response.json(modelsBody);
+  if (p === '/api/providers/gemini/models' && geminiModelsBody) return Response.json(geminiModelsBody);
   if (p.startsWith('/api/providers/')) return Response.json({ data: { authenticated: true } });
   if (p === '/api/aidev-tools/curate') { curateBody = JSON.parse(init.body); return Response.json({ data: { candidate: null } }); }
   if (p === '/api/aidev-tools/verify') { verifyBody = JSON.parse(init.body); onVerify?.(); if (verifyVerdict === 'skipped') return Response.json({ data: { verdict: 'unclear', summary: 'the turn changed no project file', checked: [], issues: [], engine: null, model: null, skipped: 'the turn changed no project file' } }); return Response.json({ data: { verdict: verifyVerdict, summary: 'ok', checked: [], issues: verifyVerdict === 'fail' ? ['빠짐'] : [], engine: 'codex', model: 'x' } }); }
@@ -335,6 +336,18 @@ store.db.prepare('UPDATE user_engine_models SET fetched_at=0').run();
 modelsBody = { data: { provider: 'opencode', models: { OPTIONS: [{ value: 'opencode/new-free', label: 'New' }, { value: GLM, effort: { values: [{ value: 'low' }, { value: 'high' }] } }], DEFAULT: GLM } } };
 res = await call('GET', '/api/aidev/settings/provider-policy');
 assert.deepEqual(res.body.providers.opencode.catalog.map((m) => [m.model, m.efforts]), [['opencode/new-free', []], [GLM, ['low', 'high']]]);
+// a signed-out Gemini: the runtime's stand-in (FALLBACK) never replaces the account's last real list (2026-12-09)
+const NEON = 'gemini-4-neon'; const HYDROGEN = 'gemini-4-hydrogen';
+store.setUserEngineModels(uid, 'gemini', [{ model: NEON, efforts: ['low', 'high'] }, { model: HYDROGEN, efforts: ['low', 'high'] }], NEON);
+store.db.prepare('UPDATE user_engine_models SET fetched_at=0').run();
+geminiModelsBody = { data: { provider: 'gemini', models: { OPTIONS: [{ value: HYDROGEN, effort: { values: [{ value: 'high' }] } }], DEFAULT: HYDROGEN, FALLBACK: true } } };
+await call('GET', '/api/aidev/settings/provider-policy');
+assert.deepEqual(store.catalog(uid, 'gemini').map((m) => m.model), [NEON, HYDROGEN], 'the stand-in list is not stored');
+assert.equal(store.defaultModel(uid, 'gemini'), NEON);
+geminiModelsBody = { data: { provider: 'gemini', models: { OPTIONS: [{ value: NEON, effort: { values: [{ value: 'xhigh' }] } }], DEFAULT: NEON } } };
+await call('GET', '/api/aidev/settings/provider-policy');
+assert.deepEqual(store.catalog(uid, 'gemini').map((m) => [m.model, m.efforts]), [[NEON, ['xhigh']]], 'a real list (signed in again) is stored');
+geminiModelsBody = null;
 assert.equal(res.body.providers.opencode.allowed, false, 'OpenCode is on only where an administrator named it'); assert.equal(res.body.providers.claude.allowed, true);
 store.setAccountEngines('alice', ['claude', 'codex', 'opencode']);
 res = await call('GET', '/api/aidev/settings/provider-policy');

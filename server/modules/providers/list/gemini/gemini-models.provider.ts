@@ -25,8 +25,6 @@ const MODELS_CACHE_MS = 10 * 60_000;
 /** A failed read is retried sooner: the user may sign in a moment later. */
 const FAILED_MODELS_CACHE_MS = 60_000;
 
-let modelsCache: { at: number; ttl: number; models: ProviderModelsDefinition } | null = null;
-
 /**
  * `agy models` lists one line per model and thinking level
  * (`gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)`). The app shows a model
@@ -64,18 +62,24 @@ export function parseGeminiModels(output: string): ProviderModelsDefinition | nu
   return { OPTIONS: options, DEFAULT: options[0].value };
 }
 
-/** Provider registry model adapter for Gemini: the models the signed-in account can run. */
+/** Provider registry model adapter for Gemini (gemini.provider.ts; its test): the models the signed-in account can run. */
 export class GeminiProviderModels implements IProviderModels {
+  private modelsCache: { at: number; ttl: number; models: ProviderModelsDefinition } | null = null;
+
+  /** `run` is the agy CLI; the test passes a stand-in. */
+  constructor(private readonly run: typeof runAgy = runAgy) {}
+
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    if (modelsCache && Date.now() - modelsCache.at < modelsCache.ttl) {
-      return modelsCache.models;
+    if (this.modelsCache && Date.now() - this.modelsCache.at < this.modelsCache.ttl) {
+      return this.modelsCache.models;
     }
-    const result = await runAgy(['models'], 30_000);
+    const result = await this.run(['models'], 30_000);
     const parsed = result.code === 0 ? parseGeminiModels(result.stdout) : null;
-    modelsCache = parsed
+    // marked FALLBACK: a signed-out or failing CLI must not stand in for the account's real list in the gateway
+    this.modelsCache = parsed
       ? { at: Date.now(), ttl: MODELS_CACHE_MS, models: parsed }
-      : { at: Date.now(), ttl: FAILED_MODELS_CACHE_MS, models: GEMINI_FALLBACK_MODELS };
-    return modelsCache.models;
+      : { at: Date.now(), ttl: FAILED_MODELS_CACHE_MS, models: { ...GEMINI_FALLBACK_MODELS, FALLBACK: true } };
+    return this.modelsCache.models;
   }
 
   async getCurrentActiveModel(): Promise<ProviderCurrentActiveModel> {

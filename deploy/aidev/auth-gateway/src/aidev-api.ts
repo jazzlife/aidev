@@ -158,9 +158,12 @@ export function createAidevApi(deps: AidevDeps) {
     if (!force && Date.now() - store.userEngineModelsAt(session.user.id, engine) < ENGINE_MODELS_CACHE_MS) return;
     try {
       const r = await deps.runtimeFetch(session, `/api/providers/${engine}/models`);
-      const body = await r.json() as { data?: { models?: { OPTIONS?: Array<{ value?: unknown; effort?: { values?: Array<{ value?: unknown }> } }>; DEFAULT?: unknown } } };
+      const body = await r.json() as { data?: { models?: { OPTIONS?: Array<{ value?: unknown; effort?: { values?: Array<{ value?: unknown }> } }>; DEFAULT?: unknown; FALLBACK?: unknown } } };
       const options = body.data?.models?.OPTIONS;
       if (!r.ok || !Array.isArray(options)) return;
+      // the runtime's stand-in while its CLI cannot list the account's models (signed out): the last real list stays —
+      // stored, it narrowed the account's Gemini models to that one stand-in model (2026-12-09)
+      if (body.data?.models?.FALLBACK === true) return;
       const models = options.filter((o) => typeof o.value === 'string' && o.value.length <= 100).map((o) => ({ model: o.value as string, efforts: (o.effort?.values ?? []).map((v) => v.value).filter((v): v is string => typeof v === 'string') }));
       store.setUserEngineModels(session.user.id, engine, models, typeof body.data?.models?.DEFAULT === 'string' ? body.data.models.DEFAULT : null);
     } catch { /* keep the last list: a failed probe changes nothing */ }

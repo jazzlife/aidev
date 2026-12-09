@@ -101,6 +101,11 @@ export type ProviderModelOption = {
 export type ProviderModelsDefinition = {
   OPTIONS: ProviderModelOption[];
   DEFAULT: string;
+  /**
+   * True when the provider could not list the account's models (signed out, CLI failing) and OPTIONS is
+   * a stand-in for the picker: the gateway keeps the account's last real list instead of storing it.
+   */
+  FALLBACK?: boolean;
 };
 
 /**
