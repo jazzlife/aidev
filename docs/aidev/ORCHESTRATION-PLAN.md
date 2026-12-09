@@ -318,7 +318,7 @@
 - [~] OR-20~27 런타임(로컬: 새 테스트 + 서버 전체 테스트 통과 — Codex 런타임 테스트 12개는 이 Mac의 node_modules에 Codex CLI 바이너리가 없어 원래 실패, 배포 전)
 - [~] OR-30~33 앱(로컬: vitest 전체·빌드 통과, 배포 전)
 - [~] OR-40~46 무영향 테스트(필드 없음 → payload·지시문·MCP 환경·`tools/list`·registry 끝 보고 동일을 테스트로 고정)
-- [ ] OR-05 배포(스위치 off)
+- [x] OR-05 배포(스위치 off) — 12-10 `ece53ff3` ship ok, 게이트웨이 새 표·칸 생성·`delegation` 없음(=off), 런타임 `delegate_pauses` 생성, verify-b는 10-14부터 계속 실패하던 Laya 벤치 1건(fused routing accuracy) 외 통과
 - [ ] OR-06 A단계 / OR-07 B단계 / OR-08 C단계
 
 ## 17. 재검증 결과 (2026-12-09, 구현 전)
