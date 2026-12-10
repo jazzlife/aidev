@@ -1,4 +1,5 @@
 import { memo, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Check, Edit2, Loader2, MoreHorizontal, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -9,7 +10,7 @@ import { PROVIDER_LABELS, createSessionViewModel, formatCompactAge } from '@/mod
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
-import SidebarChildSessions from '@/modules/sidebar/SidebarChildSessions';
+import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -108,8 +109,17 @@ function SidebarSessionItem({
     setMobileOptionsOpen(false);
   };
 
-  // sub-conversations (orchestration sub-tasks …) are listed under this row, not beside it
+  // sub-conversations (orchestration sub-tasks …): a mark in this row, listed under it while open
   const childCount = Number(session.childCount) || 0;
+  // Whether they are shown: closed by default, toggled by double-clicking the selected row (no extra line for a toggle).
+  const [childrenOpen, setChildrenOpen] = useState(false);
+  const toggleChildren = () => {
+    if (childCount > 0 && isSelected) setChildrenOpen((open) => !open);
+  };
+  // a double-click would otherwise also select the title's text
+  const keepTitleUnselected = (event: MouseEvent) => {
+    if (childCount > 0 && event.detail > 1) event.preventDefault();
+  };
 
   return (
     <>
@@ -142,6 +152,8 @@ function SidebarSessionItem({
               : 'border-border/30',
           )}
           onClick={selectMobileSession}
+          onMouseDown={keepTitleUnselected}
+          onDoubleClick={toggleChildren}
         >
           <div className="flex items-center gap-2">
             <div
@@ -161,6 +173,7 @@ function SidebarSessionItem({
                 >
                   {sessionView.sessionName}
                 </div>
+                {childCount > 0 && <SubSessionCount count={childCount} open={childrenOpen} t={t} />}
                 {isProcessing ? (
                   <span className="ml-auto flex-shrink-0">
                     <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
@@ -350,6 +363,8 @@ function SidebarSessionItem({
             event.preventDefault();
             onSessionSelect(session, project.projectId);
           }}
+          onMouseDown={keepTitleUnselected}
+          onDoubleClick={toggleChildren}
         >
           <div className="flex w-full min-w-0 items-center gap-2">
             <div
@@ -368,6 +383,7 @@ function SidebarSessionItem({
                 >
                   {sessionView.sessionName}
                 </div>
+                {childCount > 0 && <SubSessionCount count={childCount} open={childrenOpen} t={t} />}
                 {isProcessing ? (
                   <span
                     className={cn(
@@ -422,11 +438,11 @@ function SidebarSessionItem({
     {childCount > 0 && (
       <SidebarChildSessions
         parentSessionId={session.id}
+        open={childrenOpen}
         count={childCount}
         selectedSessionId={selectedSession?.id ?? null}
         currentTime={currentTime}
         onSelect={(child) => onSessionSelect({ id: child.id, summary: child.summary, lastActivity: child.lastActivity, __provider: child.provider, __projectId: project.projectId }, project.projectId)}
-        t={t}
       />
     )}
     </>

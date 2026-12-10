@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Loader2, MessageSquare } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
@@ -7,7 +8,7 @@ import { cn } from '@/shared/utils';
 import type { ProjectSession, RecentConversationListItem, SessionRowActions } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
-import SidebarChildSessions from '@/modules/sidebar/SidebarChildSessions';
+import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
 
 type SidebarRecentConversationsProps = {
   conversations: RecentConversationListItem[];
@@ -65,6 +66,9 @@ export default function SidebarRecentConversations({
   onRetry,
   t,
 }: SidebarRecentConversationsProps) {
+  // Chats whose sub-conversations are shown under them: toggled by double-clicking the selected row.
+  const [openChildLists, setOpenChildLists] = useState<ReadonlySet<string>>(() => new Set());
+
   if (isLoading && conversations.length === 0) {
     return <RecentConversationSkeleton />;
   }
@@ -118,6 +122,21 @@ export default function SidebarRecentConversations({
           const sessionRename =
             rename?.target === 'session' && rename.id === conversation.sessionId ? rename : null;
 
+          const childCount = conversation.childCount ?? 0;
+          const childrenOpen = openChildLists.has(conversation.sessionId);
+          const toggleChildren = () => {
+            if (childCount === 0 || !isSelected) return;
+            setOpenChildLists((current) => {
+              const next = new Set(current);
+              if (!next.delete(conversation.sessionId)) next.add(conversation.sessionId);
+              return next;
+            });
+          };
+          // a double-click would otherwise also select the title's text
+          const keepTitleUnselected = (event: MouseEvent) => {
+            if (childCount > 0 && event.detail > 1) event.preventDefault();
+          };
+
           const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
             if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
               return;
@@ -164,6 +183,8 @@ export default function SidebarRecentConversations({
               <a
                 href={`/session/${conversation.sessionId}`}
                 onClick={handleClick}
+                onMouseDown={keepTitleUnselected}
+                onDoubleClick={toggleChildren}
                 data-testid="recent-conversation-row"
                 className={cn(
                   'flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 pr-11 text-left transition-colors',
@@ -200,6 +221,12 @@ export default function SidebarRecentConversations({
                         </time>
                       </>
                     )}
+                    {childCount > 0 && (
+                      <>
+                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <SubSessionCount count={childCount} open={childrenOpen} t={t} />
+                      </>
+                    )}
                   </span>
                 </span>
               </a>
@@ -231,14 +258,14 @@ export default function SidebarRecentConversations({
                 t={t}
               />
             </div>
-              {(conversation.childCount ?? 0) > 0 && (
+              {childCount > 0 && (
                 <SidebarChildSessions
                   parentSessionId={conversation.sessionId}
-                  count={conversation.childCount ?? 0}
+                  open={childrenOpen}
+                  count={childCount}
                   selectedSessionId={selectedSession?.id ? String(selectedSession.id) : null}
                   currentTime={currentTime}
                   onSelect={(child) => onConversationSelect(conversation.projectId, child.id, child.provider)}
-                  t={t}
                 />
               )}
             </div>

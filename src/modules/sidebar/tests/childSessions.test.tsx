@@ -4,20 +4,23 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, test, vi } from 'vitest';
 
-import type { RecentConversationListItem, SessionRowActions, SidebarProjectListProps } from '@/shared/types';
+import type { Project, ProjectSession, RecentConversationListItem, SessionRowActions, SessionWithProvider, SidebarProjectListProps } from '@/shared/types';
 
 /**
- * ORCHESTRATION-PLAN §18.2: a chat's sub-conversations are listed under it — a collapsed "하위 N" that reads them when
- * opened — and open like any session. An ordinary chat shows nothing new.
+ * ORCHESTRATION-PLAN §18.2: a chat's sub-conversations are marked inside its own row (no extra line) and shown under
+ * it when the selected row is double-clicked — read only then — and open like any session. An ordinary chat shows
+ * nothing new.
  */
 
 vi.mock('@/modules/sidebar/SessionOptions', () => ({ default: () => null }));
+vi.mock('@/modules/sidebar/hooks/useCompactSidebar', () => ({ useCompactSidebar: () => false }));
 
-const { default: SidebarChildSessions } = await import('@/modules/sidebar/SidebarChildSessions');
 const { default: SidebarRecentConversations } = await import('@/modules/sidebar/SidebarRecentConversations');
+const { default: SidebarSessionItem } = await import('@/modules/sidebar/SidebarSessionItem');
 
 const t = ((key: string, options?: { count?: number }) => (key === 'sessions.subSessions' ? `하위 ${options?.count}` : key)) as unknown as SidebarProjectListProps['t'];
 const NOW = new Date('2026-12-10T10:00:00.000Z');
+const noop = () => {};
 const CHILDREN = [
   { id: 'sub-1', provider: 'gemini', summary: '디자인 · 시안', model: 'gemini-4-neon', lastActivity: '2026-12-10T09:58:00.000Z', childCount: 0 },
   { id: 'sub-2', provider: 'claude', summary: '코드작업 · 구현', model: 'opus', lastActivity: '2026-12-10T09:40:00.000Z', childCount: 0 },
@@ -32,46 +35,72 @@ function mockChildren() {
   });
 }
 
-test('the sub-conversations stay folded until opened, then open like any session', async () => {
-  const fetchSpy = mockChildren();
-  const selected: string[] = [];
-  render(<SidebarChildSessions parentSessionId="chat-1" count={2} selectedSessionId={null} currentTime={NOW} onSelect={(child) => selected.push(child.id)} t={t} />);
-
-  const toggle = screen.getByRole('button', { name: /하위 2/ });
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(fetchSpy.mock.calls.length, 0, 'nothing is read for a folded list');
-
-  fireEvent.click(toggle);
-  await waitFor(() => assert.equal(screen.getAllByTestId('child-session-row').length, 2));
-  assert.ok(screen.getByText('디자인 · 시안'));
-  assert.ok(screen.getByText('gemini-4-neon'));
-
-  fireEvent.click(screen.getByText('코드작업 · 구현'));
-  assert.deepEqual(selected, ['sub-2']);
+const conversation = (sessionId: string, childCount?: number): RecentConversationListItem => ({
+  sessionId, provider: 'claude', projectId: 'project-1', projectDisplayName: 'demo', sessionTitle: sessionId, lastActivity: '2026-12-10T09:59:00.000Z', ...(childCount === undefined ? {} : { childCount }),
 });
 
-test('a recents row lists its chat\'s sub-conversations; an ordinary chat shows nothing new', async () => {
-  mockChildren();
-  const opened: Array<[string | null, string, string]> = [];
-  const conversation = (sessionId: string, childCount?: number): RecentConversationListItem => ({
-    sessionId, provider: 'claude', projectId: 'project-1', projectDisplayName: 'demo', sessionTitle: sessionId, lastActivity: '2026-12-10T09:59:00.000Z', ...(childCount === undefined ? {} : { childCount }),
-  });
-  const actions: SessionRowActions = {
-    activeRename: null, activeSessions: new Set(), attentionSessionIds: new Set(),
-    onRenameDraftChange: () => {}, onStartEditingSession: () => {}, onCancelEditingSession: () => {}, onSaveEditingSession: () => {}, onDeleteSession: () => {},
-  };
-  render(
+const actions: SessionRowActions = {
+  activeRename: null, activeSessions: new Set(), attentionSessionIds: new Set(),
+  onRenameDraftChange: noop, onStartEditingSession: noop, onCancelEditingSession: noop, onSaveEditingSession: noop, onDeleteSession: noop,
+};
+
+function renderRecents(selectedSessionId: string | null, opened: Array<[string | null, string, string]> = []) {
+  return render(
     <SidebarRecentConversations
       conversations={[conversation('chat-1', 2), conversation('chat-plain')]}
-      total={2} hasMore={false} isLoading={false} isLoadingMore={false} hasError={false} selectedSession={null} currentTime={NOW}
+      total={2} hasMore={false} isLoading={false} isLoadingMore={false} hasError={false}
+      selectedSession={selectedSessionId ? ({ id: selectedSessionId } as ProjectSession) : null} currentTime={NOW}
       sessionActions={actions} onConversationSelect={(projectId, sessionId, provider) => opened.push([projectId, sessionId, provider])}
-      onLoadMore={() => {}} onRetry={() => {}} t={t}
+      onLoadMore={noop} onRetry={noop} t={t}
+    />,
+  );
+}
+
+test('a recents row marks its sub-conversations in place; double-clicking the selected row shows and hides them', async () => {
+  const fetchSpy = mockChildren();
+  const opened: Array<[string | null, string, string]> = [];
+  renderRecents('chat-1', opened);
+
+  assert.equal(screen.getAllByTestId('sub-session-count').length, 1, 'only the chat with sub-conversations is marked');
+  assert.ok(screen.getByLabelText('하위 2'));
+  assert.equal(screen.queryByTestId('child-sessions'), null, 'no extra line while folded');
+  assert.equal(fetchSpy.mock.calls.length, 0, 'nothing is read for a folded list');
+
+  const [chatRow] = screen.getAllByTestId('recent-conversation-row');
+  fireEvent.doubleClick(chatRow);
+  await waitFor(() => assert.equal(screen.getAllByTestId('child-session-row').length, 2));
+  assert.ok(screen.getByText('gemini-4-neon'));
+
+  fireEvent.click(screen.getByText('디자인 · 시안'));
+  assert.deepEqual(opened, [['project-1', 'sub-1', 'gemini']]);
+
+  fireEvent.doubleClick(chatRow);
+  assert.equal(screen.queryByTestId('child-sessions'), null);
+});
+
+test('double-clicking a row that is not the selected one leaves its sub-conversations folded', () => {
+  const fetchSpy = mockChildren();
+  renderRecents('chat-plain');
+
+  fireEvent.doubleClick(screen.getAllByTestId('recent-conversation-row')[0]);
+  assert.equal(screen.queryByTestId('child-sessions'), null);
+  assert.equal(fetchSpy.mock.calls.length, 0);
+});
+
+test('a project session row toggles its sub-conversations the same way', async () => {
+  mockChildren();
+  const project = { projectId: 'project-1', name: 'demo', displayName: 'demo', fullPath: '/tmp/demo', sessions: [] } as unknown as Project;
+  const chat = { id: 'chat-1', summary: 'conductor', lastActivity: '2026-12-10T09:59:00.000Z', __provider: 'claude', childCount: 2 } as unknown as SessionWithProvider;
+  render(
+    <SidebarSessionItem
+      project={project} session={chat} selectedSession={{ id: 'chat-1' } as ProjectSession} isProcessing={false} needsAttention={false} currentTime={NOW}
+      isEditing={false} renameDraft="" onRenameDraftChange={noop} onStartEditingSession={noop} onCancelEditingSession={noop} onSaveEditingSession={noop}
+      onProjectSelect={noop} onSessionSelect={noop} onDeleteSession={noop} t={t}
     />,
   );
 
-  assert.equal(screen.getAllByTestId('child-sessions').length, 1, 'only the chat with sub-conversations');
-  fireEvent.click(screen.getByRole('button', { name: /하위 2/ }));
-  await waitFor(() => assert.ok(screen.getByText('디자인 · 시안')));
-  fireEvent.click(screen.getByText('디자인 · 시안'));
-  assert.deepEqual(opened, [['project-1', 'sub-1', 'gemini']]);
+  assert.ok(screen.getByLabelText('하위 2'));
+  assert.equal(screen.queryByTestId('child-sessions'), null);
+  fireEvent.doubleClick(screen.getByText('conductor'));
+  await waitFor(() => assert.equal(screen.getAllByTestId('child-session-row').length, 2));
 });

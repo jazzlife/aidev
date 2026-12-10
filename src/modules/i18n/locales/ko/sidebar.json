@@ -33,7 +33,8 @@
     "unnamed": "이름 없음",
     "loading": "로딩 중...",
     "showMore": "더 많은 세션 보기",
-    "subSessions": "하위 {{count}}"
+    "subSessions": "하위 {{count}}",
+    "subSessionsHint": "선택한 채팅을 더블클릭하면 펼치고 접습니다"
   },
   "tooltips": {
     "viewEnvironments": "환경 보기",

@@ -33,7 +33,8 @@
     "unnamed": "Unnamed",
     "loading": "Loading...",
     "showMore": "Show more sessions",
-    "subSessions": "Sub-sessions {{count}}"
+    "subSessions": "Sub-sessions {{count}}",
+    "subSessionsHint": "Double-click the selected chat to show or hide them"
   },
   "tooltips": {
     "viewEnvironments": "View Environments",
