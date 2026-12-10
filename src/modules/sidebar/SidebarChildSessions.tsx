@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
@@ -38,16 +38,16 @@ export default function SidebarChildSessions({ parentSessionId, count, selectedS
   // The sub-conversations, read when the list opens (the list payloads carry only the count); null while loading.
   const [children, setChildren] = useState<ChildSession[] | null>(null);
 
-  const toggle = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (!next) return;
-    // re-read on every open: sub-tasks are added while the chat runs
+  // re-read on every open, and while open whenever the count moves: sub-tasks are added while the chat runs
+  useEffect(() => {
+    if (!expanded) return;
     api.childSessions(parentSessionId)
       .then((response) => response.json() as Promise<{ data?: { sessions?: ChildSession[] } }>)
       .then((payload) => setChildren(payload.data?.sessions ?? []))
       .catch(() => setChildren((current) => current ?? []));
-  };
+  }, [expanded, count, parentSessionId]);
+
+  const toggle = () => setExpanded((current) => !current);
 
   const open = (event: MouseEvent<HTMLAnchorElement>, child: ChildSession) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

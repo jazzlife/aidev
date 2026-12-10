@@ -37,6 +37,12 @@ async function buildSessionUpsertedEvent(
     ? project.custom_project_name
     : await generateDisplayName(path.basename(projectPath ?? '') || (projectPath ?? ''), projectPath);
 
+  // A sub-conversation of a listed chat is shown under it, not as a row of its own (ORCHESTRATION-PLAN §18.2).
+  const parentRow = row.parent_session_id ? sessionsDb.getSessionById(row.parent_session_id) : null;
+  const parent = parentRow && !parentRow.isArchived
+    ? { sessionId: parentRow.session_id, childCount: sessionsDb.countChildSessions([parentRow.session_id]).get(parentRow.session_id) ?? 0 }
+    : null;
+
   return {
     kind: 'session_upserted',
     sessionId: row.session_id,
@@ -59,6 +65,7 @@ async function buildSessionUpsertedEvent(
         isStarred: Boolean(project.isStarred),
       }
       : null,
+    ...(parent ? { parent } : {}),
     timestamp: new Date().toISOString(),
   };
 }

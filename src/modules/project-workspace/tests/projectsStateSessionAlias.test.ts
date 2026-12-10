@@ -190,3 +190,24 @@ test('an upsert for a session that is already canonical does not renavigate', as
   assert.equal(result.current.selectedSession?.id, APP_SESSION_ID);
   assert.deepEqual(navigate.mock.calls, []);
 });
+
+test('a sub-conversation upsert only moves its chat\'s count — it never becomes a row (ORCHESTRATION-PLAN §18.2)', async () => {
+  respondWith([buildProject([
+    { id: 'chat-1', summary: 'conductor', childCount: 1 } as ProjectSession,
+  ])]);
+  const { result } = await renderProjectsState(vi.fn(), 'chat-1');
+
+  await waitFor(() => {
+    assert.equal(result.current.projects[0]?.sessions?.[0]?.id, 'chat-1');
+  });
+
+  await act(async () => {
+    emit({ ...buildUpsert('sub-2'), sessionId: 'sub-2', session: { id: 'sub-2', summary: 'design', messageCount: 0, lastActivity: '2026-01-01T00:00:00.000Z' }, parent: { sessionId: 'chat-1', childCount: 2 } });
+  });
+
+  const sessions = result.current.projects[0]?.sessions ?? [];
+  assert.deepEqual(sessions.map((session) => session.id), ['chat-1']);
+  assert.equal(sessions[0]?.childCount, 2);
+  assert.equal(result.current.projects[0]?.sessionMeta?.total, 1);
+  assert.equal(result.current.sidebarSharedProps.attentionSessionIds.has('sub-2'), false);
+});

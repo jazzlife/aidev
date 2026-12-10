@@ -136,3 +136,18 @@ test('a closed socket is skipped', async () => {
     assert.deepEqual(closing.frames, []);
   });
 });
+
+test('a sub-conversation names its chat and the chat\'s count; an ordinary session carries no parent', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('chat-1', 'claude', '/workspace/demo');
+    sessionsDb.createSession('native-child', 'gemini', '/tmp/elsewhere', 'review', undefined, undefined, null, 'chat-1');
+
+    const connection = new FakeConnection();
+    connectedClients.add(connection as never);
+
+    await broadcastSessionUpsertedBatch(['native-child', 'chat-1']);
+
+    assert.deepEqual(connection.frames[0].parent, { sessionId: 'chat-1', childCount: 1 });
+    assert.equal('parent' in connection.frames[1], false);
+  });
+});

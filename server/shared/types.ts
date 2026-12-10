@@ -267,6 +267,8 @@ export type SessionUpsertedEvent = {
     lastActivity: string;
   };
   project: SessionUpsertedProject | null;
+  /** Only on a sub-conversation of a listed chat: clients update that chat's count instead of listing the row. */
+  parent?: { sessionId: string; childCount: number };
   timestamp: string;
 };
 

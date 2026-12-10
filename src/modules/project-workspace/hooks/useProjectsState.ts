@@ -41,6 +41,8 @@ type SessionUpsertedEvent = ServerEvent & {
     displayName: string;
     isStarred: boolean;
   } | null;
+  /** Only on a sub-conversation of a listed chat (ORCHESTRATION-PLAN §18.2): the chat and its current sub-conversation count. */
+  parent?: { sessionId: string; childCount: number };
 };
 
 type FetchProjectsOptions = {
@@ -776,8 +778,29 @@ export function useProjectsState({
         && !isSessionProcessing(upsert.sessionId)
       ) {
         setExternalMessageUpdate((prev) => prev + 1);
-      } else {
+      } else if (!upsert.parent) {
         markSessionAttention(upsert.sessionId);
+      }
+
+      // A sub-conversation is listed under its chat, not as a row of its own: only the chat's "하위 N" changes.
+      if (upsert.parent) {
+        const { sessionId: parentId, childCount } = upsert.parent;
+        setProjects((previousProjects) => {
+          let changed = false;
+          const nextProjects = previousProjects.map((project) => {
+            const sessions = project.sessions ?? [];
+            if (!sessions.some((session) => session.id === parentId && session.childCount !== childCount)) {
+              return project;
+            }
+            changed = true;
+            return {
+              ...project,
+              sessions: sessions.map((session) => (session.id === parentId ? { ...session, childCount } : session)),
+            };
+          });
+          return changed ? nextProjects : previousProjects;
+        });
+        return;
       }
 
       setProjects((previousProjects) => {
