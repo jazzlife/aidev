@@ -25,8 +25,8 @@ const MODES: Array<{ value: RoutingMode; label: string }> = [{ value: 'auto', la
  * Used by the workbench chat (ChatInterface, below the composer): one line summarising this chat's last
  * routing decision — scope chips, agent with probability, engine/model — with dropdowns to override
  * the agent, the engine and the routing mode (IMPLEMENTATION-PLAN §3.6 / C-09). Overrides are
- * recorded on the decision and applied to the next send. An account allowed to orchestrate also gets
- * a new chat's orchestration toggle here, and an orchestration chat's badge.
+ * recorded on the decision and applied to the next send. An account allowed to orchestrate also gets, at the bar's
+ * start, a new chat's orchestration switch (until its first command is routed) or an orchestration chat's badge.
  */
 export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null }) {
   const state = useRoutingState();
@@ -72,12 +72,32 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
     ? { tone: 'text-red-600 border-red-300', label: 'Claude 로그인 만료 · 다시 로그인' }
     : claudeAuthState.renewSoon ? { tone: 'text-amber-600 border-amber-300', label: `Claude 로그인 D-${claudeAuthState.daysLeft} · 갱신` } : null;
 
+  // Orchestration leads the bar: a new chat's switch (decided before its first command), or an orchestration chat's badge.
+  const showOrchestrationSwitch = orchestration.allowed && state.mode !== 'off' && !orchestration.locked;
+  const showOrchestrationBadge = orchestration.allowed && orchestration.locked && orchestration.enabled;
+  // what the next command will do, until this chat has a route of its own
+  const idleHint = state.busy ? '판정 중…' : orchestration.enabled ? '명령을 보내면 지휘자가 전문 에이전트에게 나눠 맡깁니다' : '명령을 보내면 전문 agent·엔진·모델을 고릅니다';
+
   return (
     <div className="aidev-chrome flex items-center gap-1.5 overflow-x-auto border-t border-border/60 bg-muted/20 px-3 py-1 text-[11px]" data-testid="aidev-router-bar">
       <ClaudeLoginDialog />
       {authNotice ? <button type="button" className={`${chip} ${authNotice.tone}`} onClick={(event) => { event.stopPropagation(); claudeAuth.openDialog(); }}>{authNotice.label}</button> : null}
+      {showOrchestrationSwitch ? (
+        <button type="button" role="switch" aria-checked={orchestration.enabled} disabled={state.busy} data-testid="orchestration-toggle" onClick={(event) => { event.stopPropagation(); orchestration.set(!orchestration.enabled); }}
+          title={orchestration.enabled ? '켜짐 — 지휘자가 전문 에이전트에게 나눠 맡깁니다. 첫 명령을 보내면 이 채팅의 설정으로 고정됩니다.' : '꺼짐 — 켜면 지휘자가 전문 에이전트에게 나눠 맡깁니다. 새 채팅을 시작할 때만 정할 수 있어요.'}
+          className={`${chip} gap-1.5 disabled:opacity-60 ${orchestration.enabled ? 'border-primary/60 bg-primary/10 text-primary' : 'hover:text-foreground'}`}>
+          <Workflow size={11} />오케스트레이션
+          <span aria-hidden="true" className={`relative h-3 w-5 rounded-full transition-colors ${orchestration.enabled ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
+            <span className={`absolute left-0.5 top-0.5 h-2 w-2 rounded-full bg-background transition-transform ${orchestration.enabled ? 'translate-x-2' : ''}`} />
+          </span>
+        </button>
+      ) : null}
+      {showOrchestrationBadge ? (
+        <span className={`${chip} border-primary/60 bg-primary/10 text-primary`} data-testid="orchestration-badge" title="이 채팅은 지휘자가 전문 에이전트에게 나눠 맡깁니다 (시작할 때 정한 설정)"><Workflow size={11} />오케스트레이션 세션</span>
+      ) : null}
+      {showOrchestrationSwitch || showOrchestrationBadge ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
       <Sparkles size={13} className={`shrink-0 ${state.busy ? 'animate-pulse text-primary' : 'text-primary/80'}`} />
-      {state.mode === 'off' ? <span className="text-muted-foreground">라우팅 꺼짐</span> : !last ? <span className="text-muted-foreground">{state.busy ? '판정 중…' : '명령을 보내면 전문 agent·엔진·모델을 고릅니다'}</span> : (
+      {state.mode === 'off' ? <span className="text-muted-foreground">라우팅 꺼짐</span> : !last ? <span className="whitespace-nowrap text-muted-foreground" data-testid="router-idle-hint">{idleHint}</span> : (
         <>
           <span className={chip} title={`깊이 ${last.scope.depth_raw.toFixed(2)} · 작업 ${last.scope.task_kind} (${Math.round(last.scope.task_kind_probability * 100)}%) · 위험 ${last.scope.risk.toFixed(1)}`}>
             D{last.scope.depth} {DEPTH_LABEL[last.scope.depth]} · {last.scope.task_kind} · 위험 {last.scope.risk.toFixed(0)}
@@ -172,59 +192,50 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
               <button type="button" aria-label="별로예요" disabled={Boolean(chatRoute.feedback)} onClick={() => { void reportOutcome({ user_feedback: 'down' }, chatRoute.runId); }} className={`rounded p-1 hover:bg-accent disabled:opacity-60 ${chatRoute.feedback === 'down' ? 'text-red-600' : ''}`}><ThumbsDown size={12} /></button>
             </span>
           ) : null}
-          <span className="ml-auto whitespace-nowrap text-muted-foreground">{last.latency_ms ?? '-'}ms{last.device ? ` · ${last.device}` : ''}</span>
         </>
       )}
-      {orchestration.allowed && state.mode !== 'off' && !orchestration.locked ? (
-        <span className="inline-flex items-center gap-1.5">
-          <button type="button" role="switch" aria-checked={orchestration.enabled} data-testid="orchestration-toggle" onClick={(event) => { event.stopPropagation(); orchestration.set(!orchestration.enabled); }}
-            className={`${chip} ${orchestration.enabled ? 'border-primary/60 bg-primary/10 text-primary' : ''}`}>
-            <Workflow size={11} />오케스트레이션 {orchestration.enabled ? '켬' : '끔'}
-          </button>
-          <span className="whitespace-nowrap text-muted-foreground">지휘자가 전문 에이전트에게 나눠 맡깁니다 — 시작할 때만 정할 수 있어요</span>
+      {/* one right-hand group: two auto margins would split the free space and float the latency mid-bar */}
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+        {state.mode !== 'off' && last ? <span className="whitespace-nowrap text-muted-foreground">{last.latency_ms ?? '-'}ms{last.device ? ` · ${last.device}` : ''}</span> : null}
+        <span className="relative">
+          <button type="button" className={chip} onClick={(event) => { event.stopPropagation(); setOpen(open === 'mode' ? null : 'mode', event); }}>{MODES.find((mode) => mode.value === state.mode)?.label}<ChevronDown size={11} /></button>
+          {open === 'mode' ? (
+            <div className="z-50 rounded-md border border-border bg-popover p-1 shadow-md" style={menuStyle('right', 224)} onClick={(event) => event.stopPropagation()}>
+              {MODES.map((mode) => <button key={mode.value} type="button" onClick={() => { routingStore.setMode(mode.value); setOpen(null); }} className={`w-full rounded px-2 py-1.5 text-left hover:bg-accent ${state.mode === mode.value ? 'font-medium' : ''}`}>{mode.label}</button>)}
+              {Object.keys(state.overrides).length ? <button type="button" onClick={() => { routingStore.clearOverrides(); setOpen(null); }} className="w-full rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-accent">override 지우기</button> : null}
+              {chatCap.defaults && chatCap.ladder ? (
+                <div className="mt-1 border-t border-border px-2 pt-1.5" data-testid="effort-cap">
+                  <div className="mb-1 text-[11px] text-muted-foreground" title="이 채팅에만 적용됩니다. '기본값'은 설정 → Agents의 기본 상한을 따릅니다. 가장 어려운 작업(D4)은 이 강도로 실행하고, 다른 등급도 이 값을 넘지 않습니다.">이 채팅의 추론 강도 상한</div>
+                  {AIDEV_ENGINES.filter((engine) => chatCap.ladder![engine]?.length).map((engine) => (
+                    <label key={engine} className="mb-1 flex items-center gap-2">
+                      <span className="w-16">{engineName(engine)}</span>
+                      <select aria-label={`${engine} 이 채팅 effort 상한`} value={chatCap.cap?.[engine] ?? 'default'} onChange={(event) => { void chatCap.set(engine, event.target.value); }} className="h-6 flex-1 rounded border border-border bg-background px-1">
+                        <option value="default">기본값 ({chatCap.defaults![engine] ?? '-'})</option>
+                        {chatCap.ladder![engine]!.map((level) => <option key={level} value={level}>{level} · {EFFORT_LABEL[level] ?? level}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                  {chatCap.error ? <div className="text-[11px] text-red-600">{chatCap.error}</div> : null}
+                </div>
+              ) : null}
+              {chatFloor.defaults && chatFloor.ladder ? (
+                <div className="mt-1 border-t border-border px-2 pt-1.5" data-testid="model-floor">
+                  <div className="mb-1 text-[11px] text-muted-foreground" title="이 채팅에만 적용됩니다. '기본값'은 설정 → Agents의 기본 하한을 따릅니다. 라우터가 어떤 깊이로 판정하든 이 모델보다 약한 모델로는 실행하지 않습니다.">이 채팅의 최소 모델</div>
+                  {AIDEV_ENGINES.filter((engine) => chatFloor.ladder![engine]?.length).map((engine) => (
+                    <label key={engine} className="mb-1 flex items-center gap-2">
+                      <span className="w-16">{engineName(engine)}</span>
+                      <select aria-label={`${engine} 이 채팅 최소 모델`} value={chatFloor.floor?.[engine] ?? 'default'} onChange={(event) => { void chatFloor.set(engine, event.target.value); }} className="h-6 flex-1 rounded border border-border bg-background px-1">
+                        <option value="default">기본값 ({chatFloor.defaults![engine] ? MODEL_LABEL[chatFloor.defaults![engine]!] ?? chatFloor.defaults![engine] : '하한 없음'})</option>
+                        {chatFloor.ladder![engine]!.map((model) => <option key={model} value={model}>{MODEL_LABEL[model] ?? model}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                  {chatFloor.error ? <div className="text-[11px] text-red-600">{chatFloor.error}</div> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </span>
-      ) : null}
-      {orchestration.allowed && orchestration.locked && orchestration.enabled ? (
-        <span className={`${chip} border-primary/60 text-primary`} data-testid="orchestration-badge" title="이 채팅은 지휘자가 전문 에이전트에게 나눠 맡깁니다 (시작할 때 정한 설정)"><Workflow size={11} />오케스트레이션 세션</span>
-      ) : null}
-      <span className="relative ml-auto">
-        <button type="button" className={chip} onClick={(event) => { event.stopPropagation(); setOpen(open === 'mode' ? null : 'mode', event); }}>{MODES.find((mode) => mode.value === state.mode)?.label}<ChevronDown size={11} /></button>
-        {open === 'mode' ? (
-          <div className="z-50 rounded-md border border-border bg-popover p-1 shadow-md" style={menuStyle('right', 224)} onClick={(event) => event.stopPropagation()}>
-            {MODES.map((mode) => <button key={mode.value} type="button" onClick={() => { routingStore.setMode(mode.value); setOpen(null); }} className={`w-full rounded px-2 py-1.5 text-left hover:bg-accent ${state.mode === mode.value ? 'font-medium' : ''}`}>{mode.label}</button>)}
-            {Object.keys(state.overrides).length ? <button type="button" onClick={() => { routingStore.clearOverrides(); setOpen(null); }} className="w-full rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-accent">override 지우기</button> : null}
-            {chatCap.defaults && chatCap.ladder ? (
-              <div className="mt-1 border-t border-border px-2 pt-1.5" data-testid="effort-cap">
-                <div className="mb-1 text-[11px] text-muted-foreground" title="이 채팅에만 적용됩니다. '기본값'은 설정 → Agents의 기본 상한을 따릅니다. 가장 어려운 작업(D4)은 이 강도로 실행하고, 다른 등급도 이 값을 넘지 않습니다.">이 채팅의 추론 강도 상한</div>
-                {AIDEV_ENGINES.filter((engine) => chatCap.ladder![engine]?.length).map((engine) => (
-                  <label key={engine} className="mb-1 flex items-center gap-2">
-                    <span className="w-16">{engineName(engine)}</span>
-                    <select aria-label={`${engine} 이 채팅 effort 상한`} value={chatCap.cap?.[engine] ?? 'default'} onChange={(event) => { void chatCap.set(engine, event.target.value); }} className="h-6 flex-1 rounded border border-border bg-background px-1">
-                      <option value="default">기본값 ({chatCap.defaults![engine] ?? '-'})</option>
-                      {chatCap.ladder![engine]!.map((level) => <option key={level} value={level}>{level} · {EFFORT_LABEL[level] ?? level}</option>)}
-                    </select>
-                  </label>
-                ))}
-                {chatCap.error ? <div className="text-[11px] text-red-600">{chatCap.error}</div> : null}
-              </div>
-            ) : null}
-            {chatFloor.defaults && chatFloor.ladder ? (
-              <div className="mt-1 border-t border-border px-2 pt-1.5" data-testid="model-floor">
-                <div className="mb-1 text-[11px] text-muted-foreground" title="이 채팅에만 적용됩니다. '기본값'은 설정 → Agents의 기본 하한을 따릅니다. 라우터가 어떤 깊이로 판정하든 이 모델보다 약한 모델로는 실행하지 않습니다.">이 채팅의 최소 모델</div>
-                {AIDEV_ENGINES.filter((engine) => chatFloor.ladder![engine]?.length).map((engine) => (
-                  <label key={engine} className="mb-1 flex items-center gap-2">
-                    <span className="w-16">{engineName(engine)}</span>
-                    <select aria-label={`${engine} 이 채팅 최소 모델`} value={chatFloor.floor?.[engine] ?? 'default'} onChange={(event) => { void chatFloor.set(engine, event.target.value); }} className="h-6 flex-1 rounded border border-border bg-background px-1">
-                      <option value="default">기본값 ({chatFloor.defaults![engine] ? MODEL_LABEL[chatFloor.defaults![engine]!] ?? chatFloor.defaults![engine] : '하한 없음'})</option>
-                      {chatFloor.ladder![engine]!.map((model) => <option key={model} value={model}>{MODEL_LABEL[model] ?? model}</option>)}
-                    </select>
-                  </label>
-                ))}
-                {chatFloor.error ? <div className="text-[11px] text-red-600">{chatFloor.error}</div> : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
       </span>
     </div>
   );

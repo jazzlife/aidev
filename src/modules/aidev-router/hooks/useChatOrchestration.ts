@@ -11,8 +11,9 @@ const readAllowed = () => (allowedRead ??= aidevApi.engines().then((engines) => 
 /**
  * The open chat's orchestration toggle (ORCHESTRATION-PLAN §4.0; workbench router bar, mobile router chip). Only for an
  * account the operator switch allows. A new chat starts with it off and may turn it on; the choice goes with its first
- * command and, once the chat has an id, is carried there (adoptSession) and confirmed by the gateway. A chat with an id
- * is never editable: it is an orchestration chat when its settings say so, and a plain chat stays plain.
+ * command and, once the chat has an id, is carried there (adoptSession) and confirmed by the gateway. Once that first
+ * command was routed as orchestration, or the chat has an id, it is never editable (`locked`): it is an orchestration
+ * chat when its settings say so, and a plain chat stays plain.
  */
 export function useChatOrchestration(sessionId: string | null) {
   const { chatOrchestration } = useRoutingState();
@@ -42,12 +43,14 @@ export function useChatOrchestration(sessionId: string | null) {
   }, [sessionId, allowed]);
 
   const enabled = allowed && chatOrchestration.sessionId === sessionId && chatOrchestration.enabled;
-  const locked = sessionId !== null;
+  // a chat with an id, or a new chat whose first command was already routed as an orchestration turn (its decision is
+  // kept for adoptSession): switching it off now would show a plain chat for one the gateway runs as orchestration
+  const locked = sessionId !== null || (chatOrchestration.sessionId === null && chatOrchestration.decisionId !== null);
   /** a new chat's choice; a chat with an id keeps what it started with */
   const set = useCallback((on: boolean) => {
-    if (sessionId !== null) return;
+    if (locked) return;
     routingStore.patch({ chatOrchestration: { sessionId: null, enabled: on, decisionId: null, confirmed: false } });
-  }, [sessionId]);
+  }, [locked]);
 
   return { allowed, enabled, locked, set };
 }
