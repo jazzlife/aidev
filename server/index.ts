@@ -90,6 +90,8 @@ chatRunRegistry.onRunSettled((sessionId, end) => {
 // An orchestration chat's conductor turn is recorded while it runs: a restart (a deploy) that cuts it resumes the chat
 // with "[재개] 배포로 중단됨" once the server is back (ORCHESTRATION-PLAN §18.3 L8).
 chatRunRegistry.onRunStarted((sessionId, start) => {
+  // A new chat's routed run was created before the chat existed: it gets its chat now, not only when the turn ends.
+  if (start.aidevRunId && start.firstTurn) void aidevToolsService.reportRunSession(start.aidevRunId, sessionId);
   if (!start.conductor || !start.aidevRunId) return;
   delegatePauseService.markRunning({
     sessionId, userId: start.conductor.userId, parentRunId: start.aidevRunId, engine: start.conductor.provider,

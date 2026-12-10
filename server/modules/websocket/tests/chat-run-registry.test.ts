@@ -372,6 +372,22 @@ test('a run that completes tells run-settled listeners, after the complete frame
   });
 });
 
+test('a started run tells its listeners whether it is the chat\'s first turn (no provider session yet)', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-run-first', 'claude', '/workspace/demo');
+    const starts: Array<{ aidevRunId: number | null; firstTurn: boolean }> = [];
+    const stop = chatRunRegistry.onRunStarted((_sessionId, start) => starts.push({ aidevRunId: start.aidevRunId, firstTurn: start.firstTurn }));
+    try {
+      assert.ok(chatRunRegistry.startRun({ appSessionId: 'app-run-first', provider: 'claude', providerSessionId: null, connection: null, userId: null, aidevRunId: 51 }));
+      chatRunRegistry.completeRun('app-run-first', { exitCode: 0 });
+      assert.ok(chatRunRegistry.startRun({ appSessionId: 'app-run-first', provider: 'claude', providerSessionId: 'provider-1', connection: null, userId: null, aidevRunId: 52 }));
+      assert.deepEqual(starts, [{ aidevRunId: 51, firstTurn: true }, { aidevRunId: 52, firstTurn: false }]);
+    } finally {
+      stop();
+    }
+  });
+});
+
 test('a settled routed run tells its listeners which aidev run ended and how, with no app watching', async () => {
   await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('app-run-aidev', 'claude', '/workspace/demo');

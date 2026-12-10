@@ -1046,6 +1046,19 @@ export function createAidevApi(deps: AidevDeps) {
         if (!run) throw new HttpError(404, 'Run not found');
         return json(res, 200, { run: runView(run), verifying: verifying.has(run.id) }), true;
       }
+      // A new chat's run gets its chat when its first turn starts (the runtime), not only when it ends: an orchestration
+      // conductor turn runs for hours, and until it ended a reload showed neither its badge nor its run (2026-12-11).
+      const runSessionMatch = rest.match(/^\/runs\/(\d+)\/session$/);
+      if (runSessionMatch && m === 'PUT') {
+        const sid = optStr((await readJson(req)).session_id, 200);
+        if (!sid) throw new HttpError(400, 'session_id is required');
+        const before = store.run(uid, Number(runSessionMatch[1]));
+        if (!before) throw new HttpError(404, 'Run not found');
+        if (before.parent_run_id) throw new HttpError(400, 'a sub-task run has no chat of its own');
+        if (before.session_id && before.session_id !== sid) throw new HttpError(409, 'the run belongs to another chat');
+        if (!before.session_id) adoptOnSessionAttached(store, uid, before, store.updateRun(uid, before.id, { sessionId: sid }));
+        return json(res, 200, { run_id: before.id, session_id: sid }), true;
+      }
       const runMatch = rest.match(/^\/runs\/(\d+)\/outcome$/);
       if (runMatch && m === 'PATCH') {
         const b = await readJson(req);

@@ -56,7 +56,8 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
   const last = chatRoute?.route ?? null;
   // what the chat ran on last, as the gateway recorded it: shown while this page has not routed the chat (after a reload)
   const lastRun = useChatLastRun(sessionId);
-  useEffect(() => { aidevApi.engines().then(setEngines).catch(() => setEngines(null)); }, [last?.decision_id]);
+  // read when the engine menu opens, the only place it is shown (not on every route and mount)
+  useEffect(() => { if (open === 'engine') aidevApi.engines().then(setEngines).catch(() => setEngines(null)); }, [open]);
   useEffect(() => {
     if (!open) return undefined;
     const close = () => setOpen(null);

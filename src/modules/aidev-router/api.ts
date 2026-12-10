@@ -215,6 +215,18 @@ async function readJson<T>(response: Response): Promise<T> {
 
 const post = (url: string, body: unknown, method = 'POST') => authenticatedFetch(url, { method, body: JSON.stringify(body) });
 
+// Concurrent reads of one URL share a single request: opening a chat mounts several hooks that each read its settings, and
+// a page load several that read /engines (2026-12-11: 5 × /engines and 4 × session-settings per load). Only while in
+// flight — a later read asks again, so nothing is served stale.
+const inFlightReads = new Map<string, Promise<unknown>>();
+function sharedRead<T>(url: string): Promise<T> {
+  const pending = inFlightReads.get(url) as Promise<T> | undefined;
+  if (pending) return pending;
+  const request = authenticatedFetch(url).then((response) => readJson<T>(response)).finally(() => inFlightReads.delete(url));
+  inFlightReads.set(url, request);
+  return request;
+}
+
 /** Runtime endpoints answer `{success, data}`; the gateway's aidev endpoints answer the payload itself. */
 async function readRuntimeData<T>(response: Response): Promise<T> {
   const body = await readJson<{ success?: boolean; data?: T; error?: string }>(response);
@@ -324,7 +336,7 @@ export const aidevApi = {
     post(`/api/aidev/decide/${encodeURIComponent(kind)}`, { state, options }).then((response) => readJson<DecideResult>(response)),
   overrideDecision: (id: number, patch: { final_agent?: string; final_engine?: Engine; final_model?: string; final_target?: string; final_answer?: unknown }) =>
     post(`/api/aidev/decisions/${id}`, patch, 'PATCH').then((response) => readJson<{ ok: boolean }>(response)),
-  engines: (refresh = false) => authenticatedFetch(`/api/aidev/engines${refresh ? '?refresh=1' : ''}`).then((response) => readJson<EnginesResult>(response)),
+  engines: (refresh = false) => sharedRead<EnginesResult>(`/api/aidev/engines${refresh ? '?refresh=1' : ''}`),
   claudeLoginStatus: () => authenticatedFetch('/api/aidev-tools/claude-login').then((response) => readRuntimeData<ClaudeLoginStatus>(response)),
   claudeLoginStart: () => post('/api/aidev-tools/claude-login/start', {}).then((response) => readRuntimeData<{ loginId: string; url: string }>(response)),
   claudeLoginCode: (loginId: string, code: string) => post('/api/aidev-tools/claude-login/code', { login_id: loginId, code }).then((response) => readRuntimeData<{ issuedAt: number; expiresAt: number }>(response)),
@@ -345,7 +357,7 @@ export const aidevApi = {
   handoffBrief: (sessionId: string, input: { from_engine?: string | null; to_engine?: string | null; reason?: string | null }) => post('/api/aidev-tools/handoff', { session_id: sessionId, ...input }).then((response) => readRuntimeData<{ text: string; files: string[]; userTurns: number; projectPath?: string | null }>(response)),
   /** F-08: pin this chat's remote work to a PC (null: back to automatic). */
   setSessionTarget: (sessionId: string, targetId: number | null) => post(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}/target`, { target_id: targetId }, 'PUT').then((response) => readJson<{ target_id: number | null }>(response)),
-  sessionTarget: (sessionId: string) => authenticatedFetch(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}`).then((response) => readJson<{ target_id?: number | null }>(response)).then((r) => r.target_id ?? null),
+  sessionTarget: (sessionId: string) => sharedRead<{ target_id?: number | null }>(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}`).then((r) => r.target_id ?? null),
   /** F-08: the account's default PC for remote work. */
   setDefaultTarget: (targetId: number, on: boolean) => post(`/api/aidev/targets/${targetId}`, { default: on }, 'PATCH').then((response) => readJson<{ ok: boolean }>(response)),
   targets: () => authenticatedFetch('/api/aidev/targets').then((response) => readJson<{ targets: Array<Record<string, unknown>> }>(response)),
@@ -401,7 +413,7 @@ export const aidevApi = {
   setEngineWeight: (row: { task_kind: string; engine: Engine; weight: number; pinned?: boolean }) => post('/api/aidev/engines/weights', row, 'PUT').then((response) => readJson<{ rows: EngineWeightRow[] }>(response)),
   setTierPolicy: (cell: { domain: string; depth: number; engine: string; level: number | null; pinned?: boolean }) => post('/api/aidev/tier-policy', cell, 'PUT').then((response) => readJson<{ cell: TierPolicyCell }>(response)),
   /** A chat's own effort ceiling (engines it leaves out follow the account default). */
-  sessionSettings: (sessionId: string) => authenticatedFetch(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}`).then((response) => readJson<SessionEffortCap>(response)),
+  sessionSettings: (sessionId: string) => sharedRead<SessionEffortCap>(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}`),
   setSessionEffortCap: (sessionId: string, cap: Partial<Record<Engine, string>> | null) => (cap && Object.keys(cap).length
     ? post(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}`, cap, 'PUT')
     : authenticatedFetch(`/api/aidev/session-settings/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })).then((response) => readJson<SessionEffortCap>(response)),

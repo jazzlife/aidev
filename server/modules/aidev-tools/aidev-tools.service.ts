@@ -830,6 +830,20 @@ export const aidevToolsService = {
   },
 
   /**
+   * Gives a new chat's routed run its chat the moment the chat's first turn starts (server/index.ts): the run was created
+   * before the chat existed, and an orchestration conductor turn runs for hours — until its end report the chat showed
+   * neither its orchestration badge nor its run after a reload (2026-12-11). Best effort, errors are logged only.
+   */
+  async reportRunSession(runId: number, sessionId: string) {
+    if (!runtimeName) return;
+    try {
+      await callGateway('PUT', `/runs/${runId}/session`, { session_id: sessionId });
+    } catch (error) {
+      console.warn(`[aidev-tools] run ${runId} session report failed:`, error instanceof Error ? error.message : error);
+    }
+  },
+
+  /**
    * Reports a routed run's end to the gateway the moment its turn ends (server/index.ts, on every settled chat run).
    * The apps report it too, but only when they see the `complete`: a chat nobody had open, or a phone asleep, ended
    * unreported until it was opened — its verification started only then (2026-11-30), and 110 of 385 runs in 14 days

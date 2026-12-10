@@ -104,8 +104,8 @@ type RunEnd = {
  */
 type RunSettledListener = (appSessionId: string, end: RunEnd) => void;
 const runSettledListeners = new Set<RunSettledListener>();
-/** A run started: what it was routed as. */
-type RunStartedListener = (appSessionId: string, start: { aidevRunId: number | null; conductor: ConductorTurn | null }) => void;
+/** A run started: what it was routed as, and whether it is the chat's first turn (no provider session yet). */
+type RunStartedListener = (appSessionId: string, start: { aidevRunId: number | null; conductor: ConductorTurn | null; firstTurn: boolean }) => void;
 const runStartedListeners = new Set<RunStartedListener>();
 
 function notifyRunSettled(appSessionId: string, end: RunEnd): void {
@@ -295,7 +295,7 @@ export const chatRunRegistry = {
     runs.set(input.appSessionId, run);
     for (const listener of runStartedListeners) {
       try {
-        listener(input.appSessionId, { aidevRunId: run.aidevRunId, conductor: run.conductor });
+        listener(input.appSessionId, { aidevRunId: run.aidevRunId, conductor: run.conductor, firstTurn: !input.providerSessionId });
       } catch (error) {
         console.warn('[ChatRuns] run-started listener failed:', error instanceof Error ? error.message : error);
       }

@@ -124,6 +124,19 @@ await call('DELETE', '/api/aidev/session-settings/chat-o');
 assert.ok((await call('GET', '/api/aidev/session-settings/chat-o')).body.orchestration, 'still an orchestration chat');
 console.log('PASS toggle: stored once, roles kept, conductor fixed');
 
+// ---- a new chat's run gets its chat when its first turn starts (the runtime), not only at its end -----------------------
+res = await call('POST', '/api/aidev/route', { text: FABLE_COMMAND, orchestration: true });
+const longRun = (await call('POST', '/api/aidev/runs', { decision_id: res.body.decision_id, agent_id: res.body.agent.id, engine: 'claude', model: 'best', effort: 'xhigh' })).body.run_id;
+assert.equal((await call('PUT', `/api/aidev/runs/${longRun}/session`, { session_id: 'chat-long' })).status, 200);
+res = await call('GET', '/api/aidev/session-settings/chat-long');
+assert.ok(res.body.orchestration, 'an orchestration chat while its first turn still runs');
+assert.deepEqual([res.body.last_run.model, res.body.last_run.finished_at], ['best', null], 'its run, still running');
+assert.equal((await call('PUT', `/api/aidev/runs/${longRun}/session`, { session_id: 'chat-long' })).status, 200, 'the same chat again: a no-op');
+assert.equal((await call('PUT', `/api/aidev/runs/${longRun}/session`, { session_id: 'chat-other' })).status, 409, 'another chat never takes it');
+res = await call('PATCH', `/api/aidev/runs/${longRun}/outcome`, { exit_code: 0, session_id: 'chat-long', verify: false });
+assert.equal(res.status, 200, 'its end report still settles it');
+console.log('PASS run attached at its first turn');
+
 // ---- OR-41 / OR-41b: a chat started without the toggle never becomes one ---------------------------------------------------
 res = await call('POST', '/api/aidev/route', { text: '계산기 만들어줘' });
 const plainRun = (await call('POST', '/api/aidev/runs', { decision_id: res.body.decision_id, session_id: 'chat-n', agent_id: res.body.agent.id, engine: 'claude' })).body.run_id;
