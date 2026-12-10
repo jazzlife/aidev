@@ -320,6 +320,7 @@
 - [~] OR-40~46 무영향 테스트(필드 없음 → payload·지시문·MCP 환경·`tools/list`·registry 끝 보고 동일을 테스트로 고정)
 - [x] OR-05 배포(스위치 off) — 12-10 `ece53ff3` ship ok, 게이트웨이 새 표·칸 생성·`delegation` 없음(=off), 런타임 `delegate_pauses` 생성, verify-b는 10-14부터 계속 실패하던 Laya 벤치 1건(fused routing accuracy) 외 통과
 - [~] OR-06 A단계 — 12-10 `app_kv delegation=admin`(관리자 = jazzlife 하나), jazzlife `/engines`에 `delegation_allowed:true` 확인, §13.3 시나리오 대기
+- [x] §18 하위 세션·장시간 보강 — 12-10 `ab46c193` 배포, 기존 데이터 정리 완료(§18.5)
 - [ ] OR-07 B단계 / OR-08 C단계
 
 ## 17. 재검증 결과 (2026-12-09, 구현 전)
@@ -381,3 +382,18 @@ LEDgo 채팅(`1ac694ee`)은 지휘자 턴 하나(run 4175)가 7시간 돌며 하
 ### 18.4 무영향 원칙 적용
 - 일반 채팅: 하위 세션 칸은 비어 있으면 지금과 같다(목록·삭제·보관 동작 동일). 18.2-2의 환경 변수·래퍼는 모든 채팅 턴에 들어가지만 래퍼는 기록 후 진짜 CLI를 그대로 실행하고, 기록이 없으면 동기화도 지금과 같다. 18.2-3과 L1은 기존 버그 수정이다.
 - 테스트: 동기화(하위 등록·project_path 보존·보조 턴 건너뜀), 연쇄 삭제·보관, 세션 목록 API(하위 제외·개수), 래퍼 기록 매칭, MCP 긴 호출 300초 초과, 하위 작업 진행 기반 중단, 앱 사이드바 펼침.
+
+### 18.5 구현 (2026-12-10, `ab46c193`)
+설계와 달라진 점·구현 세부:
+- **하위 세션 칸**: `sessions.parent_session_id` + 색인. 하위 세션은 메인 세션의 `project_path`를 쓰고 프로젝트 행이 없다. 동기화 upsert(`createSession`)는 하위 세션의 프로젝트·부모·이름을 덮어쓰지 않고, 디스크에서 발견된 행(`session_id = provider_session_id`)만 하위가 될 수 있다(앱이 만든 채팅은 하위로 끌려가지 않음). 목록은 "부모가 같은 목록에 있을 때만" 숨긴다 — 부모가 없거나 하위만 따로 복원된 경우엔 최상위로 보여 길을 잃지 않는다.
+- **연쇄**: 보관·복원은 부모와 함께(`setChildSessionsArchived`), 영구 삭제는 하위부터 같은 삭제 경로로(대화 파일·agy `clean` 포함). 프로젝트 쪽은 같은 `project_path`라 자동.
+- **하위 작업 = 하위 세션**: Claude는 미리 만든 `sessionId`로 저장(`persistSession`)·`resume`, Codex는 `thread.started`에서 등록·`resumeThread`(`threadSource:'subagent'`를 빼 동기화가 jsonl을 채움), Gemini는 `session/new`·`session/resume`. `delegate_task{sessionId}`로 이어 가며 20분 만료·요약 재전송·메모리 기록은 없어졌다(턴·재시작과 무관하게 이어짐). 결과·일시정지 보고에 `sessionId`가 실린다. Fable→Opus 재시도도 같은 대화를 잇는다.
+- **CLI 추적(18.2-2)**: `os.tmpdir()/aidev-cli-shims/{agy,codex,claude,opencode}` 래퍼가 `시각·메인세션·CLI·$PWD`를 `aidev-cli-launches.log`에 남기고 진짜 CLI를 `exec`. 엔진 자신(부모 PID = 런타임)은 기록하지 않는다 — Node `spawn`이 `env.PATH`로 명령을 찾아 런타임이 띄우는 엔진도 래퍼를 지나기 때문. 매칭: 같은 엔진·같은 폴더·실행 −5초~+10분, 가장 최근 실행. 기록은 256KB 넘으면 잘라낸다.
+- **S1**: 보조 턴 대화 id를 `hidden_provider_sessions`에 남겨 동기화가 영구히 건너뛴다.
+- **L2** 감시: 엔진 이벤트 30분 없음 → 중단, 4시간 절대 상한(지휘자 턴 수명과 무관). **L3** 60. **L5** 읽기 모드에서 쓰기·명령 도구가 거절된 채 답 없이 끝나면 거절 횟수와 `mode:"edit"` 안내로 실패. **L6** 하위 규칙 추가.
+- **L8**: 지휘자 턴 시작 때 `delegate_pauses{kind:'interrupted'}` 기록, 정상 종료 시 삭제(그 채팅이 계속 처리 중이거나 서비스가 닫히는 중이면 남김). 재시작한 프로세스가 시작 시각 이전의 행을 60초 뒤 첫 확인에서 `[재개] 배포로 중단됨 …`으로 이어 간다(한가할 때만, 2일 지나면 버림, 목록엔 안 보임).
+- **L1**: MCP의 긴 도구(`LONG_TOOLS`)는 `node:http(s)` 요청으로 — 응답 헤더 300초 제한 없음. 로컬 재현: `fetch`는 302초에 `UND_ERR_HEADERS_TIMEOUT`, 새 경로는 310초 응답 성공.
+- **앱**: 세션 목록 항목에 `childCount`, `GET /api/providers/sessions/:id/children`. 웹 사이드바(프로젝트·최근 대화)와 모바일 목록에 접힌 "하위 N" → 펼치면 하위 세션, 눌러 열기.
+- 로컬 검증: 서버 테스트 전체(원래 실패하던 Codex 런타임 14개 외 통과), vitest 128파일 756개, tsc(서버·앱), 앱 빌드, 게이트웨이 빌드 + `delegation-test.mjs` 전부 PASS.
+- **배포(12-10)**: ship ok(`ab46c193`), jazzlife 런타임 04:13 UTC 재시작 — `parent_session_id`·`idx_sessions_parent`·`hidden_provider_sessions` 생성 확인. 래퍼 폴더는 재시작 후 첫 채팅 턴에 만들어진다. verify는 10-14부터 실패하던 Laya 벤치 1건 외 통과.
+- **기존 데이터 정리(12-10, 승인됨)**: 본문 없는 Gemini 세션 7개 삭제 + `hidden_provider_sessions` 등록. `93443f24`(neon-review/full) → LEDgo 채팅 `1ac694ee`의 하위, `e2c7f5d3`(`/tmp/renewal08/v3/neon`) → 그 agy를 실행한 LEDgo 채팅 `e7c655e7`의 하위(둘 다 LEDgo 프로젝트로). 프로젝트 행 2개 제거(폴더는 그대로). 정리 후 동기화가 돈 뒤에도 7개·프로젝트 행이 돌아오지 않고, LEDgo 목록에 하위가 최상위로 나오지 않음을 확인. 12-06·12-07 세션은 그대로.
