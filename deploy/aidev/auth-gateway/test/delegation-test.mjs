@@ -103,6 +103,10 @@ res = await call('PATCH', `/api/aidev/runs/${conductorRun}/outcome`, { exit_code
 assert.equal(res.status, 200);
 res = await call('GET', '/api/aidev/session-settings/chat-o');
 assert.deepEqual(res.body.orchestration.roles.디자인, { engine: 'gemini', model: 'gemini-4-neon', effort: null }, 'stored with the chat');
+// the chat's last run comes with its settings: the router bar shows it after a reload
+assert.deepEqual([res.body.last_run.engine, res.body.last_run.model, res.body.last_run.effort], ['claude', 'best', 'xhigh']);
+assert.ok(res.body.last_run.agent && res.body.last_run.finished_at, JSON.stringify(res.body.last_run));
+assert.equal((await call('GET', '/api/aidev/session-settings/chat-none')).body.last_run, null, 'a chat with no run has none');
 // the chat's next command: no names → no role-assign turn; the conductor's model holds
 res = await call('POST', '/api/aidev/route', { text: '이제 회원가입 화면도', sessionId: 'chat-o', sessionEngine: 'claude' });
 assert.equal(roleAssignCalls, 1, 'no names → no turn');

@@ -22,13 +22,31 @@ async function load(allowed: boolean) {
 }
 
 describe('useChatOrchestration', () => {
-  it('an account the switch leaves out sees nothing and reads no chat settings', async () => {
+  it('an account the switch leaves out sees nothing: no toggle, and its settings (gated by the gateway) name no orchestration', async () => {
     const { useChatOrchestration, engines, settings } = await load(false);
+    settings.mockResolvedValue(settingsWith(false));
     const { result } = renderHook(() => useChatOrchestration('s1'));
     await waitFor(() => expect(engines).toHaveBeenCalled());
     await act(async () => { await Promise.resolve(); });
     expect(result.current).toMatchObject({ allowed: false, enabled: false });
-    expect(settings).not.toHaveBeenCalled();
+  });
+
+  it('a chat with an id is read from its settings without waiting for the switch (a slow /engines after a reload)', async () => {
+    const { useChatOrchestration, engines, settings } = await load(true);
+    engines.mockReturnValue(new Promise(() => undefined) as never);
+    settings.mockResolvedValue(settingsWith(true));
+    const { result } = renderHook(() => useChatOrchestration('s1'));
+    await waitFor(() => expect(result.current.enabled).toBe(true));
+    expect(result.current).toMatchObject({ allowed: false, locked: true });
+  });
+
+  it('a read cut off by an unmount does not leave the chat plain on the next mount', async () => {
+    const { useChatOrchestration, settings } = await load(true);
+    settings.mockReturnValueOnce(new Promise(() => undefined) as never).mockResolvedValue(settingsWith(true));
+    const first = renderHook(() => useChatOrchestration('s1'));
+    first.unmount();
+    const { result } = renderHook(() => useChatOrchestration('s1'));
+    await waitFor(() => expect(result.current.enabled).toBe(true));
   });
 
   it('a new chat starts off and may turn it on; a chat with an id cannot change it', async () => {

@@ -302,6 +302,11 @@ export function createAidevApi(deps: AidevDeps) {
   }
 
   /** `{orchestration}` for an orchestration chat the switch still allows, else nothing (the response stays as it was). */
+  /** A chat's last run as the router bar shows it before this page routes the chat (a reload, another device). */
+  function lastRunView(uid: number, sid: string) {
+    const run = store.lastRunForSession(uid, sid);
+    return run ? { agent: run.agent_name, engine: run.engine, model: run.model, effort: run.effort, started_at: run.started_at, finished_at: run.finished_at } : null;
+  }
   function orchestrationView(uid: number, sid: string) {
     const data = delegationAllowed(store, uid) ? sessionOrchestration(store, uid, sid) : null;
     return data ? { orchestration: { conductor: data.conductor, roles: data.roles } } : {};
@@ -679,7 +684,7 @@ export function createAidevApi(deps: AidevDeps) {
       const sessMatch = rest.match(/^\/session-settings\/([A-Za-z0-9._:-]{1,200})$/);
       if (sessMatch) {
         const sid = sessMatch[1];
-        if (m === 'GET') { const info = store.effectiveEffortCap(uid, sid); const floor = store.effectiveModelFloor(uid, sid); return json(res, 200, { effort_cap: info.chat, default: info.account, effective: info.cap, model_floor: floor.chat, model_floor_default: floor.account, model_floor_effective: floor.floor, pinned_engine: store.sessionPinnedEngine(uid, sid), target_id: store.sessionTarget(uid, sid), ...orchestrationView(uid, sid) }), true; }
+        if (m === 'GET') { const info = store.effectiveEffortCap(uid, sid); const floor = store.effectiveModelFloor(uid, sid); return json(res, 200, { effort_cap: info.chat, default: info.account, effective: info.cap, model_floor: floor.chat, model_floor_default: floor.account, model_floor_effective: floor.floor, pinned_engine: store.sessionPinnedEngine(uid, sid), target_id: store.sessionTarget(uid, sid), last_run: lastRunView(uid, sid), ...orchestrationView(uid, sid) }), true; }
         if (m === 'PUT' || m === 'DELETE') {
           const b = m === 'PUT' ? await readJson(req) : {};
           try {

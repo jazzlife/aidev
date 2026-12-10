@@ -291,7 +291,11 @@ export type SessionEffortCap = { effort_cap: Partial<Record<Engine, string>> | n
   /** the engine this chat is pinned to by hand, or null */
   pinned_engine?: Engine | null;
   /** present only for an orchestration chat (GET only) */
-  orchestration?: { conductor: OrchestrationSpec | null; roles: Record<string, OrchestrationSpec> } };
+  orchestration?: { conductor: OrchestrationSpec | null; roles: Record<string, OrchestrationSpec> };
+  /** the chat's latest run (an orchestration chat's: its conductor's), null before its first (GET only) */
+  last_run?: SessionLastRun | null };
+/** A chat's latest run as the gateway recorded it: the router bar shows it until this page routes the chat itself. */
+export type SessionLastRun = { agent: string | null; engine: string | null; model: string | null; effort: string | null; started_at: number; finished_at: number | null };
 /** PUT/DELETE /session-settings/:id/model-floor */
 export type SessionModelFloor = { model_floor: Partial<Record<Engine, string>> | null; default: Partial<Record<Engine, string>>; effective: Partial<Record<Engine, string>> };
 

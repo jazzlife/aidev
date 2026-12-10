@@ -57,6 +57,8 @@ export { useChatModelFloor } from '@/modules/aidev-router/hooks/useChatModelFloo
 // Orchestration (ORCHESTRATION-PLAN §4.0, §7.3): the new-chat toggle (workbench router bar + mobile router chip) and an
 // orchestration chat's paused turns (both apps; the card is the workbench's, the mobile app draws its own).
 export { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrchestration';
+// A chat's latest run (router bar + mobile router chip): its engine and model after a reload, before this page routes it.
+export { useChatLastRun } from '@/modules/aidev-router/hooks/useChatLastRun';
 export { useDelegatePauses } from '@/modules/aidev-router/hooks/useDelegatePauses';
 export { DelegatePauseCard } from '@/modules/aidev-router/DelegatePauseCard';
 // Independent verification of a finished run (worker ≠ verifier): the verdict card, both apps.

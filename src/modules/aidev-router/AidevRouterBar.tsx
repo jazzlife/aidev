@@ -9,6 +9,7 @@ import { EFFORT_LABEL } from '@/modules/aidev-router/hooks/useEffortCap';
 import { useChatEffortCap } from '@/modules/aidev-router/hooks/useChatEffortCap';
 import { useChatModelFloor } from '@/modules/aidev-router/hooks/useChatModelFloor';
 import { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrchestration';
+import { useChatLastRun } from '@/modules/aidev-router/hooks/useChatLastRun';
 import { MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
 import { ClaudeLoginDialog } from '@/modules/aidev-router/ClaudeLoginPanel';
 import { useTargetChoice } from '@/modules/aidev-router/hooks/useTargetChoice';
@@ -53,6 +54,8 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
   // this chat's own last route: another chat's agent, engine and scope never show here
   const chatRoute = chatRouteOf(state, sessionId);
   const last = chatRoute?.route ?? null;
+  // what the chat ran on last, as the gateway recorded it: shown while this page has not routed the chat (after a reload)
+  const lastRun = useChatLastRun(sessionId);
   useEffect(() => { aidevApi.engines().then(setEngines).catch(() => setEngines(null)); }, [last?.decision_id]);
   useEffect(() => {
     if (!open) return undefined;
@@ -74,7 +77,7 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
 
   // Orchestration leads the bar: a new chat's switch (decided before its first command), or an orchestration chat's badge.
   const showOrchestrationSwitch = orchestration.allowed && state.mode !== 'off' && !orchestration.locked;
-  const showOrchestrationBadge = orchestration.allowed && orchestration.locked && orchestration.enabled;
+  const showOrchestrationBadge = orchestration.locked && orchestration.enabled;
   // what the next command will do, until this chat has a route of its own
   const idleHint = state.busy ? '판정 중…' : orchestration.enabled ? '명령을 보내면 지휘자가 전문 에이전트에게 나눠 맡깁니다' : '명령을 보내면 전문 agent·엔진·모델을 고릅니다';
 
@@ -97,7 +100,13 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
       ) : null}
       {showOrchestrationSwitch || showOrchestrationBadge ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
       <Sparkles size={13} className={`shrink-0 ${state.busy ? 'animate-pulse text-primary' : 'text-primary/80'}`} />
-      {state.mode === 'off' ? <span className="text-muted-foreground">라우팅 꺼짐</span> : !last ? <span className="whitespace-nowrap text-muted-foreground" data-testid="router-idle-hint">{idleHint}</span> : (
+      {state.mode === 'off' ? <span className="text-muted-foreground">라우팅 꺼짐</span> : !last && lastRun && !state.busy ? (
+        <span className={chip} data-testid="router-last-run" title={`이 채팅의 마지막 실행 · ${new Date(lastRun.started_at).toLocaleString()}${lastRun.finished_at ? '' : ' · 실행 중'} — 다음 명령을 보내면 다시 고릅니다`}>
+          <span>마지막 실행</span>
+          {lastRun.agent ? <span className="font-medium text-foreground">{lastRun.agent}</span> : null}
+          <span className="text-foreground">{engineName(lastRun.engine as Engine | null)}{lastRun.model ? ` · ${lastRun.model}${lastRun.effort ? `/${lastRun.effort}` : ''}` : ''}</span>
+        </span>
+      ) : !last ? <span className="whitespace-nowrap text-muted-foreground" data-testid="router-idle-hint">{idleHint}</span> : (
         <>
           <span className={chip} title={`깊이 ${last.scope.depth_raw.toFixed(2)} · 작업 ${last.scope.task_kind} (${Math.round(last.scope.task_kind_probability * 100)}%) · 위험 ${last.scope.risk.toFixed(1)}`}>
             D{last.scope.depth} {DEPTH_LABEL[last.scope.depth]} · {last.scope.task_kind} · 위험 {last.scope.risk.toFixed(0)}

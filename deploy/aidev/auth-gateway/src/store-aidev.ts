@@ -124,6 +124,8 @@ export function migrateAidev(db: Database.Database) {
       cost_tokens INTEGER, escalated_from_run INTEGER, outcome TEXT);
     CREATE INDEX IF NOT EXISTS runs_user ON runs(user_id, started_at);
     CREATE INDEX IF NOT EXISTS runs_agent ON runs(agent_id, outcome);
+    -- a chat's runs: every route of a chat reads its last one (lastRunForSession)
+    CREATE INDEX IF NOT EXISTS runs_session ON runs(user_id, session_id);
     CREATE TABLE IF NOT EXISTS agent_examples (
       id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
       text TEXT NOT NULL, lang TEXT, source TEXT NOT NULL DEFAULT 'seed', task_kind TEXT, created_at INTEGER NOT NULL);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Monitor, Sparkles, Star, Workflow } from 'lucide-react';
 
-import { chatRouteOf, useRoutingState, routingStore, aidevApi, claudeAuth, policyNote, useChatOrchestration, useClaudeAuth, useTargetChoice } from '@/modules/aidev-router';
+import { chatRouteOf, useRoutingState, routingStore, aidevApi, claudeAuth, policyNote, useChatLastRun, useChatOrchestration, useClaudeAuth, useTargetChoice } from '@/modules/aidev-router';
 import { AIDEV_ENGINES, ENGINE_LABELS } from '@/shared/constants';
 import { ClaudeLoginSheet } from '@m/components/ClaudeLoginSheet';
 import { BottomSheet } from '@m/components/BottomSheet';
@@ -25,11 +25,14 @@ export function RouterChip({ sessionId = null }: { sessionId?: string | null }) 
   // orchestration: a new chat's toggle, or an orchestration chat's badge — read here (always mounted, unlike the sheet) so
   // the chat screen knows an orchestration chat from its settings too
   const orchestration = useChatOrchestration(sessionId);
+  // what the chat ran on last (gateway record): the chip's label until this page routes the chat (after a reload)
+  const lastRun = useChatLastRun(sessionId);
   // expired (from a route or the runtime) or due within 30 days: a tappable login notice above the chip
   const needsLogin = (last?.plan.engine_error && last.plan.engine === 'claude') || auth.expired;
   const loginNotice = needsLogin ? 'Claude 로그인 만료 · 다시 로그인' : auth.renewSoon ? `Claude 로그인 D-${auth.daysLeft} · 갱신` : null;
   if (state.mode === 'off') return <ClaudeLoginSheet />;
-  const label = state.busy ? '판정 중…' : last ? `${last.agent.name} · ${last.plan.engine ?? '-'} ${last.plan.model ?? ''} · D${last.scope.depth}${last.plan.target ? ` · ⇢ ${last.plan.target.name}` : ''}` : '자동 라우팅';
+  const label = state.busy ? '판정 중…' : last ? `${last.agent.name} · ${last.plan.engine ?? '-'} ${last.plan.model ?? ''} · D${last.scope.depth}${last.plan.target ? ` · ⇢ ${last.plan.target.name}` : ''}`
+    : lastRun ? `${lastRun.agent ? `${lastRun.agent} · ` : ''}${lastRun.engine ?? '-'} ${lastRun.model ?? ''}`.trim() : '자동 라우팅';
   return (
     <>
       <ClaudeLoginSheet />

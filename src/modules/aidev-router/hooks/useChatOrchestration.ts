@@ -17,7 +17,7 @@ const readAllowed = () => (allowedRead ??= aidevApi.engines().then((engines) => 
  */
 export function useChatOrchestration(sessionId: string | null) {
   const { chatOrchestration } = useRoutingState();
-  // whether the account may start orchestration chats (engines `delegation_allowed`): nothing shows or is read without it
+  // whether the account may start orchestration chats (engines `delegation_allowed`): a new chat's toggle shows only with it
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -25,11 +25,13 @@ export function useChatOrchestration(sessionId: string | null) {
     return () => { alive = false; };
   }, []);
 
+  // A chat with an id is read from its settings without waiting for the switch: the gateway answers `orchestration` only
+  // while the switch allows it, and /engines takes seconds (2026-12-11: the badge came 4-6 s after a reload, never when that
+  // read failed). Read again on every mount: a read cut off by an unmount must not leave the chat looking plain.
   useEffect(() => {
-    if (!sessionId || !allowed) return undefined;
+    if (!sessionId) return undefined;
     const current = routingStore.get().chatOrchestration;
-    // already known here: confirmed, or being read as a plain chat
-    if (current.sessionId === sessionId && (current.confirmed || !current.enabled)) return undefined;
+    if (current.sessionId === sessionId && current.confirmed) return undefined;
     // the new chat's own flag carried to its id (adoptSession) stays on until the gateway confirms it; any other chat
     // starts as plain until its settings say otherwise
     if (current.sessionId !== sessionId) routingStore.patch({ chatOrchestration: { sessionId, enabled: false, decisionId: null, confirmed: false } });
@@ -40,9 +42,10 @@ export function useChatOrchestration(sessionId: string | null) {
       routingStore.patch({ chatOrchestration: { ...now, enabled: true, confirmed: true } });
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [sessionId, allowed]);
+  }, [sessionId]);
 
-  const enabled = allowed && chatOrchestration.sessionId === sessionId && chatOrchestration.enabled;
+  // a new chat's choice needs the switch; a chat with an id is what its settings said
+  const enabled = (sessionId !== null || allowed) && chatOrchestration.sessionId === sessionId && chatOrchestration.enabled;
   // a chat with an id, or a new chat whose first command was already routed as an orchestration turn (its decision is
   // kept for adoptSession): switching it off now would show a plain chat for one the gateway runs as orchestration
   const locked = sessionId !== null || (chatOrchestration.sessionId === null && chatOrchestration.decisionId !== null);
