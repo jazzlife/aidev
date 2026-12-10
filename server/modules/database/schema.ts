@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS delegate_pauses (
     user_id INTEGER,
     session_id TEXT NOT NULL,
     parent_run_id INTEGER,
-    -- subtask | conductor
+    -- subtask | conductor (a usage limit) | interrupted (a running conductor turn; resumed after a restart cut it)
     kind TEXT NOT NULL,
     role TEXT,
     engine TEXT NOT NULL,
@@ -172,6 +172,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- normally. Informational only: a fork is a fully independent provider
     -- session, and deleting the source does not affect it.
     forked_from_session_id TEXT,
+    -- The chat this conversation was started from (an orchestration sub-task, an
+    -- engine CLI an agent ran from a chat turn), NULL for a top-level chat. A child
+    -- keeps its parent's project_path and is listed, archived and deleted with it.
+    parent_session_id TEXT,
     isArchived BOOLEAN DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -280,6 +284,21 @@ CREATE TABLE IF NOT EXISTS superseded_provider_sessions (
 );
 `;
 
+/**
+ * Provider conversations of the platform's own side turns (verification, lesson
+ * curation, agent design, knowledge checks). They are never one of the user's
+ * chats: the session synchronizers skip every id recorded here, whether or not
+ * the provider's own cleanup of the conversation succeeded.
+ */
+export const HIDDEN_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS hidden_provider_sessions (
+    provider_session_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (provider_session_id, provider)
+);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -333,4 +352,6 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${HIDDEN_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
 `;

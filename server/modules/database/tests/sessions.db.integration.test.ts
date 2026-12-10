@@ -177,3 +177,85 @@ test('recent sessions are globally ordered, paginated, and limited to visible co
     );
   });
 });
+
+test('a child session lives in its parent\'s project: the synchronizer never moves it nor makes a project for its folder', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('chat-1', 'claude', '/workspace/main', 'Main chat');
+    // an engine CLI an agent of chat-1 ran in a folder it made
+    sessionsDb.createSession('agy-1', 'gemini', '/workspace/assets/review', 'agy prompt', undefined, undefined, null, 'chat-1');
+    let child = sessionsDb.getSessionById('agy-1');
+    assert.equal(child?.parent_session_id, 'chat-1');
+    assert.equal(child?.project_path, '/workspace/main');
+    assert.equal(projectsDb.getProjectPath('/workspace/assets/review'), null, 'no project for the agent\'s folder');
+
+    // a later scan of the same conversation: still the child, still in the main project, its name kept
+    sessionsDb.createSession('agy-1', 'gemini', '/workspace/assets/review', 'renamed by the indexer');
+    child = sessionsDb.getSessionById('agy-1');
+    assert.equal(child?.parent_session_id, 'chat-1');
+    assert.equal(child?.project_path, '/workspace/main');
+    assert.equal(child?.custom_name, 'agy prompt');
+
+    // an app-created chat never becomes anyone's child
+    sessionsDb.assignProviderSessionId('chat-1', 'claude-native-1');
+    sessionsDb.createSession('claude-native-1', 'claude', '/workspace/main', 'x', undefined, undefined, null, 'agy-1');
+    assert.equal(sessionsDb.getSessionById('chat-1')?.parent_session_id, null);
+  });
+});
+
+test('a sub-task\'s child row is upserted over a row the synchronizer made first', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('chat-1', 'claude', '/workspace/main', 'Main chat');
+    sessionsDb.createSession('sub-1', 'codex', '/workspace/main', '## the whole delegated prompt …');
+    sessionsDb.upsertChildSession({ sessionId: 'sub-1', provider: 'codex', parentSessionId: 'chat-1', customName: '코드작업 · 구현', model: 'gpt-5', effort: 'high' });
+    const child = sessionsDb.getSessionById('sub-1');
+    assert.equal(child?.parent_session_id, 'chat-1');
+    assert.equal(child?.custom_name, '코드작업 · 구현');
+    assert.equal(child?.model, 'gpt-5');
+    // continuing it later keeps a name the user gave it
+    sessionsDb.updateSessionCustomName('sub-1', 'my name');
+    sessionsDb.upsertChildSession({ sessionId: 'sub-1', provider: 'codex', parentSessionId: 'chat-1', customName: '코드작업 · 다음', model: null, effort: null });
+    assert.equal(sessionsDb.getSessionById('sub-1')?.custom_name, 'my name');
+    assert.equal(sessionsDb.getSessionById('sub-1')?.model, 'gpt-5');
+  });
+});
+
+test('a platform side turn\'s conversation is never indexed', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.hideProviderSession('side-1', 'gemini');
+    sessionsDb.createSession('side-1', 'gemini', '/workspace/main', 'verify');
+    assert.equal(sessionsDb.getSessionById('side-1'), null);
+    assert.equal(projectsDb.getProjectPath('/workspace/main'), null);
+    assert.equal(sessionsDb.isProviderSessionHidden('side-1', 'claude'), false, 'per provider');
+  });
+});
+
+test('lists show children under their chat: hidden at the top, counted on the parent, archived and restored with it', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('chat-1', 'claude', '/workspace/main', 'Main chat');
+    sessionsDb.createAppSession('chat-2', 'claude', '/workspace/main', 'Other chat');
+    sessionsDb.upsertChildSession({ sessionId: 'sub-1', provider: 'claude', parentSessionId: 'chat-1', customName: 'a', model: null, effort: null });
+    sessionsDb.upsertChildSession({ sessionId: 'sub-2', provider: 'gemini', parentSessionId: 'chat-1', customName: 'b', model: null, effort: null });
+
+    const top = () => sessionsDb.getSessionsByProjectPathPage('/workspace/main', 20, 0).map((row) => row.session_id).sort();
+    assert.deepEqual(top(), ['chat-1', 'chat-2']);
+    assert.equal(sessionsDb.countSessionsByProjectPath('/workspace/main'), 2);
+    assert.equal(sessionsDb.getRecentSessionsPage(20, 0).total, 2);
+    assert.deepEqual([...sessionsDb.countChildSessions(['chat-1', 'chat-2']).entries()], [['chat-1', 2]]);
+    assert.deepEqual(sessionsDb.getChildSessions('chat-1').map((row) => row.session_id).sort(), ['sub-1', 'sub-2']);
+
+    sessionsDb.updateSessionIsArchived('chat-1', true);
+    sessionsDb.setChildSessionsArchived('chat-1', true);
+    assert.deepEqual(top(), ['chat-2']);
+    assert.deepEqual(sessionsDb.getArchivedSessions().map((row) => row.session_id), ['chat-1'], 'the archive lists the parent only');
+    assert.equal(sessionsDb.getChildSessions('chat-1').length, 0);
+    assert.equal(sessionsDb.getChildSessions('chat-1', true).length, 2);
+
+    sessionsDb.updateSessionIsArchived('chat-1', false);
+    sessionsDb.setChildSessionsArchived('chat-1', false);
+    assert.deepEqual(top(), ['chat-1', 'chat-2']);
+
+    // a child whose parent is gone is reachable at the top again
+    sessionsDb.deleteSessionById('chat-1');
+    assert.deepEqual(top(), ['chat-2', 'sub-1', 'sub-2']);
+  });
+});

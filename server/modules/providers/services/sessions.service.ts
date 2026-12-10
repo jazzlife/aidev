@@ -39,7 +39,20 @@ type ArchivedSessionListItem = {
 type RecentSessionListItem = Pick<
   ArchivedSessionListItem,
   'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity'
->;
+> & {
+  /** Active sub-conversations listed under this chat (0 for an ordinary chat). */
+  childCount: number;
+};
+
+/** One sub-conversation of a chat, as the sidebar lists it under its parent. */
+type ChildSessionListItem = {
+  id: string;
+  provider: LLMProvider;
+  summary: string;
+  model: string | null;
+  lastActivity: string;
+  childCount: number;
+};
 
 type RecentSessionsPage = {
   conversations: RecentSessionListItem[];
@@ -56,6 +69,8 @@ type SessionDetails = {
   updatedAt: string | null;
   lastActivity: string | null;
   isArchived: boolean;
+  /** The chat this one is a sub-conversation of; null for a top-level chat. */
+  parentSessionId: string | null;
   project: {
     projectId: string;
     path: string;
@@ -174,6 +189,7 @@ export const sessionsService = {
    */
   listRecentSessions(limit: number, offset: number): RecentSessionsPage {
     const page = sessionsDb.getRecentSessionsPage(limit, offset);
+    const childCounts = sessionsDb.countChildSessions(page.sessions.map((session) => session.session_id));
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
@@ -193,6 +209,7 @@ export const sessionsService = {
         projectDisplayName: resolveProjectDisplayName(projectPath, project?.custom_project_name),
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: session.updated_at ?? session.created_at ?? null,
+        childCount: childCounts.get(session.session_id) ?? 0,
       };
     });
 
@@ -549,6 +566,7 @@ export const sessionsService = {
       updatedAt: session.updated_at ?? null,
       lastActivity: session.updated_at ?? session.created_at ?? null,
       isArchived: Boolean(session.isArchived),
+      parentSessionId: session.parent_session_id ?? null,
       project: project && projectPath
         ? {
             projectId: project.project_id,
@@ -560,6 +578,23 @@ export const sessionsService = {
           }
         : null,
     };
+  },
+
+  /**
+   * The active sub-conversations of one chat (orchestration sub-tasks, engine CLIs an agent ran from its turns),
+   * newest first, for the sidebar's "하위 N" list under the chat.
+   */
+  listChildSessions(sessionId: string): ChildSessionListItem[] {
+    const children = sessionsDb.getChildSessions(sessionId);
+    const grandchildCounts = sessionsDb.countChildSessions(children.map((child) => child.session_id));
+    return children.map((child) => ({
+      id: child.session_id,
+      provider: child.provider as LLMProvider,
+      summary: child.custom_name?.trim() || '',
+      model: child.model ?? null,
+      lastActivity: child.updated_at ?? child.created_at ?? new Date().toISOString(),
+      childCount: grandchildCounts.get(child.session_id) ?? 0,
+    }));
   },
 
   /**
@@ -618,13 +653,20 @@ export const sessionsService = {
       });
     }
 
+    // A chat's sub-conversations go with it, whichever way it goes.
+    const children = sessionsDb.getChildSessions(sessionId, true);
     if (!options.force) {
       sessionsDb.updateSessionIsArchived(sessionId, true);
+      sessionsDb.setChildSessionsArchived(sessionId, true);
       return {
         sessionId,
         action: 'archived',
         deletedFromDisk: false,
       };
+    }
+
+    for (const child of children) {
+      await sessionsService.deleteOrArchiveSessionById(child.session_id, options).catch(() => undefined);
     }
 
     let removedFromDisk = false;
@@ -680,6 +722,7 @@ export const sessionsService = {
     }
 
     sessionsDb.updateSessionIsArchived(sessionId, false);
+    sessionsDb.setChildSessionsArchived(sessionId, false);
     return { sessionId, isArchived: false };
   },
 

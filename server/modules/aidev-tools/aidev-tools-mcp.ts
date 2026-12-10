@@ -3,6 +3,9 @@
 // eslint-disable-next-line boundaries/no-unknown
 import '../../load-env.js';
 
+import http from 'node:http';
+import https from 'node:https';
+
 /**
  * aidev-tools MCP server (stdio). Spawned by the Claude Agent SDK / Codex CLI inside a
  * platform runtime; forwards every tool call to the runtime's local HTTP endpoint
@@ -65,19 +68,52 @@ const turnContext = {
 const LONG_TOOLS = new Set(['delegate_task', 'delegate_result', 'platform_ship_status', 'opencode_task', 'remote_agent', 'remote_agent_result', 'remote_exec', 'remote_logs', 'remote_sync', 'remote_pull', 'remote_debug_start', 'remote_debug_step', 'remote_console_start', 'remote_console_send', 'remote_console_read']);
 const LONG_TIMEOUT_MS = 45 * 60_000;
 
+/**
+ * POSTs one long tool call over node:http. `fetch` (undici) gives up waiting for response headers after 300 s — a tool
+ * that answers only when it is done (delegate_result waitSec 600, remote_exec waitSec 1800) failed with "fetch failed"
+ * at exactly five minutes (ORCHESTRATION-PLAN §18.3 L1). node:http has no such limit; the socket's idle timeout is the
+ * tool's own ceiling.
+ */
+function postJsonWithoutHeaderLimit(url: string, body: string, headers: Record<string, string>, timeoutMs: number): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const request = (target.protocol === 'https:' ? https : http).request(target, { method: 'POST', headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) } }, (response) => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk: string) => { text += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, text }));
+      response.on('error', reject);
+    });
+    request.setTimeout(timeoutMs, () => request.destroy(new Error(`aidev-tools request timed out after ${Math.round(timeoutMs / 1000)} s`)));
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
 async function callApi(toolName: string, input: Record<string, unknown>) {
   if (!apiToken) {
     throw new Error('CLOUDCLI_AIDEV_TOOLS_MCP_TOKEN is not configured.');
   }
-  const response = await fetch(`${apiUrl}/tools/${encodeURIComponent(toolName)}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...input, _turn: turnContext }),
-    signal: AbortSignal.timeout(LONG_TOOLS.has(toolName) ? LONG_TIMEOUT_MS : API_TIMEOUT_MS),
-  });
-  const data = await response.json() as { success?: boolean; data?: unknown; error?: string };
-  if (!response.ok || data.success === false) {
-    throw new Error(data.error || `aidev-tools request failed (${response.status})`);
+  const url = `${apiUrl}/tools/${encodeURIComponent(toolName)}`;
+  const headers = { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' };
+  const body = JSON.stringify({ ...input, _turn: turnContext });
+  let status: number;
+  let text: string;
+  if (LONG_TOOLS.has(toolName)) {
+    ({ status, text } = await postJsonWithoutHeaderLimit(url, body, headers, LONG_TIMEOUT_MS));
+  } else {
+    const response = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    status = response.status;
+    text = await response.text();
+  }
+  let data: { success?: boolean; data?: unknown; error?: string };
+  try {
+    data = JSON.parse(text) as typeof data;
+  } catch {
+    throw new Error(`aidev-tools request failed (${status}): ${text.slice(0, 200)}`);
+  }
+  if (status < 200 || status >= 300 || data.success === false) {
+    throw new Error(data.error || `aidev-tools request failed (${status})`);
   }
   return data.data;
 }

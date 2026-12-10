@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, ArrowLeft, MoreHorizontal, Plus, Search, Sparkles } from 'lucide-react';
 
 import { api } from '@/modules/chat-core';
@@ -15,7 +15,8 @@ import { useRunningSessions } from '@m/lib/runningSessions';
 // the search loads when 🔍 is first tapped: the conversation list is the first screen (main chunk)
 const ConversationSearch = lazy(() => import('@m/components/ConversationSearch').then((m) => ({ default: m.ConversationSearch })));
 
-type Conversation = { sessionId: string; provider?: string; projectId?: string | null; projectDisplayName?: string; sessionTitle?: string; lastActivity?: string | null };
+type Conversation = { sessionId: string; provider?: string; projectId?: string | null; projectDisplayName?: string; sessionTitle?: string; lastActivity?: string | null; /** sub-conversations listed under it (§18.2) */ childCount?: number };
+type ChildConversation = { id: string; provider: string; summary: string; model: string | null; lastActivity: string };
 type View = 'active' | 'hidden';
 type Toast = { text: string; undo?: () => void };
 /** How often the open list re-reads which conversations have news (a read elsewhere clears them). */
@@ -44,6 +45,45 @@ function ConversationRow({ item, unread, running, onOpen, onActions }: { item: C
         </div>
       </button>
       <button type="button" aria-label="대화 메뉴" onClick={onActions} className="m-touch shrink-0 flex items-center justify-center px-2 text-muted active:bg-elevated"><MoreHorizontal size={18} /></button>
+    </li>
+  );
+}
+
+/**
+ * A chat's sub-conversations (orchestration sub-tasks, engine CLIs its agent ran — ORCHESTRATION-PLAN §18.2) under its
+ * row: "하위 N" opens the list, a tap opens one like any conversation.
+ */
+function ChildConversations({ sessionId, count, onOpen }: { sessionId: string; count: number; onOpen: (id: string) => void }) {
+  // the user opened the list (closed by default: a long orchestration run has many)
+  const [open, setOpen] = useState(false);
+  // read when the list opens — the list payload carries only the count; null while loading
+  const [children, setChildren] = useState<ChildConversation[] | null>(null);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (!next) return;
+    api.childSessions(sessionId)
+      .then((response) => response.json() as Promise<{ data?: { sessions?: ChildConversation[] } }>)
+      .then((payload) => setChildren(payload.data?.sessions ?? []))
+      .catch(() => setChildren((current) => current ?? []));
+  };
+  return (
+    <li className="border-b border-line" data-testid="child-conversations">
+      <button type="button" aria-expanded={open} onClick={toggle} className="w-full text-left pl-8 pr-4 py-2 text-[12px] text-muted active:bg-elevated">{open ? '▾' : '▸'} 하위 {count}</button>
+      {open ? (
+        children === null ? <div className="pl-10 pb-2 text-[12px] text-muted">불러오는 중…</div> : (
+          <ul>
+            {children.map((child) => (
+              <li key={child.id}>
+                <button type="button" onClick={() => onOpen(child.id)} className="w-full text-left pl-10 pr-4 py-2 active:bg-elevated">
+                  <div className="truncate text-[14px]">{child.summary || '(제목 없음)'}</div>
+                  <div className="text-[11px] text-muted truncate"><span className="uppercase tracking-wide">{child.provider}</span>{child.model ? ` · ${child.model}` : ''} · {relativeTime(child.lastActivity)}</div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : null}
     </li>
   );
 }
@@ -144,7 +184,10 @@ export function SessionsScreen() {
         {items && items.length > 0 && !hidden ? <div className="px-4 pt-2 pb-1 text-[11px] text-muted">길게 누르면 이름 변경·분기·숨기기·삭제</div> : null}
         <ul>
           {items?.map((item) => (
-            <ConversationRow key={item.sessionId} item={item} unread={hidden ? undefined : unread.get(item.sessionId)} running={!hidden && running.ids.has(item.sessionId)} onOpen={() => navigate(`/session/${encodeURIComponent(item.sessionId)}`)} onActions={() => setTarget(item)} />
+            <Fragment key={item.sessionId}>
+              <ConversationRow item={item} unread={hidden ? undefined : unread.get(item.sessionId)} running={!hidden && running.ids.has(item.sessionId)} onOpen={() => navigate(`/session/${encodeURIComponent(item.sessionId)}`)} onActions={() => setTarget(item)} />
+              {!hidden && item.childCount ? <ChildConversations sessionId={item.sessionId} count={item.childCount} onOpen={(id) => navigate(`/session/${encodeURIComponent(id)}`)} /> : null}
+            </Fragment>
           ))}
         </ul>
       </main>

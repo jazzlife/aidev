@@ -12,6 +12,9 @@ import type { DelegatePauseRow } from '@/modules/database/index.js';
  * busy chat is tried again at the next check) that the gateway routes as the chat's own conductor (`/route {resume}`).
  * Used by delegate-task.service (sub-task pauses), server/index.ts (conductor pauses, start-up, shutdown) and the
  * aidev-tools routes (the apps' pause card).
+ *
+ * A running conductor turn is recorded too (`interrupted`, §18.3 L8) and removed when the turn settles: a row left from
+ * before this process started is a turn a restart (a deploy) cut, and the chat is resumed the same way.
  */
 
 type ResumeTurn = (input: { sessionId: string; userId: string | number | null; content: string; options: Record<string, unknown> }) => Promise<{ started: boolean; error: string | null }>;
@@ -36,11 +39,19 @@ export type DelegatePauseRequest = {
 const CHECK_MS = 5 * 60_000;
 /** A weekly window plus a day: a pause that never lifts by then is dropped (and the user told). */
 const PAUSE_TTL_MS = 8 * 24 * 3600_000;
+/** A running conductor turn's record: a turn cut by a restart is resumed within this long, or not at all. */
+const INTERRUPTED_TTL_MS = 2 * 24 * 3600_000;
+/** Rows of kind `interrupted` written since then belong to turns this process is running. */
+const PROCESS_STARTED_AT = Date.now();
+/** The first check after a start that found turns cut by the restart (the server settles first). */
+const INTERRUPTED_FIRST_CHECK_MS = 60_000;
 const ENGINE_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
 let deps: Deps | null = null;
 let timer: NodeJS.Timeout | null = null;
 let checking = false;
+/** Shutting down: a conductor turn ending now ends because of the shutdown, and keeps its `interrupted` record. */
+let closing = false;
 
 const label = (row: { role: string | null; engine: string; model: string | null }) => `${row.role ? `'${row.role}'(` : ''}${ENGINE_LABEL[row.engine] ?? row.engine}${row.model ? ` ${row.model}` : ''}${row.role ? ')' : ''}`;
 const clipText = (text: string | null, max: number) => (text && text.length > max ? `${text.slice(0, max)}…` : text ?? '');
@@ -74,14 +85,20 @@ export function pauseLifted(row: Pick<DelegatePauseRow, 'blocked_until' | 'limit
   return (limits[row.engine]?.blockedUntil ?? null) === null;
 }
 
-/** Pure part (exported for tests): the message that resumes a chat's lifted pauses. */
+/** Pure part (exported for tests): the message that resumes a chat's lifted pauses (and a conductor turn a restart cut). */
 export function resumeMessage(rows: DelegatePauseRow[]): string {
   const conductor = rows.find((row) => row.kind === 'conductor');
+  const interrupted = rows.find((row) => row.kind === 'interrupted');
   const subtasks = rows.filter((row) => row.kind === 'subtask');
-  const lines = ['[재개] 사용량 한도가 풀려 멈췄던 작업을 이어서 진행하세요.'];
+  const lines = conductor || subtasks.length || !interrupted
+    ? ['[재개] 사용량 한도가 풀려 멈췄던 작업을 이어서 진행하세요.']
+    : ['[재개] 배포로 중단됨 — 서버가 다시 시작되며 끊긴 지휘자 턴을 이어서 진행하세요. 진행 중이던 하위 작업도 멈췄으니 결과를 파일로 확인하고, 필요하면 받은 sessionId로 그 하위 대화를 이어 맡기세요.'];
+  if (interrupted && !conductor) {
+    lines.push(`${subtasks.length ? '그사이 배포로 서버가 다시 시작되어 지휘자 턴도 끊겼습니다. ' : ''}끊긴 턴의 명령: ${clipText(interrupted.task, 2000) || '(알 수 없음)'}`);
+  }
   if (conductor) lines.push(`지휘자 턴이 ${label(conductor)} 한도로 멈췄습니다. 그 턴의 명령: ${clipText(conductor.task, 2000) || '(알 수 없음)'}`);
   if (subtasks.length) {
-    lines.push('한도로 멈췄던 하위 작업 — 같은 역할로 다시 맡기세요(새 하위 대화이므로 아래 내용을 담아 맡긴다):');
+    lines.push('한도로 멈췄던 하위 작업 — 같은 역할로 다시 맡기세요(sessionId가 적혀 있으면 그 하위 대화를 이어 가고, 없으면 아래 내용을 담아 새로 맡긴다):');
     for (const row of subtasks) {
       lines.push(`- ${label(row)} 작업: ${clipText(row.task, 2000)}${row.last_report ? `\n  마지막 보고: ${clipText(row.last_report, 1500)}` : ''}`);
     }
@@ -102,7 +119,7 @@ type ResumeRoute = {
 async function resumeSession(sessionId: string, rows: DelegatePauseRow[]): Promise<boolean> {
   if (!deps || deps.isBusy(sessionId)) return false;
   const content = resumeMessage(rows);
-  const base = rows.find((row) => row.kind === 'conductor') ?? rows[0];
+  const base = rows.find((row) => row.kind === 'conductor') ?? rows.find((row) => row.kind === 'interrupted') ?? rows[0];
   const options = JSON.parse(base.resume_options || '{}') as Record<string, unknown>;
   let routed: ResumeRoute;
   try {
@@ -153,9 +170,14 @@ export const delegatePauseService = {
   /** Wires the detached chat turn (server/index.ts, which owns the chat runtime) and restarts the timer for pauses left from before. */
   configure(next: Deps): void {
     deps = next;
+    closing = false;
     // never in the way of the server's start: a database without the table (a failed migration) only logs
     try {
       ensureTimer();
+      // conductor turns the restart cut are resumed soon, not at the first five-minute tick
+      if (delegatePausesDb.list().some((row) => row.kind === 'interrupted')) {
+        setTimeout(() => { void delegatePauseService.check(); }, INTERRUPTED_FIRST_CHECK_MS).unref?.();
+      }
     } catch (error) {
       console.warn(`[aidev-tools] delegate pauses unavailable: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -181,7 +203,7 @@ export const delegatePauseService = {
       const expired = rows.filter((row) => row.expires_at <= now);
       if (expired.length) {
         delegatePausesDb.delete(expired.map((row) => row.id));
-        for (const row of expired) notify('delegate.expired', row, `${label(row)} 작업의 한도가 풀리지 않아 일시정지를 끝냈습니다`);
+        for (const row of expired) if (row.kind !== 'interrupted') notify('delegate.expired', row, `${label(row)} 작업의 한도가 풀리지 않아 일시정지를 끝냈습니다`);
       }
       // Lazy: the providers module imports this module's barrel (see lesson-curator.service.ts).
       const { providerUsageLimitsService } = await import('@/modules/providers/index.js');
@@ -189,6 +211,8 @@ export const delegatePauseService = {
       const bySession = new Map<string, DelegatePauseRow[]>();
       for (const row of rows) {
         if (row.expires_at <= now || !pauseLifted(row, limits, now)) continue;
+        // a conductor turn of this process is still running, not cut
+        if (row.kind === 'interrupted' && row.created_at >= PROCESS_STARTED_AT) continue;
         bySession.set(row.session_id, [...(bySession.get(row.session_id) ?? []), row]);
       }
       for (const [sessionId, lifted] of bySession) {
@@ -202,9 +226,36 @@ export const delegatePauseService = {
     }
   },
 
-  /** The chat's pauses for the apps' card (`detail`: the line it shows). */
+  /**
+   * An orchestration chat's conductor turn started (server/index.ts): recorded until it settles, so a restart that cuts
+   * it resumes the chat with "[재개] 배포로 중단됨". The same chat's later turn replaces the record.
+   */
+  markRunning(request: Pick<DelegatePauseRequest, 'sessionId' | 'userId' | 'parentRunId' | 'engine' | 'model' | 'effort' | 'task' | 'resumeOptions'>): void {
+    if (closing) return;
+    try {
+      const userId = request.userId === null ? null : Number(request.userId);
+      // a new row, never the one a resume is about to remove: this turn may be that resume
+      delegatePausesDb.deleteInterrupted(request.sessionId);
+      delegatePausesDb.record({ ...request, userId: Number.isFinite(userId) ? userId : null, kind: 'interrupted', role: null, lastReport: null, limitKind: 'account', blockedUntil: null, ttlMs: INTERRUPTED_TTL_MS });
+    } catch (error) {
+      console.warn(`[aidev-tools] running conductor ${request.sessionId} not recorded: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  },
+
+  /** The chat's conductor turn settled: nothing to resume — unless the server is shutting down (that is what cut it). */
+  clearRunning(sessionId: string): void {
+    if (closing) return;
+    try {
+      delegatePausesDb.deleteInterrupted(sessionId);
+      stopTimerWhenEmpty();
+    } catch {
+      // the record stays; a later check resumes nothing for a chat that is not idle
+    }
+  },
+
+  /** The chat's pauses for the apps' card (`detail`: the line it shows). A running turn's record is not a pause. */
   list(sessionId: string) {
-    return delegatePausesDb.listForSession(sessionId).map((row) => ({
+    return delegatePausesDb.listForSession(sessionId).filter((row) => row.kind !== 'interrupted').map((row) => ({
       id: row.id, kind: row.kind, role: row.role, engine: row.engine, model: row.model, limitKind: row.limit_kind,
       blockedUntil: row.blocked_until, createdAt: row.created_at, expiresAt: row.expires_at, task: clipText(row.task, 300) || null,
       detail: `${row.kind === 'conductor' ? '지휘자 턴' : row.role ? `'${row.role}' 작업` : '하위 작업'}(${ENGINE_LABEL[row.engine] ?? row.engine}${row.model ? ` ${row.model}` : ''} ${row.limit_kind === 'model' ? '모델 몫' : '사용량'} 한도)`,
@@ -219,8 +270,9 @@ export const delegatePauseService = {
     return removed;
   },
 
-  /** Stops the timer (server shutdown); the pauses stay for the next start. */
+  /** Stops the timer (server shutdown); the pauses — and the records of the turns this shutdown cuts — stay for the next start. */
   close(): void {
+    closing = true;
     if (timer) clearInterval(timer);
     timer = null;
   },

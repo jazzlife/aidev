@@ -9,6 +9,7 @@ import { PROVIDER_LABELS, createSessionViewModel, formatCompactAge } from '@/mod
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
+import SidebarChildSessions from '@/modules/sidebar/SidebarChildSessions';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -107,7 +108,11 @@ function SidebarSessionItem({
     setMobileOptionsOpen(false);
   };
 
+  // sub-conversations (orchestration sub-tasks …) are listed under this row, not beside it
+  const childCount = Number(session.childCount) || 0;
+
   return (
+    <>
     <div className="group relative">
       {(showAttentionIndicator || showProcessingIndicator || showRecentIndicator) && (
         <div className="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 transform">
@@ -414,6 +419,17 @@ function SidebarSessionItem({
       </div>
       )}
     </div>
+    {childCount > 0 && (
+      <SidebarChildSessions
+        parentSessionId={session.id}
+        count={childCount}
+        selectedSessionId={selectedSession?.id ?? null}
+        currentTime={currentTime}
+        onSelect={(child) => onSessionSelect({ id: child.id, summary: child.summary, lastActivity: child.lastActivity, __provider: child.provider, __projectId: project.projectId }, project.projectId)}
+        t={t}
+      />
+    )}
+    </>
   );
 }
 

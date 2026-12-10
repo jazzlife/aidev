@@ -279,7 +279,8 @@ async function queryGemini(
     notifyUserIfEnabled({ userId: ws?.userId || null, writer: ws, event } as never);
   };
 
-  const client = new AcpClient({ cwd: workingDirectory, args: skipPermissions ? ['--dangerously-skip-permissions'] : [] });
+  const agentEnv = options.agentCliEnv && typeof options.agentCliEnv === 'object' ? options.agentCliEnv as Record<string, string> : undefined;
+  const client = new AcpClient({ cwd: workingDirectory, args: skipPermissions ? ['--dangerously-skip-permissions'] : [], env: agentEnv });
   // A cancelled turn normally ends with `stopReason: cancelled`; one that does not
   // within the grace period is killed, which also ends the pending `session/prompt`.
   abortController.signal.addEventListener('abort', () => {

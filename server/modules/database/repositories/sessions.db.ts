@@ -15,6 +15,8 @@ type SessionRow = {
   effort: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
+  /** The chat this conversation belongs to (a sub-task, an engine CLI run from a turn); NULL for a top-level chat. */
+  parent_session_id: string | null;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -26,7 +28,17 @@ type RecentSessionsPage = {
 };
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, parent_session_id, isArchived, created_at, updated_at';
+
+/**
+ * A row the active lists show on its own: anything but a child of a chat that is listed itself.
+ * A child whose parent is gone, or one restored alone while its parent stays archived, stays reachable.
+ */
+const LISTED_ACTIVE_SQL =
+  'NOT EXISTS (SELECT 1 FROM sessions parent WHERE parent.session_id = sessions.parent_session_id AND parent.isArchived = 0)';
+/** The archive's counterpart: a child archived with its parent is restored with it, so only the parent is listed. */
+const LISTED_ARCHIVED_SQL =
+  'NOT EXISTS (SELECT 1 FROM sessions parent WHERE parent.session_id = sessions.parent_session_id AND parent.isArchived = 1)';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -87,42 +99,63 @@ export const sessionsDb = {
     customName?: string,
     createdAt?: string,
     updatedAt?: string,
-    jsonlPath?: string | null
+    jsonlPath?: string | null,
+    parentSessionId?: string | null
   ): string {
     const db = getConnection();
     const createdAtValue = normalizeTimestamp(createdAt);
     const updatedAtValue = normalizeTimestamp(updatedAt);
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
 
-    // First, ensure the project path is recorded in the projects table,
-    // since it's a foreign key in the sessions table.
-    projectsDb.createProjectPath(normalizedProjectPath);
-
     const existing = db
       .prepare(
-        `SELECT session_id FROM sessions
+        `SELECT session_id, parent_session_id FROM sessions
          WHERE provider_session_id = ? AND provider = ?
          LIMIT 1`
       )
-      .get(providerSessionId, provider) as { session_id: string } | undefined;
+      .get(providerSessionId, provider) as { session_id: string; parent_session_id: string | null } | undefined;
+
+    // A platform side turn's conversation is never one of the user's chats.
+    if (!existing && this.isProviderSessionHidden(providerSessionId, provider)) {
+      return providerSessionId;
+    }
+
+    // A child (sub-task, engine CLI run from a chat turn) lives in its parent's project: the folder it ran in
+    // gets no project row. Only a row discovered on disk can become a child — never an app-created chat.
+    const parent = parentSessionId && parentSessionId !== providerSessionId && !existing?.parent_session_id
+      && (!existing || existing.session_id === providerSessionId)
+      ? db.prepare('SELECT session_id, project_path FROM sessions WHERE session_id = ?')
+        .get(parentSessionId) as { session_id: string; project_path: string | null } | undefined
+      : undefined;
+    const adoptedParent = parent?.project_path ? parent : undefined;
+    const targetProjectPath = adoptedParent?.project_path ?? normalizedProjectPath;
+
+    // The project path is a foreign key of sessions: record it first — unless the row keeps or takes a parent's.
+    if (!existing?.parent_session_id && !adoptedParent) {
+      projectsDb.createProjectPath(normalizedProjectPath);
+    }
 
     if (existing) {
+      // SET expressions read the row as it was: a child keeps its project, and its name once it has one.
       db.prepare(
         `UPDATE sessions SET
            provider = ?,
            updated_at = COALESCE(?, CURRENT_TIMESTAMP),
-           project_path = ?,
+           project_path = CASE WHEN parent_session_id IS NOT NULL THEN project_path ELSE ? END,
+           parent_session_id = COALESCE(parent_session_id, ?),
            jsonl_path = ?,
            isArchived = CASE WHEN ? IS NULL OR julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
            custom_name = CASE
              WHEN session_id <> provider_session_id AND custom_name IS NOT NULL THEN custom_name
+             WHEN parent_session_id IS NOT NULL AND custom_name IS NOT NULL THEN custom_name
              ELSE COALESCE(?, custom_name)
            END
          WHERE session_id = ?`
       ).run(
         provider,
         updatedAtValue,
-        normalizedProjectPath,
+        targetProjectPath,
+        adoptedParent?.session_id ?? null,
         jsonlPath ?? null,
         updatedAtValue,
         updatedAtValue,
@@ -137,13 +170,14 @@ export const sessionsDb = {
     // keyed by the provider-native id for both columns. The ON CONFLICT path
     // covers legacy rows that predate the provider_session_id mapping.
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, parent_session_id, isArchived, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
        ON CONFLICT(session_id) DO UPDATE SET
          provider = excluded.provider,
          provider_session_id = excluded.provider_session_id,
          updated_at = excluded.updated_at,
-         project_path = excluded.project_path,
+         project_path = CASE WHEN sessions.parent_session_id IS NOT NULL THEN sessions.project_path ELSE excluded.project_path END,
+         parent_session_id = COALESCE(sessions.parent_session_id, excluded.parent_session_id),
          jsonl_path = excluded.jsonl_path,
          isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
          custom_name = CASE
@@ -156,14 +190,113 @@ export const sessionsDb = {
       provider,
       providerSessionId,
       customName ?? null,
-      normalizedProjectPath,
+      targetProjectPath,
       jsonlPath ?? null,
+      adoptedParent?.session_id ?? null,
       createdAtValue,
       updatedAtValue,
       updatedAtValue
     );
 
     return providerSessionId;
+  },
+
+  /**
+   * Records an orchestration sub-task's conversation as a child of the chat that delegated it, as soon as the
+   * engine names it (before or after the synchronizer has seen it: an upsert either way). The child takes the
+   * parent's project, so archiving or deleting the project or the parent reaches it too.
+   * Used by aidev-tools (delegate-task.service) through the database barrel.
+   */
+  upsertChildSession(input: {
+    sessionId: string;
+    provider: string;
+    parentSessionId: string;
+    customName: string | null;
+    model: string | null;
+    effort: string | null;
+  }): void {
+    const db = getConnection();
+    db.prepare(
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, model, effort, parent_session_id, isArchived, created_at, updated_at)
+       VALUES (?, ?, ?, ?, (SELECT project_path FROM sessions WHERE session_id = ?), ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       ON CONFLICT(session_id) DO UPDATE SET
+         parent_session_id = excluded.parent_session_id,
+         project_path = excluded.project_path,
+         custom_name = CASE
+           WHEN sessions.parent_session_id IS NULL THEN COALESCE(excluded.custom_name, sessions.custom_name)
+           ELSE COALESCE(sessions.custom_name, excluded.custom_name)
+         END,
+         model = COALESCE(excluded.model, sessions.model),
+         effort = COALESCE(excluded.effort, sessions.effort),
+         isArchived = 0,
+         updated_at = CURRENT_TIMESTAMP`
+    ).run(
+      input.sessionId,
+      input.provider,
+      input.sessionId,
+      input.customName,
+      input.parentSessionId,
+      input.model,
+      input.effort,
+      input.parentSessionId,
+    );
+  },
+
+  /** The children of one chat, newest first; archived ones only when asked (deleting the chat removes them too). */
+  getChildSessions(parentSessionId: string, includeArchived = false): SessionRow[] {
+    const db = getConnection();
+    const rows = db
+      .prepare(
+        `SELECT ${SESSION_ROW_COLUMNS}
+         FROM sessions
+         WHERE parent_session_id = ? ${includeArchived ? '' : 'AND isArchived = 0'}
+         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
+      )
+      .all(parentSessionId) as SessionRow[];
+
+    return normalizeSessionRows(rows);
+  },
+
+  /** How many active children each of the given chats has; chats without any are absent from the map. */
+  countChildSessions(parentSessionIds: string[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    if (!parentSessionIds.length) return counts;
+    const db = getConnection();
+    const rows = db
+      .prepare(
+        `SELECT parent_session_id AS parent, COUNT(*) AS count
+         FROM sessions
+         WHERE isArchived = 0 AND parent_session_id IN (${parentSessionIds.map(() => '?').join(',')})
+         GROUP BY parent_session_id`
+      )
+      .all(...parentSessionIds) as Array<{ parent: string; count: number }>;
+    for (const row of rows) counts.set(row.parent, Number(row.count));
+    return counts;
+  },
+
+  /** Archives or restores every child of one chat along with it. */
+  setChildSessionsArchived(parentSessionId: string, isArchived: boolean): void {
+    const db = getConnection();
+    db.prepare('UPDATE sessions SET isArchived = ? WHERE parent_session_id = ?').run(isArchived ? 1 : 0, parentSessionId);
+  },
+
+  /**
+   * Marks a provider conversation as the platform's own (a side turn): the synchronizers never index it.
+   * Used by the providers module (gemini-side-turn) when the conversation is created.
+   */
+  hideProviderSession(providerSessionId: string, provider: string): void {
+    const db = getConnection();
+    db.prepare(
+      `INSERT INTO hidden_provider_sessions (provider_session_id, provider) VALUES (?, ?)
+       ON CONFLICT(provider_session_id, provider) DO NOTHING`
+    ).run(providerSessionId, provider);
+  },
+
+  isProviderSessionHidden(providerSessionId: string, provider: string): boolean {
+    const db = getConnection();
+    return Boolean(db
+      .prepare('SELECT 1 FROM hidden_provider_sessions WHERE provider_session_id = ? AND provider = ? LIMIT 1')
+      .get(providerSessionId, provider));
   },
 
   /**
@@ -548,6 +681,7 @@ export const sessionsDb = {
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
+      AND ${LISTED_ACTIVE_SQL}
     `;
     const rows = db
       .prepare(
@@ -586,6 +720,7 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE isArchived = 1
+           AND ${LISTED_ARCHIVED_SQL}
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
       )
       .all() as SessionRow[];
@@ -635,6 +770,7 @@ export const sessionsDb = {
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
+           AND ${LISTED_ACTIVE_SQL}
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT ? OFFSET ?`
       )
@@ -651,7 +787,8 @@ export const sessionsDb = {
         `SELECT COUNT(*) AS count
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           AND ${LISTED_ACTIVE_SQL}`
       )
       .get(normalizedProjectPath) as { count: number } | undefined;
 

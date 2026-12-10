@@ -120,6 +120,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
         projectDisplayName: 'Recent Project',
         sessionTitle: 'Newer conversation',
         lastActivity: '2026-08-01T11:00:00.000Z',
+        childCount: 0,
       }],
       total: 2,
       hasMore: true,
@@ -210,4 +211,33 @@ test('running sessions carry their project so lists can mark the project', { con
       chatRunRegistry.completeRun('running-session', { exitCode: 0 });
     }
   });
+});
+
+test('a chat\'s sub-conversations are listed under it and go with it: archived, restored, deleted with their transcripts', { concurrency: false }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sessions-children-'));
+  try {
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('chat-1', 'claude', '/workspace/main', 'Main chat');
+      const transcript = path.join(dir, 'sub-1.jsonl');
+      await writeFile(transcript, '{}\n');
+      sessionsDb.upsertChildSession({ sessionId: 'sub-1', provider: 'claude', parentSessionId: 'chat-1', customName: '코드작업 · 구현', model: 'opus', effort: null });
+      sessionsDb.createSession('sub-1', 'claude', '/workspace/main', 'ignored', undefined, undefined, transcript);
+
+      const recent = sessionsService.listRecentSessions(20, 0);
+      assert.deepEqual(recent.conversations.map((row) => [row.sessionId, row.childCount]), [['chat-1', 1]]);
+      assert.deepEqual(sessionsService.listChildSessions('chat-1').map((row) => [row.id, row.provider, row.summary, row.model]), [['sub-1', 'claude', '코드작업 · 구현', 'opus']]);
+      assert.equal(sessionsService.getSessionDetailsById('sub-1').parentSessionId, 'chat-1');
+
+      await sessionsService.deleteOrArchiveSessionById('chat-1');
+      assert.equal(sessionsDb.getSessionById('sub-1')?.isArchived, 1);
+      sessionsService.restoreSessionById('chat-1');
+      assert.equal(sessionsDb.getSessionById('sub-1')?.isArchived, 0);
+
+      await sessionsService.deleteOrArchiveSessionById('chat-1', { force: true, deletedFromDisk: true });
+      assert.equal(sessionsDb.getSessionById('sub-1'), null);
+      await assert.rejects(() => import('node:fs/promises').then((fs) => fs.access(transcript)), 'the child\'s transcript is deleted too');
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

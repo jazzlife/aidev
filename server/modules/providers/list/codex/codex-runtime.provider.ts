@@ -380,7 +380,12 @@ async function queryCodex(
   const settled = new Promise<void>((resolve) => { markSettled = resolve; });
 
   try {
-    codex = new Codex(buildCodexOptions(options.aidev));
+    const agentEnv = options.agentCliEnv && typeof options.agentCliEnv === 'object' ? options.agentCliEnv as Record<string, string> : {};
+    codex = new Codex({
+      ...buildCodexOptions(options.aidev),
+      // the SDK passes `env` instead of inheriting: the whole environment, plus this chat's CLI wrappers
+      ...(Object.keys(agentEnv).length ? { env: { ...process.env, ...agentEnv } as Record<string, string> } : {}),
+    });
 
     // D-05: an agent whose definition lists web tools (agent-architect sources current docs, knowledge-refresher)
     // gets Codex's live web search, as Claude gets WebSearch/WebFetch

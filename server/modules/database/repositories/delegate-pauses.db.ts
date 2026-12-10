@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
 
-export type DelegatePauseKind = 'subtask' | 'conductor';
+/** subtask | conductor: paused on a usage limit; interrupted: a conductor turn still running, resumed when a restart cut it. */
+export type DelegatePauseKind = 'subtask' | 'conductor' | 'interrupted';
 
 export type DelegatePauseRow = {
   id: string;
@@ -54,8 +55,8 @@ export const delegatePausesDb = {
   record(input: DelegatePauseInput): DelegatePauseRow {
     const db = getConnection();
     const now = Date.now();
-    const existing = (input.kind === 'conductor'
-      ? db.prepare(`SELECT id FROM delegate_pauses WHERE session_id = ? AND kind = 'conductor'`).get(input.sessionId)
+    const existing = (input.kind !== 'subtask'
+      ? db.prepare(`SELECT id FROM delegate_pauses WHERE session_id = ? AND kind = ?`).get(input.sessionId, input.kind)
       : db.prepare(`SELECT id FROM delegate_pauses WHERE session_id = ? AND kind = 'subtask' AND engine = ? AND IFNULL(role, '') = IFNULL(?, '') AND IFNULL(task, '') = IFNULL(?, '')`)
         .get(input.sessionId, input.engine, input.role, input.task)) as { id: string } | undefined;
     const options = JSON.stringify(input.resumeOptions ?? {});
@@ -81,6 +82,11 @@ export const delegatePausesDb = {
 
   count(): number {
     return (getConnection().prepare('SELECT COUNT(*) AS n FROM delegate_pauses').get() as { n: number }).n;
+  },
+
+  /** Removes a chat's running-conductor record (its turn settled); true when there was one. */
+  deleteInterrupted(sessionId: string): boolean {
+    return getConnection().prepare(`DELETE FROM delegate_pauses WHERE session_id = ? AND kind = 'interrupted'`).run(sessionId).changes > 0;
   },
 
   /** Removes pauses by id; returns how many were removed. */

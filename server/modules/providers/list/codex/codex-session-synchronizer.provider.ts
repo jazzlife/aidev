@@ -11,6 +11,7 @@ import {
   readFileTimestamps,
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
+import { findAgentCliParent } from '@/modules/providers/services/agent-cli-launches.service.js';
 
 type ParsedSession = {
   sessionId: string;
@@ -60,7 +61,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         parsed.sessionName,
         timestamps.createdAt,
         timestamps.updatedAt,
-        filePath
+        filePath,
+        findAgentCliParent(this.provider, parsed.projectPath, timestamps.createdAt, timestamps.updatedAt)
       );
       processed += 1;
     }
@@ -90,7 +92,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.sessionName,
       timestamps.createdAt,
       timestamps.updatedAt,
-      filePath
+      filePath,
+      findAgentCliParent(this.provider, parsed.projectPath, timestamps.createdAt, timestamps.updatedAt)
     );
   }
 

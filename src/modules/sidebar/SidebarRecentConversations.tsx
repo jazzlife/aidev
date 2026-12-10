@@ -7,6 +7,7 @@ import { cn } from '@/shared/utils';
 import type { ProjectSession, RecentConversationListItem, SessionRowActions } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
+import SidebarChildSessions from '@/modules/sidebar/SidebarChildSessions';
 
 type SidebarRecentConversationsProps = {
   conversations: RecentConversationListItem[];
@@ -130,7 +131,8 @@ export default function SidebarRecentConversations({
           };
 
           return (
-            <div key={conversation.sessionId} className="group relative">
+            <div key={conversation.sessionId}>
+            <div className="group relative">
               {/*
                 * The amber "needs attention" dot, or the blue "processing" dot, plus
                 * the spinner below. The Projects row also has a green dot for a
@@ -228,6 +230,17 @@ export default function SidebarRecentConversations({
                   : undefined}
                 t={t}
               />
+            </div>
+              {(conversation.childCount ?? 0) > 0 && (
+                <SidebarChildSessions
+                  parentSessionId={conversation.sessionId}
+                  count={conversation.childCount ?? 0}
+                  selectedSessionId={selectedSession?.id ? String(selectedSession.id) : null}
+                  currentTime={currentTime}
+                  onSelect={(child) => onConversationSelect(conversation.projectId, child.id, child.provider)}
+                  t={t}
+                />
+              )}
             </div>
           );
         })}

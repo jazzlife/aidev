@@ -1433,7 +1433,10 @@ export type ArchivedSessionListItem = {
 export type RecentConversationListItem = Pick<
   ArchivedSessionListItem,
   'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity'
->;
+> & {
+  /** Sub-conversations listed under this chat (orchestration sub-tasks …); absent or 0 for an ordinary chat. */
+  childCount?: number;
+};
 
 /**
  * The rename the sidebar currently has open, if any.

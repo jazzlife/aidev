@@ -17,8 +17,8 @@ export type Orchestration = { conductor: OrchestrationConductor | null; roles: R
 export type RoleAssignment = { conductor: { name: string; engine?: string | null; effort?: string | null } | null; roles: Array<{ role: string; name: string; engine?: string | null; effort?: string | null }>; clear?: string[]; clear_all?: boolean };
 export type RoleAssign = (text: string) => Promise<RoleAssignment | null>;
 
-/** Sub-runs one conductor run may open (I-9). */
-export const MAX_CHILD_RUNS = 12;
+/** Sub-runs one conductor run may open (I-9): a guard against a runaway loop, not a budget — a long run used 12 by its 6th hour (ORCHESTRATION-PLAN §18.3 L3). */
+export const MAX_CHILD_RUNS = 60;
 
 export function delegationMode(store: Store): 'off' | 'admin' | 'on' {
   const value = store.kvGet('delegation');

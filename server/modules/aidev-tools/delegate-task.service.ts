@@ -5,6 +5,7 @@ import { Codex } from '@openai/codex-sdk';
 
 import { callGateway } from '@/modules/aidev-tools/aidev-tools.service.js';
 import { delegatePauseService } from '@/modules/aidev-tools/delegate-pause.service.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import { claudeCliModel, codexCheckSandboxMode, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
 import { isModelScopedUsageLimit } from '@/shared/utils.js';
 import type { ConductorTurn } from '@/shared/types.js';
@@ -17,14 +18,17 @@ import type { ConductorTurn } from '@/shared/types.js';
  * - Only an orchestration chat's running turn can delegate: the conductor is found by the turn's aidev run id among the
  *   chat runs (chatRunRegistry.activeConductor, wired by server/index.ts), and the gateway checks the operator switch,
  *   the chat and the parent run on every call (`/route {subtask}`, side-effect free; the sub-run is record-only).
- * - A sub-task runs as one headless turn on its engine, saved nowhere (Claude persistSession:false, Codex a subagent
- *   thread, Gemini's side turn deletes its conversation): the user's chat list never shows it. It has no platform tools.
+ * - A sub-task runs as one headless turn on its engine, and its conversation is kept as a child session of the chat
+ *   (§18.2): recorded the moment the engine names it, listed under the chat instead of beside it, archived and deleted
+ *   with the chat or its project. It has no platform tools; the engine CLIs it runs are filed under the chat too.
+ * - Continuing a sub-conversation (`sessionId`) resumes that saved conversation on its engine (Claude resume, Codex
+ *   resumeThread, Gemini session/resume) — in a later turn of the chat or after a restart as well. No engine process is
+ *   kept between calls, so nothing can be left running after the conductor's turn.
  * - Its lifetime is the conductor's run: when that run is no longer the chat's running turn (stopped, cut in on, ended
- *   without waiting) the sub-task is stopped — checked every 10 s, and at once on the run's settled report.
+ *   without waiting) the sub-task is stopped — checked every 10 s, and at once on the run's settled report. One that
+ *   shows no progress for 30 minutes, or runs past 4 hours, is stopped as well (§18.3 L2).
  * - A usage limit pauses it (delegate-pause.service): the conductor is told `paused` and the chat resumes by itself
  *   once the limit lifts. The work never moves to another engine or model.
- * - Continuing a sub-conversation (`sessionId`) re-sends its earlier tasks and reports: no engine process is kept
- *   between calls, so nothing can be left running after the conductor's turn.
  * Used by the aidev-tools MCP routes and server/index.ts.
  */
 
@@ -52,7 +56,17 @@ type ActiveConductor = (aidevRunId: number) => { appSessionId: string; conductor
 type Access = 'read' | 'accept' | 'bypass';
 type EngineLimit = { kind: 'account'; type: string; resetsAt: number | null } | { kind: 'model'; model: string; resetsAt: number | null };
 type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null };
-type EngineTurn = { cwd: string; model: string | null; effort: string | null; instructions: string; prompt: string; access: Access; permissionMode: string | null; strictModel: boolean; signal: AbortSignal };
+type EngineTurn = {
+  cwd: string; model: string | null; effort: string | null; instructions: string; prompt: string; access: Access; permissionMode: string | null; strictModel: boolean; signal: AbortSignal;
+  /** The saved conversation to continue (the engine's own id), or null for a new one. */
+  resumeId: string | null;
+  /** The engine named a new conversation: it becomes the chat's child session at once. */
+  onConversation: (conversationId: string) => void;
+  /** Any event from the engine: the progress watchdog's heartbeat. */
+  onProgress: () => void;
+  /** The chat's CLI wrappers (agent-cli-launches): a CLI the sub-agent runs is filed under the chat too. */
+  env: Record<string, string>;
+};
 
 type Task = {
   id: string;
@@ -60,8 +74,11 @@ type Task = {
   cwd: string;
   mode: DelegateMode;
   abort: AbortController;
-  timedOut: boolean;
+  /** Why the watchdog stopped it: no progress for IDLE_LIMIT_MS, or past TURN_LIMIT_MS. */
+  stopReason: 'idle' | 'limit' | null;
   startedAt: number;
+  /** The engine's last event. */
+  lastProgress: number;
   finishedAt: number;
   /** The longest one delegate_task / delegate_result call waits, by the conductor's engine (MAX_WAIT_SEC_BY_ENGINE). */
   maxWaitSec: number;
@@ -69,16 +86,18 @@ type Task = {
   result: DelegateResult | null;
   done: Promise<DelegateResult>;
 };
-type SubSession = { id: string; conductorRunId: number; role: string | null; agent: string | null; history: Array<{ task: string; report: string }>; lastUsed: number };
+/** A sub-conversation being continued: its child session, engine and the engine's own conversation id. */
+type ChildConversation = { id: string; provider: string; resumeId: string };
 
 /** Sub-turns running at once in this runtime (I-9). */
 const MAX_RUNNING = 3;
-/** Sub-conversations kept (I-9): the oldest goes first. */
-const MAX_SESSIONS = 4;
-const SESSION_IDLE_MS = 20 * 60_000;
 const WATCH_MS = 10_000;
-/** The longest one sub-turn may run. */
-const TURN_LIMIT_MS = 60 * 60_000;
+/** A sub-turn whose engine sent nothing for this long is stopped (stuck, not slow) … */
+const IDLE_LIMIT_MS = 30 * 60_000;
+/** … and none runs longer than this, progress or not. */
+const TURN_LIMIT_MS = 4 * 3600_000;
+/** Role and agent of the sub-conversations started here, for a continuation that names neither (lost on restart: the conductor names them again). */
+const CHILD_META_MAX = 200;
 /** A finished result the conductor did not collect is kept this long (its run usually settles first). */
 const FINISHED_KEEP_MS = 30 * 60_000;
 const REPORT_CHARS = 20_000;
@@ -92,7 +111,7 @@ const ENGINE_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex',
 
 let activeConductor: ActiveConductor | null = null;
 const tasks = new Map<string, Task>();
-const sessions = new Map<string, SubSession>();
+const childMeta = new Map<string, { role: string | null; agent: string | null }>();
 let watch: NodeJS.Timeout | null = null;
 /** Fable's own weekly share as last refused to a sub-task: a later Fable sub-task does not try it before then. */
 let fableSpentUntil = 0;
@@ -118,6 +137,8 @@ export function subAgentInstructions(input: { role: string | null; mode: Delegat
       input.mode === 'read'
         ? '- 파일을 수정·생성·삭제하지 않는다. 읽고 분석만 한다.'
         : '- 이 프로젝트 안에서만 수정한다. 파일 삭제·git push·reset·배포·패키지 설치·시스템 설정 변경은 하지 않는다 — 필요하면 보고에 적어 지휘자에게 맡긴다. 승인이 필요한 도구가 거부되면 반복하지 말고 보고한다.',
+      '- 다른 엔진의 CLI(agy·codex·claude·opencode 등)를 직접 실행하지 않고, 작업 폴더 밖에 새 폴더를 만들지 않는다.',
+      '- 비밀번호·토큰·API 키를 추측하거나 대화·파일에서 찾은 값으로 로그인을 시도하지 않는다. 인증이 필요하면 멈추고 보고한다.',
       '- 마지막 메시지가 보고다: 한 일, 바꾼 파일(경로), 확인한 것(실행한 명령과 결과), 확인하지 못한 것과 남은 문제를 사실대로 적는다. 하지 않은 일을 했다고 쓰지 않는다.',
     ].join('\n'),
     `## 전문가 지침\n${input.agent.prompt.trim()}`,
@@ -127,11 +148,10 @@ export function subAgentInstructions(input: { role: string | null; mode: Delegat
   return parts.filter((part): part is string => part !== null).join('\n\n');
 }
 
-/** Pure part (exported for tests): the prompt — a continued sub-conversation re-reads its earlier tasks and reports first. */
-export function subTaskPrompt(task: string, history: Array<{ task: string; report: string }>): string {
-  if (!history.length) return task;
-  const earlier = history.slice(-6).map((entry, index) => `### 작업 ${index + 1}\n${entry.task.slice(0, 4000)}\n### 보고 ${index + 1}\n${entry.report.slice(-6000)}`).join('\n\n');
-  return `## 이 하위 대화의 앞선 작업과 네 보고 (이어서 하는 작업이다)\n${earlier}\n\n## 이번 작업\n${task}`;
+/** Pure part (exported for tests): the child session's title — who does it and the task's first line. */
+export function childSessionName(who: string, task: string): string {
+  const firstLine = task.split('\n').map((line) => line.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? '';
+  return `${who} · ${firstLine.length > 60 ? `${firstLine.slice(0, 60)}…` : firstLine || '하위 작업'}`;
 }
 
 const clampWait = (value: number | null | undefined, max: number) => Math.max(0, Math.min(max, typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_WAIT_SEC));
@@ -164,6 +184,9 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
       ? { permissionMode: 'bypassPermissions' }
       // edits as the conductor's mode accepts them; anything that would ask the user is refused (nobody can answer)
       : { permissionMode: turn.permissionMode ?? 'acceptEdits', canUseTool: async () => ({ behavior: 'deny' as const, message: '하위 작업에서는 사용자 승인이 필요한 도구를 쓸 수 없습니다 — 필요하면 보고에 적어 지휘자에게 맡기세요.' }) };
+  // a new conversation's id is chosen here, so its child session exists before the transcript does
+  let conversationId = turn.resumeId ?? randomUUID();
+  if (!turn.resumeId) turn.onConversation(conversationId);
   try {
     const stream = query({
       prompt: turn.prompt,
@@ -171,12 +194,21 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
         cwd: turn.cwd, ...(model ? { model } : {}), ...(turn.effort ? { effort: turn.effort as 'high' } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code', append: turn.instructions },
         ...access,
-        // a side turn: no transcript (never a conversation in the user's project), no user or project settings
-        settingSources: [], persistSession: false, abortController,
+        // the transcript is kept (the chat's child session); no user or project settings
+        settingSources: [], persistSession: true, abortController,
+        ...(turn.resumeId ? { resume: turn.resumeId } : { sessionId: conversationId }),
+        // options.env replaces the environment: the server's own, plus the chat's CLI wrappers
+        env: { ...process.env, ...turn.env },
       } as NonNullable<Parameters<typeof query>[0]['options']>,
     });
     for await (const message of stream) {
-      const record = message as { type?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string; is_error?: boolean; subtype?: string };
+      turn.onProgress();
+      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string; is_error?: boolean; subtype?: string };
+      // a resumed conversation that continues under a new id is that child from now on
+      if (record.type === 'system' && typeof record.session_id === 'string' && record.session_id !== conversationId) {
+        conversationId = record.session_id;
+        turn.onConversation(conversationId);
+      }
       if (record.type === 'rate_limit_event') {
         const info = record.rate_limit_info ?? {};
         providerUsageLimitsService.recordClaude(info);
@@ -208,7 +240,8 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
       providerUsageLimitsService.recordClear('claude');
       fableSpentUntil = blocking.resetsAt ?? claude?.windows?.find((window) => window.type === 'seven_day')?.resetsAt ?? Date.now() + 5 * 3600_000;
       if (turn.strictModel) return { text, limit: { kind: 'model', model: 'fable', resetsAt: fableSpentUntil }, error: null };
-      return runClaude({ ...turn, model: 'opus' });
+      // the refused attempt's conversation is continued on Opus
+      return runClaude({ ...turn, model: 'opus', resumeId: conversationId });
     }
     providerUsageLimitsService.recordBlock('claude', blocking);
     return { text, limit: { kind: 'account', type: blocking.type, resetsAt: blocking.resetsAt }, error: null };
@@ -219,24 +252,40 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
 
 async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
   const { providerUsageLimitsService, isCodexUsageLimit } = await import('@/modules/providers/index.js');
-  const codex = new Codex({ config: { ...codexSandboxConfig(), developer_instructions: turn.instructions } as never });
+  const codex = new Codex({ config: { ...codexSandboxConfig(), developer_instructions: turn.instructions } as never, env: { ...process.env, ...turn.env } as Record<string, string> });
   // where Landlock stands in for bubblewrap (the server's runtime containers) workspace-write cannot run a command at
   // all; there the user's own container is the isolation, as for the chat's own Codex turns (2026-10-13)
   const sandboxMode = turn.access === 'read' ? 'read-only' : turn.access === 'bypass' || codexCheckSandboxMode() === 'read-only' ? 'danger-full-access' : 'workspace-write';
-  // a subagent thread: the session indexer skips it, so it never shows as one of the user's chats
-  const thread = codex.startThread({ threadSource: 'subagent', workingDirectory: turn.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(turn.model ? { model: turn.model } : {}), ...(turn.effort ? { modelReasoningEffort: turn.effort as 'high' } : {}) });
+  // an ordinary thread (indexed like any rollout, filed under the chat as its child session)
+  const threadOptions = { workingDirectory: turn.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(turn.model ? { model: turn.model } : {}), ...(turn.effort ? { modelReasoningEffort: turn.effort as 'high' } : {}) } as const;
+  const thread = turn.resumeId ? codex.resumeThread(turn.resumeId, threadOptions) : codex.startThread(threadOptions);
+  let conversationId = turn.resumeId;
+  let text = '';
   try {
-    const result = await thread.run(turn.prompt, { signal: turn.signal });
+    const { events } = await thread.runStreamed(turn.prompt, { signal: turn.signal });
+    for await (const event of events) {
+      turn.onProgress();
+      if (event.type === 'thread.started' && event.thread_id !== conversationId) {
+        conversationId = event.thread_id;
+        turn.onConversation(conversationId);
+      } else if (event.type === 'item.completed' && event.item.type === 'agent_message') {
+        text = event.item.text;
+      } else if (event.type === 'turn.failed') {
+        throw new Error(event.error.message);
+      } else if (event.type === 'error') {
+        throw new Error(event.message);
+      }
+    }
     providerUsageLimitsService.recordClear('codex');
-    return { text: result.finalResponse ?? '', limit: null, error: null };
+    return { text, limit: null, error: null };
   } catch (caught) {
     noteCodexTurnError(caught);
     const message = errorText(caught);
     if (!turn.signal.aborted && isCodexUsageLimit(message)) {
       providerUsageLimitsService.recordBlock('codex', { type: 'unknown', resetsAt: null });
-      return { text: '', limit: { kind: 'account', type: 'unknown', resetsAt: null }, error: null };
+      return { text, limit: { kind: 'account', type: 'unknown', resetsAt: null }, error: null };
     }
-    return { text: '', limit: null, error: message };
+    return { text, limit: null, error: message };
   }
 }
 
@@ -244,7 +293,8 @@ async function runGemini(turn: EngineTurn): Promise<EngineOutcome> {
   const { askGeminiSideTurn, isGeminiUsageLimit } = await import('@/modules/providers/index.js');
   try {
     const text = await askGeminiSideTurn({ label: 'delegate', instructions: turn.instructions, prompt: turn.prompt, cwd: turn.cwd, model: turn.model, effort: turn.effort,
-      access: turn.access === 'read' ? 'read' : turn.access === 'bypass' ? 'check' : 'edit', timeoutMs: TURN_LIMIT_MS, signal: turn.signal });
+      access: turn.access === 'read' ? 'read' : turn.access === 'bypass' ? 'check' : 'edit', timeoutMs: TURN_LIMIT_MS, signal: turn.signal,
+      conversation: { resumeId: turn.resumeId, onCreated: (id) => { if (id !== turn.resumeId) turn.onConversation(id); } }, onProgress: turn.onProgress, env: turn.env });
     return { text, limit: null, error: null };
   } catch (caught) {
     const message = errorText(caught);
@@ -276,18 +326,18 @@ type SubtaskRoute = {
 };
 
 /** Runs one sub-task to its end; never throws. */
-async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }, ctx: { appSessionId: string; conductor: ConductorTurn; access: Access; session: SubSession | null }): Promise<DelegateResult> {
+async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }, ctx: { appSessionId: string; conductor: ConductorTurn; access: Access; child: ChildConversation | null }): Promise<DelegateResult> {
   const seconds = () => Math.round((Date.now() - task.startedAt) / 1000);
   const finish = (result: Omit<DelegateResult, 'taskId'>): DelegateResult => ({ ...task.base, ...result, taskId: task.id, seconds: seconds() });
   const pause = (engine: string, model: string | null, effort: string | null, limitKind: 'account' | 'model', blockedUntil: number | null) => {
+    const sessionId = task.base.sessionId;
     delegatePauseService.pause({
       kind: 'subtask', sessionId: ctx.appSessionId, userId: ctx.conductor.userId, parentRunId: task.conductorRunId, role: task.base.role ?? null,
-      engine, model, effort, task: input.task, lastReport: ctx.session?.history.at(-1)?.report.slice(-4000) ?? null,
+      engine, model, effort, task: input.task, lastReport: sessionId ? `(하위 대화 sessionId ${sessionId} — 이 sessionId로 맡기면 그 대화를 이어 간다)` : null,
       resumeOptions: ctx.conductor.options, limitKind, blockedUntil,
     });
-    if (ctx.session) sessions.delete(ctx.session.id);
     const who = `${task.base.role ? `'${task.base.role}'(` : ''}${ENGINE_LABEL[engine] ?? engine}${model ? ` ${model}` : ''}${task.base.role ? ')' : ''}`;
-    return finish({ status: 'paused', engine, model, blockedUntil, sessionId: undefined,
+    return finish({ status: 'paused', engine, model, blockedUntil,
       message: `${who} 작업이 ${limitKind === 'model' ? '모델 몫' : '사용량'} 한도로 일시정지됐습니다${blockedUntil ? ` (${new Date(blockedUntil).toLocaleString()} 이후 해제 예상)` : ''}. 한도가 풀리면 플랫폼이 이 채팅을 자동으로 재개합니다 — 받은 결과까지 정리하고 사용자에게 알린 뒤 턴을 마치세요. 다른 엔진·모델로 대신 맡기지 마세요.` });
   };
 
@@ -318,16 +368,31 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
 
   const lessons = (routed.lessons ?? []).map((lesson) => `${lesson.trigger} → ${lesson.rule}`);
   const instructions = subAgentInstructions({ role: task.base.role ?? null, mode: input.mode, agent: { name: routed.agent.name, prompt: routed.agent.definition.prompt }, lessons, knowledgeDigest: routed.knowledge_digest ?? null });
-  const timer = setTimeout(() => { task.timedOut = true; task.abort.abort(); }, TURN_LIMIT_MS);
-  timer.unref?.();
+  // a saved conversation continues on its own engine only; routed elsewhere, the work starts a new one there
+  const resumeId = ctx.child && ctx.child.provider === engine ? ctx.child.resumeId : null;
+  const who = task.base.role ?? routed.agent.name;
+  const onConversation = (conversationId: string) => {
+    task.base.sessionId = conversationId;
+    childMeta.delete(conversationId);
+    childMeta.set(conversationId, { role: task.base.role ?? null, agent: task.base.agent ?? null });
+    if (childMeta.size > CHILD_META_MAX) childMeta.delete(childMeta.keys().next().value as string);
+    try {
+      sessionsDb.upsertChildSession({ sessionId: conversationId, provider: engine, parentSessionId: ctx.appSessionId, customName: childSessionName(who, input.task), model, effort });
+    } catch (error) {
+      console.warn(`[aidev-tools] delegate child session ${conversationId} not recorded: ${errorText(error)}`);
+    }
+  };
+  if (resumeId) onConversation(resumeId);
+  else task.base.sessionId = undefined;
+  task.lastProgress = Date.now();
+  const { agentCliEnv } = await import('@/modules/providers/index.js');
   let outcome: EngineOutcome;
   try {
-    outcome = await runEngine(engine, { cwd: task.cwd, model, effort, instructions, prompt: subTaskPrompt(input.task, ctx.session?.history ?? []), access: ctx.access,
-      permissionMode: ctx.conductor.permissionMode, strictModel: routed.plan.strict_model === true, signal: task.abort.signal });
+    outcome = await runEngine(engine, { cwd: task.cwd, model, effort, instructions, prompt: input.task, access: ctx.access,
+      permissionMode: ctx.conductor.permissionMode, strictModel: routed.plan.strict_model === true, signal: task.abort.signal,
+      resumeId, onConversation, onProgress: () => { task.lastProgress = Date.now(); }, env: agentCliEnv(ctx.appSessionId) });
   } catch (error) {
     outcome = { text: '', limit: null, error: errorText(error) };
-  } finally {
-    clearTimeout(timer);
   }
   const stopped = task.abort.signal.aborted;
   // the sub-run's end, record-only at the gateway (I-4): an account limit is named (it is the engine's real state);
@@ -339,26 +404,19 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
       ...(accountLimit ? { usage_limit: { type: accountLimit.type, resets_at: accountLimit.resetsAt } } : {}),
     }).catch((error: unknown) => console.warn(`[aidev-tools] delegate run ${runId} end report failed: ${errorText(error)}`));
   }
-  if (stopped) return finish({ status: task.timedOut ? 'failed' : 'cancelled', report: outcome.text.slice(-REPORT_CHARS) || undefined, message: task.timedOut ? '하위 작업이 시간 상한(60분)을 넘겨 중단했습니다' : '지휘자 턴이 끝나 하위 작업을 중단했습니다' });
+  if (stopped) {
+    const message = task.stopReason === 'idle' ? '하위 작업이 30분 동안 진행이 없어 중단했습니다'
+      : task.stopReason === 'limit' ? '하위 작업이 시간 상한(4시간)을 넘겨 중단했습니다' : '지휘자 턴이 끝나 하위 작업을 중단했습니다';
+    return finish({ status: task.stopReason ? 'failed' : 'cancelled', report: outcome.text.slice(-REPORT_CHARS) || undefined,
+      message: task.base.sessionId ? `${message} — sessionId로 맡기면 이 하위 대화를 이어 갑니다` : message });
+  }
   if (outcome.limit) return pause(engine, outcome.limit.kind === 'model' ? outcome.limit.model : model, effort, outcome.limit.kind, outcome.limit.resetsAt);
   if (outcome.error) return finish({ status: 'failed', report: outcome.text.slice(-REPORT_CHARS) || undefined, message: outcome.error.slice(0, 1000) });
 
   const report = outcome.text.trim() ? outcome.text.slice(-REPORT_CHARS) : '(보고 없음)';
-  // the sub-conversation this call continues, or a new one (the oldest goes when there are too many)
-  let session = ctx.session && sessions.has(ctx.session.id) ? ctx.session : null;
-  if (!session) {
-    if (sessions.size >= MAX_SESSIONS) {
-      const oldest = [...sessions.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0];
-      if (oldest) sessions.delete(oldest.id);
-    }
-    session = { id: randomUUID(), conductorRunId: task.conductorRunId, role: task.base.role ?? null, agent: routed.agent.name, history: [], lastUsed: Date.now() };
-    sessions.set(session.id, session);
-  }
-  session.history.push({ task: input.task, report });
-  session.history = session.history.slice(-6);
-  session.lastUsed = Date.now();
-  console.log(`[aidev-tools] delegate run=${runId ?? '-'} conductor=${task.conductorRunId} ${task.base.role ?? '-'} ${engine} ${model ?? ''}: done in ${seconds()}s`);
-  return finish({ status: 'done', report, sessionId: session.id });
+  const restarted = ctx.child && !resumeId ? ' (이전 하위 대화와 엔진이 달라 새 하위 대화로 시작했습니다)' : '';
+  console.log(`[aidev-tools] delegate run=${runId ?? '-'} conductor=${task.conductorRunId} ${task.base.role ?? '-'} ${engine} ${model ?? ''}: done in ${seconds()}s${resumeId ? ' (continued)' : ''}`);
+  return finish({ status: 'done', report, ...(restarted ? { message: restarted.trim() } : {}) });
 }
 
 function ensureWatch(): void {
@@ -366,14 +424,16 @@ function ensureWatch(): void {
   watch = setInterval(() => {
     const now = Date.now();
     for (const task of tasks.values()) {
-      // the conductor's run is no longer the chat's running turn (stopped, cut in on, ended without waiting)
-      if (!task.result && !activeConductor?.(task.conductorRunId)) task.abort.abort();
+      if (!task.result && !task.abort.signal.aborted) {
+        // stuck (nothing from the engine for 30 minutes) or past the absolute cap: stopped, reported as failed
+        if (task.lastProgress && now - task.lastProgress > IDLE_LIMIT_MS) task.stopReason = 'idle';
+        else if (now - task.startedAt > TURN_LIMIT_MS) task.stopReason = 'limit';
+        // the conductor's run is no longer the chat's running turn (stopped, cut in on, ended without waiting)
+        if (task.stopReason || !activeConductor?.(task.conductorRunId)) task.abort.abort();
+      }
       if (task.result && now - task.finishedAt > FINISHED_KEEP_MS) tasks.delete(task.id);
     }
-    for (const session of sessions.values()) {
-      if (now - session.lastUsed > SESSION_IDLE_MS || !activeConductor?.(session.conductorRunId)) sessions.delete(session.id);
-    }
-    if (!tasks.size && !sessions.size && watch) {
+    if (!tasks.size && watch) {
       clearInterval(watch);
       watch = null;
     }
@@ -407,23 +467,28 @@ export const delegateTaskService = {
     const running = [...tasks.values()].filter((task) => !task.result);
     if (running.length >= MAX_RUNNING) return { status: 'busy', message: `하위 작업은 동시에 ${MAX_RUNNING}개까지입니다 — delegate_result로 진행 중인 것을 먼저 받으세요` };
     if (mode === 'edit' && running.some((task) => task.mode === 'edit' && task.cwd === conductor.cwd)) return { status: 'busy', message: '이 프로젝트에서 다른 수정 작업이 진행 중입니다 — 끝난 뒤 맡기세요' };
-    let session: SubSession | null = null;
+    // a sub-conversation of this chat, saved as its child session: continued from where it ended
+    let child: ChildConversation | null = null;
     if (input.sessionId) {
-      session = sessions.get(input.sessionId) ?? null;
-      if (!session || session.conductorRunId !== conductorRunId) {
-        return { status: 'expired', sessionId: input.sessionId, message: '하위 대화가 사라졌습니다(지휘자 턴 종료·20분 미사용) — 지금까지의 내용을 담아 새로 맡기세요' };
+      const row = sessionsDb.getSessionById(input.sessionId);
+      if (!row || row.parent_session_id !== appSessionId || !row.provider_session_id) {
+        return { status: 'expired', sessionId: input.sessionId, message: '이 채팅의 하위 대화를 찾지 못했습니다(삭제됐거나 다른 채팅의 것) — 지금까지의 내용을 담아 새로 맡기세요' };
       }
-      session.lastUsed = Date.now();
+      if (running.some((task) => task.base.sessionId === row.session_id)) {
+        return { status: 'busy', sessionId: row.session_id, message: '이 하위 대화는 아직 진행 중입니다 — delegate_result로 먼저 받으세요' };
+      }
+      child = { id: row.session_id, provider: row.provider, resumeId: row.provider_session_id };
     }
+    const meta = child ? childMeta.get(child.id) : undefined;
     const task: Task = {
-      id: randomUUID(), conductorRunId, cwd: conductor.cwd, mode, abort: new AbortController(), timedOut: false, startedAt: Date.now(), finishedAt: 0,
+      id: randomUUID(), conductorRunId, cwd: conductor.cwd, mode, abort: new AbortController(), stopReason: null, startedAt: Date.now(), lastProgress: 0, finishedAt: 0,
       maxWaitSec: MAX_WAIT_SEC_BY_ENGINE[conductor.provider] ?? MAX_WAIT_SEC,
-      base: { role: input.role?.trim() || session?.role || null, agent: input.agent?.trim() || session?.agent || null, engine: null, model: null, effort: null, runId: null, sessionId: session?.id },
+      base: { role: input.role?.trim() || meta?.role || null, agent: input.agent?.trim() || meta?.agent || null, engine: null, model: null, effort: null, runId: null, sessionId: child?.id },
       result: null, done: Promise.resolve(null as never),
     };
     // registered before anything is awaited: the concurrency and edit-lock checks above see it at once
     tasks.set(task.id, task);
-    task.done = execute(task, { ...input, mode }, { appSessionId, conductor, access, session }).then((result) => {
+    task.done = execute(task, { ...input, mode }, { appSessionId, conductor, access, child }).then((result) => {
       task.result = result;
       task.finishedAt = Date.now();
       return result;
@@ -439,21 +504,19 @@ export const delegateTaskService = {
     return waitFor(task, waitSec);
   },
 
-  /** The conductor's run settled (server/index.ts): its sub-tasks stop and its sub-conversations close. */
+  /** The conductor's run settled (server/index.ts): its sub-tasks stop (their conversations stay, as child sessions). */
   conductorSettled(conductorRunId: number): void {
     for (const task of tasks.values()) {
       if (task.conductorRunId !== conductorRunId) continue;
       if (!task.result) task.abort.abort();
       tasks.delete(task.id);
     }
-    for (const session of sessions.values()) if (session.conductorRunId === conductorRunId) sessions.delete(session.id);
   },
 
   /** Server shutdown: every running sub-task stops. */
   closeAll(): void {
     for (const task of tasks.values()) if (!task.result) task.abort.abort();
     tasks.clear();
-    sessions.clear();
     if (watch) clearInterval(watch);
     watch = null;
   },

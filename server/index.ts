@@ -76,6 +76,8 @@ chatRunRegistry.onRunSettled((sessionId, end) => {
   // limit (or the named Fable's own share) pauses the chat until it lifts. Every other turn has no conductor.
   if (end.conductor && end.aidevRunId) {
     delegateTaskService.conductorSettled(end.aidevRunId);
+    // the turn ended here, not in a restart: nothing to resume (a queued turn that already started keeps its record)
+    if (!chatRunRegistry.isProcessing(sessionId)) delegatePauseService.clearRunning(sessionId);
     if (end.usageLimit || end.modelLimit) {
       delegatePauseService.pause({
         kind: 'conductor', sessionId, userId: end.conductor.userId, parentRunId: end.aidevRunId, role: null, engine: end.conductor.provider,
@@ -84,6 +86,15 @@ chatRunRegistry.onRunSettled((sessionId, end) => {
       });
     }
   }
+});
+// An orchestration chat's conductor turn is recorded while it runs: a restart (a deploy) that cuts it resumes the chat
+// with "[재개] 배포로 중단됨" once the server is back (ORCHESTRATION-PLAN §18.3 L8).
+chatRunRegistry.onRunStarted((sessionId, start) => {
+  if (!start.conductor || !start.aidevRunId) return;
+  delegatePauseService.markRunning({
+    sessionId, userId: start.conductor.userId, parentRunId: start.aidevRunId, engine: start.conductor.provider,
+    model: start.conductor.model, effort: start.conductor.effort, task: start.conductor.command, resumeOptions: start.conductor.options,
+  });
 });
 // delegate_task finds an orchestration chat's running turn among the chat runs.
 delegateTaskService.configure({ activeConductor: (aidevRunId) => chatRunRegistry.activeConductor(aidevRunId) });

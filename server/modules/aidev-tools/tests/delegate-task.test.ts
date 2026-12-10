@@ -11,7 +11,7 @@ process.env.AIDEV_GATEWAY_URL = 'http://gateway.test';
 
 const { closeConnection, initializeDatabase, sessionsDb, delegatePausesDb } = await import('@/modules/database/index.js');
 const { delegatePauseService } = await import('@/modules/aidev-tools/delegate-pause.service.js');
-const { delegateTaskService, editAccess, subAgentInstructions, subTaskPrompt } = await import('@/modules/aidev-tools/delegate-task.service.js');
+const { delegateTaskService, editAccess, subAgentInstructions, childSessionName } = await import('@/modules/aidev-tools/delegate-task.service.js');
 const { aidevToolsService } = await import('@/modules/aidev-tools/aidev-tools.service.js');
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
@@ -60,15 +60,19 @@ test('a sub-task may edit only when the conductor\'s turn accepts edits by itsel
   assert.equal(editAccess({ permissionMode: 'plan', skipPermissions: true }), null);
 });
 
-test('the sub-agent\'s rules come before the specialist\'s prompt; a continued sub-conversation re-reads its earlier work', () => {
+test('the sub-agent\'s rules come before the specialist\'s prompt; its child session is named after who does what', () => {
   const read = subAgentInstructions({ role: '디자인', mode: 'read', agent: { name: 'designer', prompt: 'You design.' }, lessons: ['a → b'], knowledgeDigest: null });
   assert.match(read, /^# 하위 에이전트 — 역할: 디자인 \(전문가 designer\)/);
   assert.match(read, /파일을 수정·생성·삭제하지 않는다/);
   assert.ok(read.indexOf('## 규칙') < read.indexOf('## 전문가 지침'));
   assert.match(read, /- a → b/);
   assert.match(subAgentInstructions({ role: null, mode: 'edit', agent: { name: 'generalist', prompt: 'p' }, lessons: [], knowledgeDigest: null }), /git push·reset·배포/);
-  assert.equal(subTaskPrompt('do it', []), 'do it');
-  assert.match(subTaskPrompt('next', [{ task: 'first', report: 'did first' }]), /### 작업 1\nfirst\n### 보고 1\ndid first\n\n## 이번 작업\nnext$/);
+  // §18.2 · L6: no other engine's CLI, no folders outside the project, no guessed credentials
+  assert.match(read, /다른 엔진의 CLI\(agy·codex·claude·opencode 등\)를 직접 실행하지 않고, 작업 폴더 밖에 새 폴더를 만들지 않는다/);
+  assert.match(read, /비밀번호·토큰·API 키를 추측하거나 대화·파일에서 찾은 값으로 로그인을 시도하지 않는다/);
+  assert.equal(childSessionName('디자인', '## 목표\n시안 3개를 만든다'), '디자인 · 목표');
+  assert.equal(childSessionName('generalist', `${'가'.repeat(70)}\n둘째 줄`), `generalist · ${'가'.repeat(60)}…`);
+  assert.equal(childSessionName('x', '   \n'), 'x · 하위 작업');
 });
 
 test('only an orchestration chat\'s running turn can delegate; edits need a mode that accepts them', async () => {
@@ -80,8 +84,30 @@ test('only an orchestration chat\'s running turn can delegate; edits need a mode
   const refused = await delegateTaskService.start(900, { task: 'change it', mode: 'edit' });
   assert.equal(refused.status, 'refused');
   assert.match(refused.message ?? '', /수정 위임/);
-  assert.equal((await delegateTaskService.start(900, { task: 'look', sessionId: 'gone' })).status, 'expired');
   assert.equal((await delegateTaskService.result(900, 'no-such-task', 0)).status, 'expired');
+});
+
+test('a sub-conversation is the chat\'s child session: continued in a later turn, never from another chat', async () => {
+  await withDatabase(async () => {
+    delegateTaskService.configure({ activeConductor: (id) => (id === 901 ? { appSessionId: 'orch-1', conductor: conductor() } : null) });
+    sessionsDb.createAppSession('orch-2', 'claude', '/workspace/other', 'other');
+    sessionsDb.upsertChildSession({ sessionId: 'child-1', provider: 'gemini', parentSessionId: 'orch-1', customName: '디자인 · 시안', model: 'gemini-4-neon', effort: null });
+    sessionsDb.upsertChildSession({ sessionId: 'child-x', provider: 'claude', parentSessionId: 'orch-2', customName: 'x', model: null, effort: null });
+    const calls = mockGateway(() => ({ body: { subtask: true, status: 'unavailable', message: 'Gemini 로그인이 풀려 있습니다' } }));
+
+    assert.equal((await delegateTaskService.start(901, { task: 'look', sessionId: 'gone' })).status, 'expired');
+    assert.equal((await delegateTaskService.start(901, { task: 'look', sessionId: 'child-x' })).status, 'expired');
+    assert.equal(calls.length, 0, 'nothing routed for a conversation that is not this chat\'s');
+    // the conductor turn that started it is long gone (another run id): the saved conversation still continues
+    const continued = await delegateTaskService.start(901, { task: '두 번째 시안', sessionId: 'child-1', role: '디자인', waitSec: 5 });
+    assert.equal(continued.status, 'unavailable');
+    assert.equal(continued.sessionId, 'child-1');
+    assert.equal(calls.filter((call) => call.path === '/route').length, 1);
+    // the child takes the parent's project and is listed under it, not beside it
+    const child = sessionsDb.getSessionById('child-1');
+    assert.equal(child?.parent_session_id, 'orch-1');
+    assert.equal(child?.project_path, '/workspace/demo');
+  });
 });
 
 test('the gateway\'s refusal reaches the conductor as it is; a limited engine pauses the sub-task instead of moving it', async () => {
@@ -114,10 +140,10 @@ test('the gateway\'s refusal reaches the conductor as it is; a limited engine pa
 
     // the gateway refusing the sub-run (cap reached) stops it before any engine runs
     answer = { body: { subtask: true, status: 'ok', role: null, agent: { id: 2, name: 'generalist', version: 1, definition: { prompt: 'p' } }, plan: { engine: 'claude', model: 'sonnet', effort: 'medium', strict_model: false }, scope: { depth: 2 }, lessons: [], knowledge_digest: null } };
-    const runCalls = mockGateway((call) => (call.path === '/route' ? answer : call.path === '/runs' ? { status: 409, body: { error: 'at most 12 sub-tasks per conductor run' } } : { body: {} }));
+    const runCalls = mockGateway((call) => (call.path === '/route' ? answer : call.path === '/runs' ? { status: 409, body: { error: 'at most 60 sub-tasks per conductor run' } } : { body: {} }));
     const capped = await delegateTaskService.start(900, { task: 'look', waitSec: 5 });
     assert.equal(capped.status, 'refused');
-    assert.match(capped.message ?? '', /at most 12/);
+    assert.match(capped.message ?? '', /at most 60/);
     assert.equal(runCalls.find((call) => call.path === '/runs')?.body?.parent_run_id, 900);
   });
 });

@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { isGeminiSideTurnConversation } from '@/modules/providers/list/gemini/gemini-side-turn.js';
+import { findAgentCliParent } from '@/modules/providers/services/agent-cli-launches.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import { normalizeSessionName, readOptionalString } from '@/shared/utils.js';
 
@@ -153,24 +154,9 @@ export class GeminiSessionSynchronizer implements IProviderSessionSynchronizer {
   private upsertSession(row: SummaryRow, lastModified: Date): string | null {
     const sessionId = readOptionalString(row.conversation_id);
     const projectPath = readWorkspacePath(row.workspace_uris);
-    if (!sessionId || !projectPath || isGeminiSideTurnConversation(sessionId)) {
+    if (!sessionId || !projectPath || isGeminiSideTurnConversation(sessionId) || sessionsDb.isProviderSessionHidden(sessionId, this.provider)) {
       return null;
     }
-
-    // The index can be written before the runtime reports the new id back over the
-    // websocket; bind it to the fresh app row first so no duplicate sidebar entry appears.
-    const pendingAppSession = sessionsDb.getSessionByProviderSessionId(sessionId)
-      ?? sessionsDb.getSessionById(sessionId)
-      ?? sessionsDb.findLatestPendingAppSession(this.provider, projectPath);
-    if (pendingAppSession && !pendingAppSession.provider_session_id) {
-      sessionsDb.assignProviderSessionId(pendingAppSession.session_id, sessionId);
-    }
-
-    const existingSession = sessionsDb.getSessionByProviderSessionId(sessionId) ?? sessionsDb.getSessionById(sessionId);
-    const existingName = existingSession?.custom_name;
-    const nextName = existingName && existingName !== FALLBACK_TITLE
-      ? existingName
-      : readOptionalString(row.title) ?? readOptionalString(row.preview);
 
     // One shared index file holds every conversation, so no per-session file path is recorded.
     const conversationFile = path.join(path.dirname(summariesDbPath()), 'conversations', `${sessionId}.db`);
@@ -182,6 +168,23 @@ export class GeminiSessionSynchronizer implements IProviderSessionSynchronizer {
         return lastModified;
       }
     })();
+    // an agent of a chat ran `agy` itself: that chat's sub-conversation, never a pending new chat's
+    const parentSessionId = findAgentCliParent(this.provider, projectPath, createdAt.toISOString(), lastModified.toISOString());
+
+    // The index can be written before the runtime reports the new id back over the
+    // websocket; bind it to the fresh app row first so no duplicate sidebar entry appears.
+    const pendingAppSession = sessionsDb.getSessionByProviderSessionId(sessionId)
+      ?? sessionsDb.getSessionById(sessionId)
+      ?? (parentSessionId ? null : sessionsDb.findLatestPendingAppSession(this.provider, projectPath));
+    if (pendingAppSession && !pendingAppSession.provider_session_id) {
+      sessionsDb.assignProviderSessionId(pendingAppSession.session_id, sessionId);
+    }
+
+    const existingSession = sessionsDb.getSessionByProviderSessionId(sessionId) ?? sessionsDb.getSessionById(sessionId);
+    const existingName = existingSession?.custom_name;
+    const nextName = existingName && existingName !== FALLBACK_TITLE
+      ? existingName
+      : readOptionalString(row.title) ?? readOptionalString(row.preview);
 
     return sessionsDb.createSession(
       sessionId,
@@ -191,6 +194,7 @@ export class GeminiSessionSynchronizer implements IProviderSessionSynchronizer {
       createdAt.toISOString(),
       lastModified.toISOString(),
       null,
+      parentSessionId,
     );
   }
 }

@@ -112,6 +112,8 @@ type AcpClientOptions = {
   cwd: string;
   /** Extra CLI flags after `acp`, e.g. `--dangerously-skip-permissions`. */
   args?: string[];
+  /** Extra environment on top of buildAgyEnv (a chat turn's CLI wrappers). */
+  env?: Record<string, string>;
 };
 
 /**
@@ -134,7 +136,7 @@ export class AcpClient {
   constructor(options: AcpClientOptions) {
     this.child = spawn(AGY_COMMAND, ['acp', ...(options.args ?? [])], {
       cwd: options.cwd,
-      env: buildAgyEnv(),
+      env: buildAgyEnv(options.env),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 

@@ -174,8 +174,8 @@ await new Promise((resolve) => setTimeout(resolve, 30));
 assert.deepEqual([res.body.next, res.body.verifying, store.run(uid, child).outcome, store.run(uid, child).session_id], [null, false, 'fail', null]);
 assert.equal(curateCalls, 0, 'no lesson curated'); assert.equal(count('SELECT COUNT(*) AS n FROM lessons'), lessonsBefore);
 assert.equal(store.lastRunForSession(uid, 'chat-o').id, conductorRun, 'the chat\'s last run is still the conductor\'s');
-// at most 12 sub-runs per conductor run
-for (let i = 1; i < 12; i++) await call('POST', '/api/aidev/runs', { parent_run_id: conductorRun, engine: 'claude' });
+// at most 60 sub-runs per conductor run
+for (let i = 1; i < 60; i++) await call('POST', '/api/aidev/runs', { parent_run_id: conductorRun, engine: 'claude' });
 assert.equal((await call('POST', '/api/aidev/runs', { parent_run_id: conductorRun, engine: 'claude' })).status, 409);
 assert.equal((await call('POST', '/api/aidev/route', { text: 'x', sessionId: 'chat-o', subtask: { parent_run_id: conductorRun } })).body.status, 'refused');
 console.log('PASS sub-tasks');

@@ -1,4 +1,5 @@
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { agentCliEnv } from '@/modules/providers/services/agent-cli-launches.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -69,7 +70,9 @@ export function createProviderRuntimeService(
     writer: ProviderRuntimeWriter,
   ): Promise<unknown> => {
     const provider = dependencies.resolveProvider(providerName);
-    return provider.runtime.run(command, options, writer, createRuntimeContext(provider));
+    // the engine CLIs this turn's agent runs are filed under this chat (ORCHESTRATION-PLAN §18.2-2)
+    const agentEnv = agentCliEnv(typeof options.sessionId === 'string' ? options.sessionId : null);
+    return provider.runtime.run(command, Object.keys(agentEnv).length ? { ...options, agentCliEnv: agentEnv } : options, writer, createRuntimeContext(provider));
   };
 
   return {

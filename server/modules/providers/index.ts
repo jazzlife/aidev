@@ -19,6 +19,8 @@ export { closeSessionsWatcher } from './services/sessions-watcher.service.js';
 
 // askGeminiSideTurn: used by the aidev-tools services (verify, curate, design, knowledge) to run the platform's own turns on Gemini.
 export { askGeminiSideTurn } from './list/gemini/gemini-side-turn.js';
+// agentCliEnv: used by aidev-tools (delegate-task.service) so the engine CLIs a sub-agent runs are filed under the chat that delegated it.
+export { agentCliEnv } from './services/agent-cli-launches.service.js';
 // isGeminiUsageLimit: used by the aidev-tools services to tell a Gemini usage-limit refusal from other failures.
 export { isGeminiUsageLimit } from './list/gemini/gemini-runtime.provider.js';
 // Claude and Codex usage-limit readers: used by aidev-tools' delegate_task to tell a sub-task refused on a usage limit

@@ -4,6 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { findAgentCliParent } from '@/modules/providers/services/agent-cli-launches.service.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import {
   getOpenCodeDatabasePath,
@@ -144,9 +145,13 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
     }
 
     const fallbackTitle = 'Untitled OpenCode Session';
+    const createdAt = normalizeProviderTimestamp(row.time_created);
+    const updatedAt = normalizeProviderTimestamp(row.time_updated ?? row.time_created);
+    // an agent of a chat ran `opencode` itself: that chat's sub-conversation, never a pending new chat's
+    const parentSessionId = findAgentCliParent(this.provider, projectPath, createdAt, updatedAt);
     const pendingAppSession = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId)
-      ?? sessionsDb.findLatestPendingAppSession(this.provider, projectPath);
+      ?? (parentSessionId ? null : sessionsDb.findLatestPendingAppSession(this.provider, projectPath));
     if (pendingAppSession && !pendingAppSession.provider_session_id) {
       // Slow networks can let the sqlite watcher index opencode.db before the
       // runtime reports its provider id back through the websocket mapping.
@@ -177,9 +182,10 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       this.provider,
       projectPath,
       normalizeSessionName(nextName, fallbackTitle),
-      normalizeProviderTimestamp(row.time_created),
-      normalizeProviderTimestamp(row.time_updated ?? row.time_created),
+      createdAt,
+      updatedAt,
       null,
+      parentSessionId,
     );
   }
 

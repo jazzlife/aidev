@@ -104,6 +104,9 @@ type RunEnd = {
  */
 type RunSettledListener = (appSessionId: string, end: RunEnd) => void;
 const runSettledListeners = new Set<RunSettledListener>();
+/** A run started: what it was routed as. */
+type RunStartedListener = (appSessionId: string, start: { aidevRunId: number | null; conductor: ConductorTurn | null }) => void;
+const runStartedListeners = new Set<RunStartedListener>();
 
 function notifyRunSettled(appSessionId: string, end: RunEnd): void {
   // Deferred so the terminal `complete` frame is on the wire before a
@@ -290,6 +293,13 @@ export const chatRunRegistry = {
     }
 
     runs.set(input.appSessionId, run);
+    for (const listener of runStartedListeners) {
+      try {
+        listener(input.appSessionId, { aidevRunId: run.aidevRunId, conductor: run.conductor });
+      } catch (error) {
+        console.warn('[ChatRuns] run-started listener failed:', error instanceof Error ? error.message : error);
+      }
+    }
     // A run its watchers did not send themselves (the queue, a schedule,
     // another device) used to stream into a composer that still believed the
     // session idle, so the user's cut-in went out as a plain send and was
@@ -420,6 +430,17 @@ export const chatRunRegistry = {
    * unsubscribe function. Used by the scheduled-messages dispatcher to send
    * the next queued turn as soon as the session is idle.
    */
+  /**
+   * Subscribes to run starts (every provider, every session); returns the unsubscribe function. Used by server/index.ts
+   * to record an orchestration chat's running conductor turn, so a restart that cuts it resumes the chat (§18.3 L8).
+   */
+  onRunStarted(listener: RunStartedListener): () => void {
+    runStartedListeners.add(listener);
+    return () => {
+      runStartedListeners.delete(listener);
+    };
+  },
+
   onRunSettled(listener: RunSettledListener): () => void {
     runSettledListeners.add(listener);
     return () => {

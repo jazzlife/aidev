@@ -245,6 +245,9 @@ export const api = {
   sessionDetails: (sessionId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}`),
   runningSessions: () => get('/api/providers/sessions/running'),
+  // A chat's sub-conversations (orchestration sub-tasks, engine CLIs its agent ran), listed under it in the sidebar.
+  childSessions: (sessionId: string) =>
+    get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/children`),
   recentConversations: ({ limit = 40, offset = 0 }: { limit?: number; offset?: number } = {}) =>
     get(`/api/providers/sessions/recent${query({ limit, offset })}`),
   providerSessionId: (sessionId: string) =>

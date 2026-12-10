@@ -1,3 +1,4 @@
+import { sessionsDb } from '@/modules/database/index.js';
 import { AcpClient, initializeAcp, runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import { isGeminiUsageLimit } from '@/modules/providers/list/gemini/gemini-runtime.provider.js';
 import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
@@ -7,6 +8,8 @@ import type { AnyRecord } from '@/shared/types.js';
  * Conversations of the platform's own side turns while they run. The session
  * synchronizer skips them, and each is deleted from agy's store when its turn ends,
  * so a verification or a curation never shows up as one of the user's chats.
+ * The id is also recorded as hidden in the runtime DB at once: agy's cleanup leaves
+ * the index row behind, and the synchronizer must skip it after this set forgets it.
  */
 const sideTurnConversations = new Set<string>();
 
@@ -47,6 +50,16 @@ export type GeminiSideTurn = {
   timeoutMs: number;
   /** Stops the turn (a delegated sub-task whose conductor is gone); it then rejects like a timeout. */
   signal?: AbortSignal;
+  /**
+   * A delegated sub-task's conversation (ORCHESTRATION-PLAN §18.2-1): kept in agy's store as a child of the chat
+   * that delegated it — continued from `resumeId` when given, its id handed to `onCreated` as soon as agy names it.
+   * Without it the conversation is the platform's own: hidden and deleted when the turn ends.
+   */
+  conversation?: { resumeId: string | null; onCreated: (conversationId: string) => void };
+  /** Called on every update agy sends (a sub-task's progress watchdog). */
+  onProgress?: () => void;
+  /** Extra environment for agy (a sub-task's CLI wrappers). */
+  env?: Record<string, string>;
 };
 
 /**
@@ -56,11 +69,14 @@ export type GeminiSideTurn = {
  * Used by the aidev-tools services through the providers barrel.
  */
 export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
-  const client = new AcpClient({ cwd: turn.cwd, args: turn.access === 'check' ? ['--dangerously-skip-permissions'] : [] });
+  const client = new AcpClient({ cwd: turn.cwd, args: turn.access === 'check' ? ['--dangerously-skip-permissions'] : [], env: turn.env });
   let conversationId: string | null = null;
   let segment = '';
   let lastAnswer = '';
+  // tool calls refused by the turn's access: a read turn asked to write ends without an answer, and should say why
+  let refused = 0;
   client.onNotification((method, params) => {
+    turn.onProgress?.();
     const update = method === 'session/update' ? (params as AnyRecord)?.update as AnyRecord | undefined : undefined;
     if (!update) return;
     if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
@@ -78,6 +94,7 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
     const options = Array.isArray(request.options) ? request.options as AnyRecord[] : [];
     const kind = String(request.toolCall?.kind ?? '');
     const allowed = turn.access === 'check' || (turn.access === 'edit' ? EDIT_KINDS : READ_KINDS).has(kind);
+    if (!allowed) refused += 1;
     const wanted = allowed ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
     const option = options.find((candidate) => wanted.includes(String(candidate.kind)));
     return { outcome: { outcome: 'selected', optionId: option?.optionId ?? (allowed ? 'allow' : 'deny') } };
@@ -89,16 +106,27 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
   turn.signal?.addEventListener('abort', stop, { once: true });
   try {
     await initializeAcp(client);
-    const created = await client.request<AnyRecord>('session/new', {
-      cwd: turn.cwd,
-      mcpServers: [],
-      _meta: { antigravity: { systemPrompt: { append: turn.instructions } } },
-    });
-    conversationId = typeof created?.sessionId === 'string' ? created.sessionId : null;
+    const meta = { antigravity: { systemPrompt: { append: turn.instructions } } };
+    if (turn.conversation?.resumeId) {
+      await client.request('session/resume', { sessionId: turn.conversation.resumeId, cwd: turn.cwd, mcpServers: [], _meta: meta });
+      conversationId = turn.conversation.resumeId;
+    } else {
+      const created = await client.request<AnyRecord>('session/new', { cwd: turn.cwd, mcpServers: [], _meta: meta });
+      conversationId = typeof created?.sessionId === 'string' ? created.sessionId : null;
+    }
     if (!conversationId) {
       throw new Error(`Gemini ${turn.label} turn got no session`);
     }
-    sideTurnConversations.add(conversationId);
+    if (turn.conversation) {
+      turn.conversation.onCreated(conversationId);
+    } else {
+      sideTurnConversations.add(conversationId);
+      try {
+        sessionsDb.hideProviderSession(conversationId, 'gemini');
+      } catch (error) {
+        console.warn(`[Gemini] side turn ${conversationId} not recorded as hidden: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     if (turn.model) {
       await client.request('session/set_config_option', { sessionId: conversationId, configId: 'model', value: turn.model }).catch(() => undefined);
     }
@@ -107,6 +135,9 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
     }
     const result = await client.request<AnyRecord>('session/prompt', { sessionId: conversationId, prompt: [{ type: 'text', text: turn.prompt }] }, 0);
     const answer = (segment.trim() ? segment : lastAnswer).trim();
+    if (!answer && refused && turn.access === 'read') {
+      throw new Error(`읽기 모드라 쓰기·명령 도구가 ${refused}번 거절된 채 답 없이 끝났습니다 — 파일을 쓰거나 명령을 실행해야 하는 일이면 mode:"edit"로 맡기세요`);
+    }
     if (!answer) {
       throw new Error(`Gemini ${turn.label} turn gave no answer (${String(result?.stopReason ?? 'no stop reason')})`);
     }
@@ -122,7 +153,7 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
     clearTimeout(timer);
     turn.signal?.removeEventListener('abort', stop);
     await client.close();
-    if (conversationId) {
+    if (conversationId && !turn.conversation) {
       const finished = conversationId;
       // agy's own cleanup removes the conversation from its index and disk
       void runAgy(['conversations', 'clean', '-y', finished], 30_000).finally(() => sideTurnConversations.delete(finished));

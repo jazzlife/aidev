@@ -13,11 +13,14 @@ type SessionSummary = {
   summary: string;
   messageCount: number;
   lastActivity: string;
+  /** Active sub-conversations listed under this chat (orchestration sub-tasks …); 0 for an ordinary chat. */
+  childCount: number;
 };
 
 type SessionRepositoryRow = {
   provider: string;
   session_id: string;
+  parent_session_id?: string | null;
   custom_name?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
@@ -117,21 +120,29 @@ function normalizeSessionPagination(options: SessionPaginationOptions = {}): { l
   };
 }
 
-function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
+function mapSessionRowToSummary(row: SessionRepositoryRow, childCounts: Map<string, number>): SessionSummary {
   return {
     id: row.session_id,
     provider: row.provider,
     summary: row.custom_name || '',
     messageCount: 0,
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
+    childCount: childCounts.get(row.session_id) ?? 0,
   };
 }
 
 function readProjectSessionsIncludingArchived(projectPath: string): ProjectSessionsPageResult {
-  const rows = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath) as SessionRepositoryRow[];
+  const allRows = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath) as SessionRepositoryRow[];
+  // the archive lists a chat's sub-conversations under it, not beside it
+  const ids = new Set(allRows.map((row) => row.session_id));
+  const rows = allRows.filter((row) => !row.parent_session_id || !ids.has(row.parent_session_id));
+  const childCounts = new Map<string, number>();
+  for (const row of allRows) {
+    if (row.parent_session_id && ids.has(row.parent_session_id)) childCounts.set(row.parent_session_id, (childCounts.get(row.parent_session_id) ?? 0) + 1);
+  }
 
   return {
-    sessions: rows.map(mapSessionRowToSummary),
+    sessions: rows.map((row) => mapSessionRowToSummary(row, childCounts)),
     total: rows.length,
     hasMore: false,
   };
@@ -151,9 +162,10 @@ function readProjectSessionsPageByPath(
     pagination.offset,
   ) as SessionRepositoryRow[];
   const total = sessionsDb.countSessionsByProjectPath(projectPath);
+  const childCounts = sessionsDb.countChildSessions(rows.map((row) => row.session_id));
 
   return {
-    sessions: rows.map(mapSessionRowToSummary),
+    sessions: rows.map((row) => mapSessionRowToSummary(row, childCounts)),
     total,
     hasMore: pagination.offset + rows.length < total,
   };

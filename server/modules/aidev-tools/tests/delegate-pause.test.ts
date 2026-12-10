@@ -9,7 +9,7 @@ process.env.AIDEV_RUNTIME = 'test-runtime';
 process.env.JWT_SECRET = 'test-secret';
 process.env.AIDEV_GATEWAY_URL = 'http://gateway.test';
 
-const { closeConnection, initializeDatabase, sessionsDb, delegatePausesDb } = await import('@/modules/database/index.js');
+const { closeConnection, getConnection, initializeDatabase, sessionsDb, delegatePausesDb } = await import('@/modules/database/index.js');
 const { delegatePauseService, pauseLifted, resumeMessage } = await import('@/modules/aidev-tools/delegate-pause.service.js');
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
@@ -155,5 +155,43 @@ test('a busy chat is tried again later; a chat that is no orchestration chat any
     await delegatePauseService.check(Date.now() + 9 * 24 * 3600_000);
     assert.equal(delegatePausesDb.count(), 0);
     assert.ok(calls.some((call) => call.path === '/notify-event' && call.body?.code === 'delegate.expired'));
+  });
+});
+
+test('a conductor turn a restart cut resumes its chat as "배포로 중단됨"; one still running, or one that ended, does not', async () => {
+  const text = resumeMessage([{ kind: 'interrupted', role: null, engine: 'claude', model: 'fable', task: '7단계까지 진행해', last_report: null }] as never);
+  assert.match(text, /^\[재개\] 배포로 중단됨/);
+  assert.match(text, /끊긴 턴의 명령: 7단계까지 진행해/);
+
+  await withDatabase(async () => {
+    mockGateway((call) => (call.path === '/route' ? { body: RESUME_ROUTE } : call.path === '/runs' ? { status: 201, body: { run_id: 79 } } : { body: { ok: true } }));
+    const turns: Array<{ content: string; options: Record<string, unknown> }> = [];
+    let busy = false;
+    delegatePauseService.configure({ runDetachedTurn: async (input) => { turns.push(input); busy = true; return { started: true, error: null }; }, isBusy: () => busy });
+    const running = { sessionId: 'orch-1', userId: 1, parentRunId: 60, engine: 'claude', model: 'fable', effort: 'high', task: '7단계까지 진행해', resumeOptions: base.resumeOptions };
+
+    // a turn of this process is running: recorded, not a pause the card shows, not resumed
+    delegatePauseService.markRunning(running);
+    assert.equal(delegatePausesDb.count(), 1);
+    assert.equal(delegatePauseService.list('orch-1').length, 0);
+    await delegatePauseService.check();
+    assert.equal(turns.length, 0);
+    // it ended normally: nothing left
+    delegatePauseService.clearRunning('orch-1');
+    assert.equal(delegatePausesDb.count(), 0);
+
+    // the server shut down mid-turn: the record outlives the shutdown's own ending of the turn …
+    delegatePauseService.markRunning(running);
+    delegatePauseService.close();
+    delegatePauseService.clearRunning('orch-1');
+    assert.equal(delegatePausesDb.count(), 1);
+    // … and the next process (the record predates it) resumes the chat once
+    getConnection().prepare('UPDATE delegate_pauses SET created_at = 0').run();
+    delegatePauseService.configure({ runDetachedTurn: async (input) => { turns.push(input); busy = true; return { started: true, error: null }; }, isBusy: () => busy });
+    await delegatePauseService.check();
+    assert.equal(turns.length, 1);
+    assert.match(turns[0].content, /^\[재개\] 배포로 중단됨[\s\S]*7단계까지 진행해/);
+    assert.equal(turns[0].options.permissionMode, 'acceptEdits');
+    assert.equal(delegatePausesDb.count(), 0);
   });
 });

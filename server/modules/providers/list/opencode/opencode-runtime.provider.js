@@ -326,7 +326,7 @@ async function spawnOpenCode(command, options = {}, ws, context) {
       opencodeProcess = spawnFunction('opencode', args, {
         cwd: workingDir,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, ...permissionOptions.env, ...aidevEnv },
+        env: { ...process.env, ...permissionOptions.env, ...aidevEnv, ...(options.agentCliEnv ?? {}) },
       });
 
       activeOpenCodeProcesses.set(processKey, opencodeProcess);
