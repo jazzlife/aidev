@@ -31,6 +31,9 @@ export function describeEvent(e: NotifyEvent) {
     case 'delegate.paused': return `일시정지: ${e.detail ?? '사용량 한도'} — 한도가 풀리면 자동으로 이어 갑니다`;
     case 'delegate.resumed': return `재개: ${e.detail ?? '사용량 한도가 풀려 작업을 이어 갑니다'}`;
     case 'delegate.expired': return `일시정지 만료: ${e.detail ?? '한도가 풀리지 않아 작업을 멈췄습니다'}`;
+    case 'delegate.dropped': return `자동 재개 실패: ${e.detail ?? '멈춘 작업을 이어 가지 못했습니다'}`;
+    // a runtime restart (a deploy, or a crash) cut a chat's live turn or its background work
+    case 'run.cut': return `${who}: ${e.detail ?? '서버가 다시 시작되며 진행 중이던 작업이 끊겼습니다'}`;
     default: return `${who}: ${e.detail ?? e.code}`;
   }
 }

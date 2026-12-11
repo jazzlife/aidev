@@ -150,6 +150,23 @@ CREATE TABLE IF NOT EXISTS delegate_pauses (
 );
 `;
 
+/**
+ * A chat whose provider process is alive: its turn, or the background work a finished turn left running (a Claude
+ * process held open for background agents and shells). Written when a run starts, removed when its provider process
+ * ends; a row a restart leaves behind is a chat whose work that restart cut (reported to the user at start-up).
+ * Times are epoch milliseconds.
+ */
+export const CHAT_LIVE_RUNS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chat_live_runs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    user_id INTEGER,
+    provider TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
 export const SESSIONS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,

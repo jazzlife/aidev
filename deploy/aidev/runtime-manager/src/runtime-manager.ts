@@ -21,6 +21,10 @@ const valid = validRuntimeName;
 const containerName = (name: string) => `aidev-cloudcli-${name}`;
 const networkName = (name: string, egress = false) => `aidev-${name}-${egress ? 'egress' : 'net'}`;
 const labels = (name: string) => ({ [label]: name, [managedLabel]: 'true' });
+// One user's runaway stays inside their runtime: 2026-12-11 a script that kept re-spawning itself started 569 node
+// processes (18 GB) and the host's OOM killer took down runtimes, laya and supabase with it. Busiest runtime so far:
+// 348 processes, 3.2 GB. Given at create, and applied in place to a runtime made before (no restart).
+const RUNTIME_LIMITS = { Memory: 10 * 1024 ** 3, MemorySwap: 12 * 1024 ** 3, PidsLimit: 2048 };
 fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
 if (!/^v1\.\d+$/.test(apiVersion)) throw new Error('Invalid Docker API version');
 
@@ -111,6 +115,7 @@ async function ensure(name: string) {
       HostConfig: {
         RestartPolicy: { Name: 'unless-stopped' },
         SecurityOpt: ['no-new-privileges:true'],
+        ...RUNTIME_LIMITS,
         Mounts: [
           { Type: 'bind', Source: `${hostKeyDir}/${name}.key`, Target: '/run/secrets/runtime-jwt', ReadOnly: true },
           { Type: 'volume', Source: `aidev_${name}-home`, Target: '/home/cloudcli' },
@@ -123,6 +128,9 @@ async function ensure(name: string) {
     current = await lookup('containers', containerName(name));
   }
   if (current.HostConfig.Privileged || Object.keys(current.HostConfig.PortBindings ?? {}).length || current.Mounts.some((m: any) => m.Source.includes('docker.sock'))) throw new Error('Unsafe runtime');
+  if (Object.entries(RUNTIME_LIMITS).some(([field, value]) => current.HostConfig[field] !== value)) {
+    await docker('POST', `/containers/${containerName(name)}/update`, RUNTIME_LIMITS);
+  }
   const nets = Object.keys(current.NetworkSettings.Networks);
   if (nets.length !== 2 || !nets.includes(networkName(name)) || !nets.includes(networkName(name, true))) throw new Error('Unsafe runtime networks');
   for (const peer of peers) await connect(networkName(name), peer);

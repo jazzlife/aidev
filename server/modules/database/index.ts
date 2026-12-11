@@ -28,3 +28,6 @@ export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories
 // delegatePausesDb: used by aidev-tools (delegate-pause.service) to keep an orchestration chat's work paused on a usage limit across restarts.
 export { delegatePausesDb } from './repositories/delegate-pauses.db.js';
 export type { DelegatePauseRow } from './repositories/delegate-pauses.db.js';
+// chatLiveRunsDb: used by WebSocket (dispatchRun) to record a chat's live provider process, and by the server entry to tell the user, after a restart, which chats' work it cut.
+export { chatLiveRunsDb } from './repositories/chat-live-runs.db.js';
+export type { ChatLiveRunRow } from './repositories/chat-live-runs.db.js';

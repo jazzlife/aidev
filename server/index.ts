@@ -88,7 +88,7 @@ chatRunRegistry.onRunSettled((sessionId, end) => {
   }
 });
 // An orchestration chat's conductor turn is recorded while it runs: a restart (a deploy) that cuts it resumes the chat
-// with "[재개] 배포로 중단됨" once the server is back (ORCHESTRATION-PLAN §18.3 L8).
+// with "[재개] 서버 재시작으로 중단됨" once the server is back (ORCHESTRATION-PLAN §18.3 L8).
 chatRunRegistry.onRunStarted((sessionId, start) => {
   // A new chat's routed run was created before the chat existed: it gets its chat now, not only when the turn ends.
   if (start.aidevRunId && start.firstTurn) void aidevToolsService.reportRunSession(start.aidevRunId, sessionId);
@@ -98,10 +98,33 @@ chatRunRegistry.onRunStarted((sessionId, start) => {
     model: start.conductor.model, effort: start.conductor.effort, task: start.conductor.command, resumeOptions: start.conductor.options,
   });
 });
+// A chat_live_runs row written before this process started is a chat whose live work the restart cut.
+const SERVER_PROCESS_STARTED_AT = Date.now();
+/**
+ * At start-up: tells the user which chats' live turn or background work the restart (a deploy, or a crash) cut, so it
+ * does not stop silently (2026-12-11 Lakmon). An orchestration chat whose conductor turn was cut is not told here: it
+ * resumes by itself (delegate pauses `interrupted`), and is told if that fails.
+ */
+function reportWorkCutByRestart(): void {
+  try {
+    for (const row of chatLiveRunsDb.takeStartedBefore(SERVER_PROCESS_STARTED_AT)) {
+      if (delegatePausesDb.listForSession(row.session_id).some((pause) => pause.kind === 'interrupted')) continue;
+      const session = sessionsDb.getSessionById(row.session_id);
+      if (!session) continue;
+      void aidevToolsService.reportNotification({
+        code: 'run.cut', sessionId: row.session_id, provider: row.provider,
+        meta: { message: '서버가 다시 시작되며 진행 중이던 작업(백그라운드 작업 포함)이 끊겼습니다 — 채팅에서 이어서 진행하라고 요청해 주세요' },
+      }, session.custom_name ?? null);
+      console.log(`[Chat] live work of ${row.session_id} was cut by the restart (running since ${new Date(row.started_at).toISOString()})`);
+    }
+  } catch (error) {
+    console.warn('[Chat] work cut by the restart not reported:', error instanceof Error ? error.message : error);
+  }
+}
 // delegate_task finds an orchestration chat's running turn among the chat runs.
 delegateTaskService.configure({ activeConductor: (aidevRunId) => chatRunRegistry.activeConductor(aidevRunId) });
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
-import { initializeDatabase, sessionsDb } from './modules/database/index.js';
+import { chatLiveRunsDb, delegatePausesDb, initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush, onNotificationEvent } from './modules/notifications/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);
@@ -432,6 +455,7 @@ async function startServer() {
                 runDetachedTurn: (input) => runDetachedChatTurn(input, { runtime: providerRuntimeService }),
                 isBusy: (sessionId) => chatRunRegistry.isProcessing(sessionId),
             });
+            reportWorkCutByRestart();
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {

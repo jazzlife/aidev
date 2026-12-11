@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import { sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
+import { chatLiveRunsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
@@ -369,6 +369,10 @@ async function dispatchRun(
     projectPath: session.project_path ?? clientOptions.projectPath,
   };
 
+  // The chat's provider process is alive from here until runtime.run settles — which, for a turn that left background
+  // work running (a Claude process held open for it), is long after the turn's own `complete`. A restart that cuts it
+  // leaves this row behind and the user is told at start-up (2026-12-11 Lakmon: background work died silently).
+  const liveRunId = recordLiveRun(sessionId, userId, provider);
   let failure: string | null = null;
   try {
     // Runs only now that the session is reserved, because an edit rewinds the
@@ -387,9 +391,27 @@ async function dispatchRun(
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    if (liveRunId) {
+      try {
+        chatLiveRunsDb.finish(liveRunId);
+      } catch {
+        // the row stays: at worst the next start-up reports a chat whose work had in fact ended
+      }
+    }
   }
 
   return { started: true, error: failure };
+}
+
+/** Records a chat's live provider process (see dispatchRun); null when it could not be written — never fails a send. */
+function recordLiveRun(sessionId: string, userId: string | number | null, provider: LLMProvider): string | null {
+  try {
+    const owner = Number(userId);
+    return chatLiveRunsDb.start({ sessionId, userId: Number.isInteger(owner) ? owner : null, provider });
+  } catch (error) {
+    console.warn('[Chat] live run not recorded:', error instanceof Error ? error.message : error);
+    return null;
+  }
 }
 
 /**

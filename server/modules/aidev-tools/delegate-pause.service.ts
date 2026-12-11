@@ -56,7 +56,7 @@ let closing = false;
 const label = (row: { role: string | null; engine: string; model: string | null }) => `${row.role ? `'${row.role}'(` : ''}${ENGINE_LABEL[row.engine] ?? row.engine}${row.model ? ` ${row.model}` : ''}${row.role ? ')' : ''}`;
 const clipText = (text: string | null, max: number) => (text && text.length > max ? `${text.slice(0, max)}…` : text ?? '');
 
-function notify(code: 'delegate.paused' | 'delegate.resumed' | 'delegate.expired', row: DelegatePauseRow, detail: string): void {
+function notify(code: 'delegate.paused' | 'delegate.resumed' | 'delegate.expired' | 'delegate.dropped', row: DelegatePauseRow, detail: string): void {
   const sessionName = sessionsDb.getSessionById(row.session_id)?.custom_name ?? null;
   void aidevToolsService.reportNotification({ code, sessionId: row.session_id, provider: row.engine, meta: { message: detail } }, sessionName);
 }
@@ -92,9 +92,9 @@ export function resumeMessage(rows: DelegatePauseRow[]): string {
   const subtasks = rows.filter((row) => row.kind === 'subtask');
   const lines = conductor || subtasks.length || !interrupted
     ? ['[재개] 사용량 한도가 풀려 멈췄던 작업을 이어서 진행하세요.']
-    : ['[재개] 배포로 중단됨 — 서버가 다시 시작되며 끊긴 지휘자 턴을 이어서 진행하세요. 진행 중이던 하위 작업도 멈췄으니 결과를 파일로 확인하고, 필요하면 받은 sessionId로 그 하위 대화를 이어 맡기세요.'];
+    : ['[재개] 서버 재시작으로 중단됨 — 서버가 다시 시작되며(배포 또는 장애) 끊긴 지휘자 턴을 이어서 진행하세요. 진행 중이던 하위 작업도 멈췄으니 결과를 파일로 확인하고, 필요하면 받은 sessionId로 그 하위 대화를 이어 맡기세요.'];
   if (interrupted && !conductor) {
-    lines.push(`${subtasks.length ? '그사이 배포로 서버가 다시 시작되어 지휘자 턴도 끊겼습니다. ' : ''}끊긴 턴의 명령: ${clipText(interrupted.task, 2000) || '(알 수 없음)'}`);
+    lines.push(`${subtasks.length ? '그사이 서버가 다시 시작되어 지휘자 턴도 끊겼습니다. ' : ''}끊긴 턴의 명령: ${clipText(interrupted.task, 2000) || '(알 수 없음)'}`);
   }
   if (conductor) lines.push(`지휘자 턴이 ${label(conductor)} 한도로 멈췄습니다. 그 턴의 명령: ${clipText(conductor.task, 2000) || '(알 수 없음)'}`);
   if (subtasks.length) {
@@ -126,9 +126,11 @@ async function resumeSession(sessionId: string, rows: DelegatePauseRow[]): Promi
     routed = await callGateway('POST', '/route', { text: content.slice(0, 32000), sessionId, resume: true, projectPath: typeof options.projectPath === 'string' ? options.projectPath : null }) as unknown as ResumeRoute;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // the chat is no orchestration chat any more (the switch was turned off): nothing will resume it
+    // the gateway does not take the chat as an orchestration chat (the switch was turned off, or — 2026-12-11 StepTicker —
+    // it never learned the chat): nothing will resume it, so the user is told instead of the work stopping silently
     if (/not an orchestration chat|오케스트레이션/i.test(message)) {
       delegatePausesDb.delete(rows.map((row) => row.id));
+      notify('delegate.dropped', base, '멈춘 작업을 자동으로 이어 가지 못했습니다 — 채팅에서 이어서 진행하라고 요청해 주세요');
       console.log(`[aidev-tools] delegate pause ${sessionId}: dropped — ${message}`);
     } else {
       console.warn(`[aidev-tools] delegate pause ${sessionId}: resume route failed: ${message}`);
@@ -228,7 +230,7 @@ export const delegatePauseService = {
 
   /**
    * An orchestration chat's conductor turn started (server/index.ts): recorded until it settles, so a restart that cuts
-   * it resumes the chat with "[재개] 배포로 중단됨". The same chat's later turn replaces the record.
+   * it resumes the chat with "[재개] 서버 재시작으로 중단됨". The same chat's later turn replaces the record.
    */
   markRunning(request: Pick<DelegatePauseRequest, 'sessionId' | 'userId' | 'parentRunId' | 'engine' | 'model' | 'effort' | 'task' | 'resumeOptions'>): void {
     if (closing) return;

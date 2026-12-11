@@ -150,6 +150,8 @@ test('a busy chat is tried again later; a chat that is no orchestration chat any
     await delegatePauseService.check();
     assert.equal(turns.length, 0);
     assert.equal(delegatePausesDb.count(), 0);
+    // dropped, but not silently: the user is told the work will not go on by itself
+    assert.ok(calls.some((call) => call.path === '/notify-event' && call.body?.code === 'delegate.dropped'));
 
     delegatePauseService.pause({ ...base, kind: 'conductor', sessionId: 'orch-1', engine: 'claude', model: 'opus', task: 'y', limitKind: 'model', blockedUntil: Date.now() + 3600_000 });
     await delegatePauseService.check(Date.now() + 9 * 24 * 3600_000);
@@ -158,9 +160,9 @@ test('a busy chat is tried again later; a chat that is no orchestration chat any
   });
 });
 
-test('a conductor turn a restart cut resumes its chat as "배포로 중단됨"; one still running, or one that ended, does not', async () => {
+test('a conductor turn a restart cut resumes its chat as "서버 재시작으로 중단됨"; one still running, or one that ended, does not', async () => {
   const text = resumeMessage([{ kind: 'interrupted', role: null, engine: 'claude', model: 'fable', task: '7단계까지 진행해', last_report: null }] as never);
-  assert.match(text, /^\[재개\] 배포로 중단됨/);
+  assert.match(text, /^\[재개\] 서버 재시작으로 중단됨/);
   assert.match(text, /끊긴 턴의 명령: 7단계까지 진행해/);
 
   await withDatabase(async () => {
@@ -190,7 +192,7 @@ test('a conductor turn a restart cut resumes its chat as "배포로 중단됨"; 
     delegatePauseService.configure({ runDetachedTurn: async (input) => { turns.push(input); busy = true; return { started: true, error: null }; }, isBusy: () => busy });
     await delegatePauseService.check();
     assert.equal(turns.length, 1);
-    assert.match(turns[0].content, /^\[재개\] 배포로 중단됨[\s\S]*7단계까지 진행해/);
+    assert.match(turns[0].content, /^\[재개\] 서버 재시작으로 중단됨[\s\S]*7단계까지 진행해/);
     assert.equal(turns[0].options.permissionMode, 'acceptEdits');
     assert.equal(delegatePausesDb.count(), 0);
   });
