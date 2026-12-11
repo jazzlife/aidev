@@ -31,3 +31,6 @@ export type { DelegatePauseRow } from './repositories/delegate-pauses.db.js';
 // chatLiveRunsDb: used by WebSocket (dispatchRun) to record a chat's live provider process, and by the server entry to tell the user, after a restart, which chats' work it cut.
 export { chatLiveRunsDb } from './repositories/chat-live-runs.db.js';
 export type { ChatLiveRunRow } from './repositories/chat-live-runs.db.js';
+// chatStopsDb: written by the server entry (a turn that failed or hit a usage limit, work a restart cut) and aidev-tools (a resume that failed); read by providers (/sessions/running) for the chat list.
+export { chatStopsDb } from './repositories/chat-stops.db.js';
+export type { ChatStopKind, ChatStopRow } from './repositories/chat-stops.db.js';

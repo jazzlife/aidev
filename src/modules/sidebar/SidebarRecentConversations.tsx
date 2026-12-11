@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Loader2, MessageSquare } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
 
@@ -9,6 +9,7 @@ import type { ProjectSession, RecentConversationListItem, SessionRowActions } fr
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
+import SessionStatusLine from '@/modules/sidebar/SessionStatusLine';
 
 type SidebarRecentConversationsProps = {
   conversations: RecentConversationListItem[];
@@ -206,14 +207,8 @@ export default function SidebarRecentConversations({
                   </span>
                   <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-3 text-muted-foreground">
                     <span className="truncate">{conversation.projectDisplayName}</span>
-                    {isProcessing ? (
-                      <>
-                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
-                        <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
-                          <Loader2 className="h-3 w-3 flex-shrink-0 animate-spin text-blue-500" />
-                        </Tooltip>
-                      </>
-                    ) : age && (
+                    {/* a running chat says who works on it in the status line below, instead of its age */}
+                    {!isProcessing && age && (
                       <>
                         <span className="flex-shrink-0 text-muted-foreground/40">·</span>
                         <time className="flex-shrink-0 tabular-nums" dateTime={conversation.lastActivity ?? undefined}>
@@ -228,6 +223,14 @@ export default function SidebarRecentConversations({
                       </>
                     )}
                   </span>
+                  <SessionStatusLine
+                    sessionId={conversation.sessionId}
+                    provider={conversation.provider}
+                    isProcessing={isProcessing}
+                    currentTime={currentTime}
+                    t={t}
+                    className="mt-0.5"
+                  />
                 </span>
               </a>
 
@@ -265,6 +268,7 @@ export default function SidebarRecentConversations({
                   count={childCount}
                   selectedSessionId={selectedSession?.id ? String(selectedSession.id) : null}
                   currentTime={currentTime}
+                  t={t}
                   onSelect={(child) => onConversationSelect(conversation.projectId, child.id, child.provider)}
                 />
               )}

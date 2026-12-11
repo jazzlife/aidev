@@ -72,6 +72,7 @@ onNotificationEvent(({ event, sessionName }: { event: { code?: string; sessionId
 // independent verification no longer wait for the chat to be opened (a `superseded` end is not settled, as in the apps).
 chatRunRegistry.onRunSettled((sessionId, end) => {
   if (end.aidevRunId) void aidevToolsService.reportRunEnd(end.aidevRunId, { sessionId, exitCode: end.exitCode, aborted: end.aborted, usageLimit: end.usageLimit });
+  recordChatStop(sessionId, end);
   // An orchestration chat's turn (docs/aidev/ORCHESTRATION-PLAN.md §6.5, §7.3): its sub-tasks stop with it, and a usage
   // limit (or the named Fable's own share) pauses the chat until it lifts. Every other turn has no conductor.
   if (end.conductor && end.aidevRunId) {
@@ -90,6 +91,11 @@ chatRunRegistry.onRunSettled((sessionId, end) => {
 // An orchestration chat's conductor turn is recorded while it runs: a restart (a deploy) that cuts it resumes the chat
 // with "[재개] 서버 재시작으로 중단됨" once the server is back (ORCHESTRATION-PLAN §18.3 L8).
 chatRunRegistry.onRunStarted((sessionId, start) => {
+  try {
+    chatStopsDb.clear(sessionId);
+  } catch {
+    // the chat list keeps showing the old stop until the next run clears it
+  }
   // A new chat's routed run was created before the chat existed: it gets its chat now, not only when the turn ends.
   if (start.aidevRunId && start.firstTurn) void aidevToolsService.reportRunSession(start.aidevRunId, sessionId);
   if (!start.conductor || !start.aidevRunId) return;
@@ -98,6 +104,20 @@ chatRunRegistry.onRunStarted((sessionId, start) => {
     model: start.conductor.model, effort: start.conductor.effort, task: start.conductor.command, resumeOptions: start.conductor.options,
   });
 });
+/**
+ * The chat list shows a chat whose turn did not finish (a usage limit, an error) until its next run. An orchestration
+ * chat's usage limit is shown by its pause instead; a turn the user stopped is not a stop.
+ */
+function recordChatStop(sessionId: string, end: { exitCode: number; aborted: boolean; usageLimit: { resetsAt?: number | null } | null; conductor: unknown; modelLimit: unknown }): void {
+  if (end.aborted || (end.exitCode === 0 && !end.usageLimit) || (end.conductor && (end.usageLimit || end.modelLimit))) return;
+  try {
+    chatStopsDb.set(sessionId, end.usageLimit
+      ? { kind: 'limit', detail: null, until: end.usageLimit.resetsAt ?? null }
+      : { kind: 'failed', detail: `exit ${end.exitCode}` });
+  } catch (error) {
+    console.warn('[Chat] stop not recorded:', error instanceof Error ? error.message : error);
+  }
+}
 // A chat_live_runs row written before this process started is a chat whose live work the restart cut.
 const SERVER_PROCESS_STARTED_AT = Date.now();
 /**
@@ -111,6 +131,7 @@ function reportWorkCutByRestart(): void {
       if (delegatePausesDb.listForSession(row.session_id).some((pause) => pause.kind === 'interrupted')) continue;
       const session = sessionsDb.getSessionById(row.session_id);
       if (!session) continue;
+      chatStopsDb.set(row.session_id, { kind: 'cut', detail: null });
       void aidevToolsService.reportNotification({
         code: 'run.cut', sessionId: row.session_id, provider: row.provider,
         meta: { message: '서버가 다시 시작되며 진행 중이던 작업(백그라운드 작업 포함)이 끊겼습니다 — 채팅에서 이어서 진행하라고 요청해 주세요' },
@@ -124,7 +145,7 @@ function reportWorkCutByRestart(): void {
 // delegate_task finds an orchestration chat's running turn among the chat runs.
 delegateTaskService.configure({ activeConductor: (aidevRunId) => chatRunRegistry.activeConductor(aidevRunId) });
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
-import { chatLiveRunsDb, delegatePausesDb, initializeDatabase, sessionsDb } from './modules/database/index.js';
+import { chatLiveRunsDb, chatStopsDb, delegatePausesDb, initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush, onNotificationEvent } from './modules/notifications/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);

@@ -189,6 +189,46 @@ export type SyncProcessingSessions = (
 /** Reports whether one session is currently producing a response. */
 export type IsSessionProcessing = (sessionId?: string | null) => boolean;
 
+/** A sub-task an orchestration chat's conductor handed to a sub-agent, running now; engine and model are null until assigned. Times are client-clock epoch ms. */
+export type SessionWorker = {
+  role: string | null;
+  engine: string | null;
+  model: string | null;
+  /** Its sub-conversation (a child session), once the engine named one. */
+  sessionId: string | null;
+  startedAt: number;
+  lastProgressAt: number;
+};
+
+/**
+ * Why a chat that is not running stopped without finishing: `paused` on a usage limit and `resuming` after a restart
+ * (orchestration chats, which go on by themselves), `cut` by a restart, `failed` in an error, `limit` on a usage limit.
+ * `until` is the expected reset (client clock), when known.
+ */
+export type SessionStop = {
+  kind: 'paused' | 'resuming' | 'cut' | 'failed' | 'limit';
+  detail: string | null;
+  until: number | null;
+};
+
+/**
+ * What the chat list shows about one chat beside its title, from the server's 5-second poll: who works on its running
+ * turn (the turn's own model, or the sub-agents an orchestration chat runs), the tool approvals it waits on and when it
+ * last made progress — or why it stopped. Read it with useSessionListStatus.
+ */
+export type SessionListStatus = {
+  running: {
+    provider: string;
+    model: string | null;
+    startedAt: number;
+    /** The turn's or any of its sub-agents' last event (client clock). */
+    lastProgressAt: number;
+    workers: SessionWorker[];
+    approvals: number;
+  } | null;
+  stop: SessionStop | null;
+};
+
 /** One running session as reported by the server, before it is folded into the client-side activity map. */
 export type SessionActivitySnapshot = {
   sessionId: string;

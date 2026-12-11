@@ -188,5 +188,21 @@
     "emptyTitle": "실행 중인 세션이 없습니다",
     "emptyDescription": "응답을 만드는 중인 작업이 여기에 나타납니다.",
     "noMatchingSessions": "검색과 일치하는 실행 중인 세션이 없습니다."
+  },
+  "sessionStatus": {
+    "approval": "승인 대기 {{count}}건",
+    "workersMore": "{{who}} 외 {{count}}",
+    "quiet": "{{who}} · {{minutes}}분째 응답 없음",
+    "workingFor": "{{who}} 작업 중 · {{minutes}}분",
+    "working": "{{who}} 작업 중",
+    "pausedUntil": "일시정지 ({{detail}}) · {{until}} 재개 예정",
+    "paused": "일시정지 ({{detail}})",
+    "limitUntil": "사용량 한도로 멈춤 · {{until}} 해제 예정",
+    "limit": "사용량 한도로 멈춤",
+    "resuming": "재시작 후 이어 가는 중",
+    "cutDetail": "멈춤 · {{detail}}",
+    "cut": "멈춤 · 서버 재시작으로 끊김",
+    "failed": "오류로 멈춤",
+    "childWorking": "작업 중"
   }
 }

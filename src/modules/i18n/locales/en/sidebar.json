@@ -172,5 +172,21 @@
     "deleteFolderWarning": "The folder and every file in it are deleted from disk. Changes not committed and pushed cannot be recovered. A remote repository such as GitHub is not deleted.",
     "deleteFolderConfirm": "Delete the folder",
     "back": "Back"
+  },
+  "sessionStatus": {
+    "approval": "Waiting for approval ({{count}})",
+    "workersMore": "{{who}} +{{count}}",
+    "quiet": "{{who}} · no response for {{minutes}} min",
+    "workingFor": "{{who}} working · {{minutes}} min",
+    "working": "{{who}} working",
+    "pausedUntil": "Paused ({{detail}}) · resumes {{until}}",
+    "paused": "Paused ({{detail}})",
+    "limitUntil": "Stopped on a usage limit · resets {{until}}",
+    "limit": "Stopped on a usage limit",
+    "resuming": "Resuming after a restart",
+    "cutDetail": "Stopped · {{detail}}",
+    "cut": "Stopped · cut by a server restart",
+    "failed": "Stopped on an error",
+    "childWorking": "Working"
   }
 }

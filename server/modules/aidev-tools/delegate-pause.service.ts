@@ -1,5 +1,5 @@
 import { aidevToolsService, callGateway } from '@/modules/aidev-tools/aidev-tools.service.js';
-import { delegatePausesDb, sessionsDb } from '@/modules/database/index.js';
+import { chatStopsDb, delegatePausesDb, sessionsDb } from '@/modules/database/index.js';
 import type { DelegatePauseRow } from '@/modules/database/index.js';
 
 /**
@@ -130,6 +130,7 @@ async function resumeSession(sessionId: string, rows: DelegatePauseRow[]): Promi
     // it never learned the chat): nothing will resume it, so the user is told instead of the work stopping silently
     if (/not an orchestration chat|오케스트레이션/i.test(message)) {
       delegatePausesDb.delete(rows.map((row) => row.id));
+      chatStopsDb.set(sessionId, { kind: 'cut', detail: '자동 재개 실패' });
       notify('delegate.dropped', base, '멈춘 작업을 자동으로 이어 가지 못했습니다 — 채팅에서 이어서 진행하라고 요청해 주세요');
       console.log(`[aidev-tools] delegate pause ${sessionId}: dropped — ${message}`);
     } else {
@@ -262,6 +263,24 @@ export const delegatePauseService = {
       blockedUntil: row.blocked_until, createdAt: row.created_at, expiresAt: row.expires_at, task: clipText(row.task, 300) || null,
       detail: `${row.kind === 'conductor' ? '지휘자 턴' : row.role ? `'${row.role}' 작업` : '하위 작업'}(${ENGINE_LABEL[row.engine] ?? row.engine}${row.model ? ` ${row.model}` : ''} ${row.limit_kind === 'model' ? '모델 몫' : '사용량'} 한도)`,
     }));
+  },
+
+  /**
+   * Chats whose orchestration work waits, for the chat list (providers' /sessions/running): `paused` on a usage limit
+   * (`until`: the expected reset), `resuming` when a restart cut the conductor turn and it resumes by itself shortly.
+   */
+  waitingChats(): Array<{ sessionId: string; kind: 'paused' | 'resuming'; detail: string; until: number | null }> {
+    const bySession = new Map<string, { sessionId: string; kind: 'paused' | 'resuming'; detail: string; until: number | null }>();
+    for (const row of delegatePausesDb.list()) {
+      // a conductor turn this process runs is not waiting
+      if (row.kind === 'interrupted' && row.created_at >= PROCESS_STARTED_AT) continue;
+      const entry = row.kind === 'interrupted'
+        ? { sessionId: row.session_id, kind: 'resuming' as const, detail: '재시작 후 이어 가는 중', until: null }
+        : { sessionId: row.session_id, kind: 'paused' as const, detail: `${label(row)} 한도`, until: row.blocked_until };
+      // a limit pause says more than the resume that follows it
+      if (!bySession.has(row.session_id) || entry.kind === 'paused') bySession.set(row.session_id, entry);
+    }
+    return [...bySession.values()];
   },
 
   /** Cancels one pause of the chat (the card's cancel button); false when there was none. */

@@ -8,6 +8,7 @@ import { LLMProviderLogo } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import { WorkingChildMark } from '@/modules/sidebar/SessionStatusLine';
 
 /** One sub-conversation as `GET /api/providers/sessions/:id/children` lists it. */
 type ChildSession = {
@@ -51,6 +52,7 @@ type SidebarChildSessionsProps = {
   count: number;
   selectedSessionId: string | null;
   currentTime: Date;
+  t: TFunction;
   onSelect: (child: ChildSession) => void;
 };
 
@@ -59,7 +61,7 @@ type SidebarChildSessionsProps = {
  * sub-tasks, engine CLIs its agent ran — ORCHESTRATION-PLAN §18.2) while that row has them open.
  * They open like any session; deleting or archiving the chat takes them along on the server.
  */
-export default function SidebarChildSessions({ parentSessionId, open, count, selectedSessionId, currentTime, onSelect }: SidebarChildSessionsProps) {
+export default function SidebarChildSessions({ parentSessionId, open, count, selectedSessionId, currentTime, t, onSelect }: SidebarChildSessionsProps) {
   // The sub-conversations, read when the list opens (the list payloads carry only the count); null while loading.
   const [children, setChildren] = useState<ChildSession[] | null>(null);
 
@@ -101,6 +103,7 @@ export default function SidebarChildSessions({ parentSessionId, open, count, sel
               <LLMProviderLogo provider={child.provider} className="h-3 w-3 flex-shrink-0" />
               <span className="min-w-0 flex-1 truncate text-[12px]" title={child.summary}>{child.summary || child.id}</span>
               {child.model && <span className="max-w-20 flex-shrink-0 truncate text-[10px] text-muted-foreground">{child.model}</span>}
+              <WorkingChildMark parentSessionId={parentSessionId} childSessionId={child.id} t={t} />
               {age && <span className="flex-shrink-0 text-[10px] tabular-nums text-muted-foreground">{age}</span>}
             </a>
           );

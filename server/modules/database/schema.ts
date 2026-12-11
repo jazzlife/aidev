@@ -167,6 +167,22 @@ CREATE TABLE IF NOT EXISTS chat_live_runs (
 );
 `;
 
+/**
+ * Why a chat stopped without finishing, shown in the chat list until its next run starts: `cut` (a restart cut its
+ * work, or its automatic resume failed), `failed` (its turn ended in an error), `limit` (a usage limit stopped it;
+ * `until` is the expected reset). Times are epoch milliseconds.
+ */
+export const CHAT_STOPS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chat_stops (
+    session_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    until INTEGER,
+    at INTEGER NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
 export const SESSIONS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,

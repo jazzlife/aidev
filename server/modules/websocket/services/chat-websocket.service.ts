@@ -314,6 +314,7 @@ async function dispatchRun(
     userId,
     aidevRunId: Number.isInteger(aidevRunId) && aidevRunId > 0 ? aidevRunId : null,
     conductor,
+    model: typeof clientOptions.model === 'string' && clientOptions.model ? clientOptions.model : null,
   });
 
   if (!run) {

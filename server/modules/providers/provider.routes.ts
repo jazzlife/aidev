@@ -802,7 +802,9 @@ router.get(
   '/sessions/running',
   asyncHandler(async (_req: Request, res: Response) => {
     const sessions = sessionsService.listRunningSessions();
-    res.json(createApiSuccessResponse({ sessions }));
+    // the chat list's other states ride the same 5-second poll: chats that stopped without finishing
+    // `now`: the server's clock, so the apps read the times above against their own
+    res.json(createApiSuccessResponse({ sessions, stopped: sessionsService.listStoppedSessions(), now: Date.now() }));
   }),
 );
 

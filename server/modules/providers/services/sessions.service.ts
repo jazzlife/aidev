@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { delegatePauseService, delegateTaskService } from '@/modules/aidev-tools/index.js';
+import type { SubTaskWorker } from '@/modules/aidev-tools/index.js';
+import { chatStopsDb, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
@@ -173,15 +175,38 @@ export const sessionsService = {
     /** The owning project, so a project list can mark projects with a running conversation (null when the session has no row yet). */
     projectId: string | null;
     projectPath: string | null;
+    model: string | null;
+    lastEventAt: number;
+    /** An orchestration chat's sub-tasks running now: the chat list shows who is working. */
+    workers: SubTaskWorker[];
+    /** Tool approvals the turn waits on. */
+    approvals: number;
   }> {
     const projectCache = new Map<string, string | null>();
+    const workers = delegateTaskService.runningWorkers();
     return chatRunRegistry.listRunningRuns().map((run) => {
       const projectPath = sessionsDb.getSessionById(run.sessionId)?.project_path?.trim() || null;
       if (projectPath && !projectCache.has(projectPath)) {
         projectCache.set(projectPath, projectsDb.getProjectPath(projectPath)?.project_id ?? null);
       }
-      return { ...run, projectId: projectPath ? projectCache.get(projectPath) ?? null : null, projectPath };
+      const approvals = providerRegistry.listProviders().reduce((count, provider) => count + (provider.runtime.permissions?.listPending(run.sessionId).length ?? 0), 0);
+      return { ...run, projectId: projectPath ? projectCache.get(projectPath) ?? null : null, projectPath, workers: workers.get(run.sessionId) ?? [], approvals };
     });
+  },
+
+  /**
+   * Chats that stopped without finishing, for the chat list: a usage-limit pause or a resume after a restart
+   * (orchestration chats), a restart that cut the work, a turn that ended in an error or on a usage limit. A chat
+   * running now is not listed.
+   */
+  listStoppedSessions(): Array<{ sessionId: string; kind: 'paused' | 'resuming' | 'cut' | 'failed' | 'limit'; detail: string | null; until: number | null; at: number | null }> {
+    const stopped = new Map<string, { sessionId: string; kind: 'paused' | 'resuming' | 'cut' | 'failed' | 'limit'; detail: string | null; until: number | null; at: number | null }>();
+    for (const row of chatStopsDb.listRecent()) {
+      stopped.set(row.session_id, { sessionId: row.session_id, kind: row.kind, detail: row.detail, until: row.until, at: row.at });
+    }
+    // what the chat waits for now says more than how it stopped
+    for (const waiting of delegatePauseService.waitingChats()) stopped.set(waiting.sessionId, { ...waiting, at: null });
+    return [...stopped.values()].filter((entry) => !chatRunRegistry.isProcessing(entry.sessionId));
   },
 
   /**

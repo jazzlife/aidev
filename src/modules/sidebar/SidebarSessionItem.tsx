@@ -11,6 +11,7 @@ import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
+import SessionStatusLine from '@/modules/sidebar/SessionStatusLine';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -186,12 +187,13 @@ function SidebarSessionItem({
                   <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
                 )}
               </div>
-              <div className="mt-0.5 flex items-center">
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 {sessionView.messageCount > 0 && (
                   <Badge variant="secondary" className="px-1 py-0 text-xs">
                     {sessionView.messageCount}
                   </Badge>
                 )}
+                <SessionStatusLine sessionId={session.id} provider={session.__provider} isProcessing={isProcessing} currentTime={currentTime} t={t} />
               </div>
             </div>
 
@@ -408,8 +410,9 @@ function SidebarSessionItem({
                   </span>
                 )}
               </div>
-              <div className="mt-0.5 flex items-center">
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 {sessionView.messageCount > 0 && <Badge variant="secondary" className="px-1 py-0 text-xs">{sessionView.messageCount}</Badge>}
+                <SessionStatusLine sessionId={session.id} provider={session.__provider} isProcessing={isProcessing} currentTime={currentTime} t={t} />
               </div>
             </div>
           </div>
@@ -442,6 +445,7 @@ function SidebarSessionItem({
         count={childCount}
         selectedSessionId={selectedSession?.id ?? null}
         currentTime={currentTime}
+        t={t}
         onSelect={(child) => onSessionSelect({ id: child.id, summary: child.summary, lastActivity: child.lastActivity, __provider: child.provider, __projectId: project.projectId }, project.projectId)}
       />
     )}

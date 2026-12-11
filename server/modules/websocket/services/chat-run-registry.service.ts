@@ -47,6 +47,10 @@ type ChatRun = {
   aidevRunId: number | null;
   /** An orchestration chat's turn (aidev payload `delegation: true`): what it ran with; null for every other turn. */
   conductor: ConductorTurn | null;
+  /** The model the turn runs on as the composer sent it (null: the provider's default) — the chat list's "who works". */
+  model: string | null;
+  /** The provider's last event: the chat list tells a turn that went quiet for long. */
+  lastEventAt: number;
 };
 
 /**
@@ -155,6 +159,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   }
 
   run.lastSeq += 1;
+  run.lastEventAt = Date.now();
 
   const outbound: NormalizedMessage = {
     ...message,
@@ -256,6 +261,7 @@ export const chatRunRegistry = {
     aidevRunId?: number | null;
     /** An orchestration chat's turn: what it runs with (ORCHESTRATION-PLAN §6.3). */
     conductor?: ConductorTurn | null;
+    model?: string | null;
   }): ChatRun | null {
     const existing = runs.get(input.appSessionId);
     if (existing && existing.status === 'running') {
@@ -274,6 +280,8 @@ export const chatRunRegistry = {
       completedAt: null,
       aidevRunId: input.aidevRunId ?? null,
       conductor: input.conductor ?? null,
+      model: input.model ?? null,
+      lastEventAt: Date.now(),
     };
 
     run.writer = new ChatSessionWriter({
@@ -347,6 +355,8 @@ export const chatRunRegistry = {
     provider: LLMProvider;
     startedAt: number;
     lastSeq: number;
+    model: string | null;
+    lastEventAt: number;
   }> {
     return Array.from(runs.values())
       .filter((run) => run.status === 'running')
@@ -355,6 +365,8 @@ export const chatRunRegistry = {
         provider: run.provider,
         startedAt: run.startedAt,
         lastSeq: run.lastSeq,
+        model: run.model,
+        lastEventAt: run.lastEventAt,
       }));
   },
 

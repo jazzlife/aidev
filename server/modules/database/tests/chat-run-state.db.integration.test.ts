@@ -7,6 +7,7 @@ import test from 'node:test';
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { chatLiveRunsDb } from '@/modules/database/repositories/chat-live-runs.db.js';
+import { chatStopsDb } from '@/modules/database/repositories/chat-stops.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -63,5 +64,20 @@ test('deleting the chat removes its row', async () => {
     chatLiveRunsDb.start({ sessionId: 'chat-gone', userId: 3, provider: 'claude' });
     getConnection().prepare('DELETE FROM sessions WHERE session_id = ?').run('chat-gone');
     assert.deepEqual(chatLiveRunsDb.takeStartedBefore(Date.now() + 1), []);
+  });
+});
+
+test('a chat stop is kept until the chat runs again, and an old one is no longer shown', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createSession('chat-stopped', 'claude', '/workspace/demo', 'Stopped');
+    sessionsDb.createSession('chat-old', 'claude', '/workspace/demo', 'Old');
+    chatStopsDb.set('chat-stopped', { kind: 'failed', detail: 'exit 1' });
+    chatStopsDb.set('chat-stopped', { kind: 'limit', detail: null, until: 123 });
+    chatStopsDb.set('chat-old', { kind: 'cut', detail: null });
+    getConnection().prepare('UPDATE chat_stops SET at = ? WHERE session_id = ?').run(Date.now() - 4 * 24 * 3600_000, 'chat-old');
+
+    assert.deepEqual(chatStopsDb.listRecent().map((row) => [row.session_id, row.kind, row.until]), [['chat-stopped', 'limit', 123]]);
+    chatStopsDb.clear('chat-stopped');
+    assert.deepEqual(chatStopsDb.listRecent(), []);
   });
 });

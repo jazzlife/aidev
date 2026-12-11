@@ -197,3 +197,24 @@ test('a conductor turn a restart cut resumes its chat as "서버 재시작으로
     assert.equal(delegatePausesDb.count(), 0);
   });
 });
+
+test('the chat list sees a chat paused on a limit or resuming after a restart, not one whose conductor turn runs now', async () => {
+  await withDatabase(async () => {
+    sessionsDb.createAppSession('orch-2', 'claude', '/workspace/demo', 'demo 2');
+    delegatePauseService.configure({ runDetachedTurn: async () => ({ started: false, error: null }), isBusy: () => true });
+    const running = { sessionId: 'orch-1', userId: 1, parentRunId: 60, engine: 'claude', model: 'fable', effort: 'high', task: 'go', resumeOptions: base.resumeOptions };
+    delegatePauseService.markRunning(running);
+    assert.deepEqual(delegatePauseService.waitingChats(), []);
+
+    // the record predates this process: the turn was cut and resumes
+    getConnection().prepare('UPDATE delegate_pauses SET created_at = 0').run();
+    assert.deepEqual(delegatePauseService.waitingChats().map((chat) => [chat.sessionId, chat.kind]), [['orch-1', 'resuming']]);
+
+    mockGateway(() => ({ body: { ok: true } }));
+    delegatePauseService.pause({ ...base, kind: 'subtask', sessionId: 'orch-2', role: '디자인', engine: 'gemini', model: 'gemini-4-neon', task: '시안', limitKind: 'account', blockedUntil: 4_000_000_000_000 });
+    const waiting = new Map(delegatePauseService.waitingChats().map((chat) => [chat.sessionId, chat]));
+    assert.equal(waiting.get('orch-2')?.kind, 'paused');
+    assert.equal(waiting.get('orch-2')?.until, 4_000_000_000_000);
+    assert.match(waiting.get('orch-2')?.detail ?? '', /'디자인'\(Gemini gemini-4-neon\) 한도/);
+  });
+});

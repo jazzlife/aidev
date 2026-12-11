@@ -71,6 +71,8 @@ type EngineTurn = {
 type Task = {
   id: string;
   conductorRunId: number;
+  /** The orchestration chat the sub-task works for. */
+  appSessionId: string;
   cwd: string;
   mode: DelegateMode;
   abort: AbortController;
@@ -86,6 +88,8 @@ type Task = {
   result: DelegateResult | null;
   done: Promise<DelegateResult>;
 };
+/** A running sub-task as the chat list shows it (engine and model are null until the gateway assigned them). */
+export type SubTaskWorker = { role: string | null; engine: string | null; model: string | null; sessionId: string | null; startedAt: number; lastProgressAt: number };
 /** A sub-conversation being continued: its child session, engine and the engine's own conversation id. */
 type ChildConversation = { id: string; provider: string; resumeId: string };
 
@@ -481,7 +485,7 @@ export const delegateTaskService = {
     }
     const meta = child ? childMeta.get(child.id) : undefined;
     const task: Task = {
-      id: randomUUID(), conductorRunId, cwd: conductor.cwd, mode, abort: new AbortController(), stopReason: null, startedAt: Date.now(), lastProgress: 0, finishedAt: 0,
+      id: randomUUID(), conductorRunId, appSessionId, cwd: conductor.cwd, mode, abort: new AbortController(), stopReason: null, startedAt: Date.now(), lastProgress: 0, finishedAt: 0,
       maxWaitSec: MAX_WAIT_SEC_BY_ENGINE[conductor.provider] ?? MAX_WAIT_SEC,
       base: { role: input.role?.trim() || meta?.role || null, agent: input.agent?.trim() || meta?.agent || null, engine: null, model: null, effort: null, runId: null, sessionId: child?.id },
       result: null, done: Promise.resolve(null as never),
@@ -502,6 +506,21 @@ export const delegateTaskService = {
     const task = tasks.get(taskId);
     if (!task || task.conductorRunId !== conductorRunId) return { status: 'expired', taskId, message: '이 하위 작업을 찾지 못했습니다(다른 턴의 작업이거나 지휘자 턴이 끝나 정리됨)' };
     return waitFor(task, waitSec);
+  },
+
+  /**
+   * The sub-tasks still running, by chat: who works (role, engine, model), its sub-conversation, and the engine's last
+   * event. Read by providers' /sessions/running so the chat list shows who is working.
+   */
+  runningWorkers(): Map<string, SubTaskWorker[]> {
+    const byChat = new Map<string, SubTaskWorker[]>();
+    for (const task of tasks.values()) {
+      if (task.result) continue;
+      const worker: SubTaskWorker = { role: task.base.role ?? null, engine: task.base.engine ?? null, model: task.base.model ?? null,
+        sessionId: task.base.sessionId ?? null, startedAt: task.startedAt, lastProgressAt: task.lastProgress || task.startedAt };
+      byChat.set(task.appSessionId, [...(byChat.get(task.appSessionId) ?? []), worker]);
+    }
+    return byChat;
   },
 
   /** The conductor's run settled (server/index.ts): its sub-tasks stop (their conversations stay, as child sessions). */
