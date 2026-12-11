@@ -8,7 +8,7 @@ import { LLMProviderLogo } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { LLMProvider } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
-import { WorkingChildMark } from '@/modules/sidebar/SessionStatusLine';
+import { WorkingChildMark } from '@/modules/sidebar/SessionStatusIcon';
 
 /** One sub-conversation as `GET /api/providers/sessions/:id/children` lists it. */
 type ChildSession = {

@@ -11,7 +11,7 @@ import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
-import SessionStatusLine from '@/modules/sidebar/SessionStatusLine';
+import SessionStatusIcon from '@/modules/sidebar/SessionStatusIcon';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -175,25 +175,24 @@ function SidebarSessionItem({
                   {sessionView.sessionName}
                 </div>
                 {childCount > 0 && <SubSessionCount count={childCount} open={childrenOpen} t={t} />}
-                {isProcessing ? (
-                  <span className="ml-auto flex-shrink-0">
-                    <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-md text-blue-500">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      </span>
-                    </Tooltip>
-                  </span>
-                ) : compactSessionAge && (
-                  <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
-                )}
+                <SessionStatusIcon
+                  sessionId={session.id}
+                  provider={session.__provider}
+                  isProcessing={isProcessing}
+                  currentTime={currentTime}
+                  t={t}
+                  className="ml-auto"
+                  fallback={compactSessionAge && (
+                    <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
+                  )}
+                />
               </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+              <div className="mt-0.5 flex items-center">
                 {sessionView.messageCount > 0 && (
                   <Badge variant="secondary" className="px-1 py-0 text-xs">
                     {sessionView.messageCount}
                   </Badge>
                 )}
-                <SessionStatusLine sessionId={session.id} provider={session.__provider} isProcessing={isProcessing} currentTime={currentTime} t={t} />
               </div>
             </div>
 
@@ -386,20 +385,14 @@ function SidebarSessionItem({
                   {sessionView.sessionName}
                 </div>
                 {childCount > 0 && <SubSessionCount count={childCount} open={childrenOpen} t={t} />}
-                {isProcessing ? (
-                  <span
-                    className={cn(
-                      'ml-auto flex-shrink-0 transition-opacity duration-200',
-                      isEditing ? 'opacity-0' : 'group-hover:opacity-0',
-                    )}
-                  >
-                    <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-md text-blue-500">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      </span>
-                    </Tooltip>
-                  </span>
-                ) : compactSessionAge && (
+                <SessionStatusIcon
+                  sessionId={session.id}
+                  provider={session.__provider}
+                  isProcessing={isProcessing}
+                  currentTime={currentTime}
+                  t={t}
+                  className={cn('ml-auto transition-opacity duration-200', isEditing ? 'opacity-0' : 'group-hover:opacity-0')}
+                  fallback={compactSessionAge && (
                   <span
                     className={cn(
                       'ml-auto flex-shrink-0 text-[11px] text-muted-foreground transition-opacity duration-200',
@@ -408,11 +401,11 @@ function SidebarSessionItem({
                   >
                     {compactSessionAge}
                   </span>
-                )}
+                  )}
+                />
               </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+              <div className="mt-0.5 flex items-center">
                 {sessionView.messageCount > 0 && <Badge variant="secondary" className="px-1 py-0 text-xs">{sessionView.messageCount}</Badge>}
-                <SessionStatusLine sessionId={session.id} provider={session.__provider} isProcessing={isProcessing} currentTime={currentTime} t={t} />
               </div>
             </div>
           </div>

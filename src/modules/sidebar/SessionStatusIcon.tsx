@@ -1,8 +1,10 @@
 import { CirclePause, Loader2, OctagonAlert, RotateCw, ShieldAlert, TriangleAlert } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 
 import { useSessionListStatus } from '@/shared/context/SessionProtectionContext';
+import { Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { SessionListStatus, SessionWorker } from '@/shared/types';
 
@@ -14,9 +16,9 @@ type Tone = 'working' | 'waiting' | 'stopped';
 type StatusLine = { tone: Tone; icon: LucideIcon; spin?: boolean; text: string };
 
 const TONE_CLASSES: Record<Tone, string> = {
-  working: 'text-blue-600 dark:text-blue-400',
-  waiting: 'text-amber-600 dark:text-amber-400',
-  stopped: 'text-red-600 dark:text-red-400',
+  working: 'text-blue-500',
+  waiting: 'text-amber-500',
+  stopped: 'text-red-500',
 };
 
 const engineLabel = (engine: string | null, model: string | null) =>
@@ -29,7 +31,7 @@ const minutesSince = (time: number, now: number) => Math.max(0, Math.floor((now 
 
 const clockTime = (time: number) => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-/** The line a chat's row shows, by priority: approvals, quiet, who works — or why it stopped. Null: nothing to say. */
+/** What a chat's row tells, by priority: approvals, quiet, who works — or why it stopped. Null: nothing to say. */
 function describeStatus(status: SessionListStatus | null, isProcessing: boolean, provider: string, now: number, t: TFunction): StatusLine | null {
   const running = status?.running ?? null;
   if (running || isProcessing) {
@@ -82,36 +84,49 @@ function describeStatus(status: SessionListStatus | null, isProcessing: boolean,
   }
 }
 
-type SessionStatusLineProps = {
+type SessionStatusIconProps = {
   sessionId: string;
   provider: string;
   /** The client's own view, so a turn just sent shows before the next poll lists it. */
   isProcessing: boolean;
   currentTime: Date;
   t: TFunction;
+  /** Shown instead when there is nothing to tell (the row's age). */
+  fallback?: ReactNode;
+  /** Shown before the icon when it shows (a separator). */
+  leading?: ReactNode;
+  /** Without the 20px box: for a row whose meta line is one text line. */
+  bare?: boolean;
   className?: string;
 };
 
 /**
- * Used by SidebarSessionItem and SidebarRecentConversations: the line under a chat's title that tells, from the list
- * alone, who is working on it and that it moves, that it waits on an approval or went quiet, or why it stopped.
+ * Used by SidebarSessionItem and SidebarRecentConversations: one icon in the row's spinner/age spot that tells, from
+ * the list alone, that a chat works (spinning), waits on an approval or went quiet, or why it stopped; the tooltip says
+ * who works on it and for how long.
  */
-export default function SessionStatusLine({ sessionId, provider, isProcessing, currentTime, t, className }: SessionStatusLineProps) {
+export default function SessionStatusIcon({ sessionId, provider, isProcessing, currentTime, t, fallback = null, leading = null, bare = false, className }: SessionStatusIconProps) {
   const status = useSessionListStatus(sessionId);
   const line = describeStatus(status, isProcessing, provider, currentTime.getTime(), t);
-  if (!line) return null;
+  if (!line) return <>{fallback}</>;
   const Icon = line.icon;
   return (
-    <span
-      role="status"
-      data-testid="session-status-line"
-      data-tone={line.tone}
-      title={line.text}
-      className={cn('flex min-w-0 items-center gap-1 text-[11px] leading-4', TONE_CLASSES[line.tone], className)}
-    >
-      <Icon className={cn('h-3 w-3 flex-shrink-0', line.spin && 'animate-spin')} aria-hidden />
-      <span className="min-w-0 truncate">{line.text}</span>
-    </span>
+    <>
+      {leading}
+      <span className={cn('flex-shrink-0', className)}>
+        <Tooltip content={line.text} position="top">
+          <span
+            role="status"
+            aria-label={line.text}
+            data-testid="session-status-icon"
+            data-tone={line.tone}
+            className={cn('flex items-center justify-center', !bare && 'h-5 w-5 rounded-md', TONE_CLASSES[line.tone])}
+          >
+            <Icon className={cn('h-3 w-3', line.spin && 'animate-spin')} aria-hidden />
+          </span>
+        </Tooltip>
+      </span>
+    </>
   );
 }
 

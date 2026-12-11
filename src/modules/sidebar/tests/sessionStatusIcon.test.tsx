@@ -7,14 +7,14 @@ import { test, vi } from 'vitest';
 import type { SessionListStatus } from '@/shared/types';
 
 /**
- * The line under a chat's title must tell, from the list alone, who works on it and that it moves, that it waits on an
- * approval or went quiet, or why it stopped.
+ * One icon in a chat row's spinner/age spot must tell, from the list alone, that it works, waits on an approval or went
+ * quiet, or why it stopped — and its tooltip who works on it. With nothing to tell, the row's age shows instead.
  */
 
 let status: SessionListStatus | null = null;
 vi.mock('@/shared/context/SessionProtectionContext', () => ({ useSessionListStatus: () => status }));
 
-const { default: SessionStatusLine, WorkingChildMark } = await import('@/modules/sidebar/SessionStatusLine');
+const { default: SessionStatusIcon, WorkingChildMark } = await import('@/modules/sidebar/SessionStatusIcon');
 
 const NOW = new Date('2026-12-11T12:00:00.000Z').getTime();
 const t = ((key: string, options?: Record<string, unknown>) => {
@@ -27,9 +27,11 @@ const running = (patch: Partial<NonNullable<SessionListStatus['running']>> = {})
 });
 
 const lineOf = (isProcessing = false) => {
-  const view = render(<SessionStatusLine sessionId="s1" provider="claude" isProcessing={isProcessing} currentTime={new Date(NOW)} t={t} />);
-  const line = view.queryByTestId('session-status-line');
-  const result = line ? { tone: line.getAttribute('data-tone'), text: line.textContent ?? '' } : null;
+  const view = render(<SessionStatusIcon sessionId="s1" provider="claude" isProcessing={isProcessing} currentTime={new Date(NOW)} t={t} fallback={<span data-testid="age">3h</span>} />);
+  const icon = view.queryByTestId('session-status-icon');
+  // with nothing to tell, the fallback (the age) shows — never neither
+  assert.ok(icon || view.queryByTestId('age'));
+  const result = icon ? { tone: icon.getAttribute('data-tone'), text: icon.getAttribute('aria-label') ?? '' } : null;
   view.unmount();
   return result;
 };
@@ -59,7 +61,7 @@ test('approvals come first; a turn quiet for 10 minutes reads as stuck', () => {
   assert.deepEqual(lineOf(), { tone: 'waiting', text: 'sessionStatus.quiet {"who":"Claude opus","minutes":12}' });
 });
 
-test('a turn just sent shows before the poll lists it; an idle chat shows nothing', () => {
+test('a turn just sent shows before the poll lists it; an idle chat shows its age', () => {
   status = null;
   assert.deepEqual(lineOf(true), { tone: 'working', text: 'sessionStatus.working {"who":"Claude"}' });
   assert.equal(lineOf(false), null);
