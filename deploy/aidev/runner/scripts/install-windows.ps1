@@ -75,6 +75,7 @@ if ($Uninstall) {
 }
 
 # ---- the binary -----------------------------------------------------------------------------------------
+$Shared = $false
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("aidev-runner-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
@@ -109,29 +110,34 @@ try {
   if (-not $TestMode) { Unblock-File $File -ErrorAction SilentlyContinue }   # the "downloaded from the internet" mark
   $newVer = ((& $File --version) -split ' ')[1]
   $oldVer = if (Test-Path $Dest) { try { ((& $Dest --version) -split ' ')[1] } catch { '?' } } else { '없음' }
-  Write-Host "==> 설치: $Dest ($oldVer → $newVer)"
-  Stop-Runner
-  New-Item -ItemType Directory -Force (Split-Path -Parent $Dest) | Out-Null
-  Copy-Item -Force $File "$Dest.new"
-  # a runner that could not be stopped (elevated, started by hand) still runs the old file: a running .exe can be
-  # renamed, not overwritten — move it aside (as `aidev-runner update` does)
-  $prev = Join-Path (Split-Path -Parent $Dest) 'aidev-runner.prev.exe'
-  Remove-Item -Force $prev -ErrorAction SilentlyContinue
-  if (Test-Path $prev) { $prev = Join-Path (Split-Path -Parent $Dest) "aidev-runner.prev-$PID.exe" }
-  if (Test-Path $Dest) { Move-Item -Force $Dest $prev }
-  Move-Item -Force "$Dest.new" $Dest
+  # ---- pairing, before anything on this PC changes: a PC another account already paired (runner 0.23.0+) — `pair`
+  #      adds this account as a share and exits 10; the runner already here, its file and its tasks are left as they are
+  if ($Code) {
+    $p = @('pair', $Code)
+    if ($Gateway) { $p += @('--gateway', $Gateway) }
+    if ($Name) { $p += @('--name', $Name) }
+    $rc = Invoke-Native $File $p
+    if ($rc -eq 10) { $Shared = $true }
+    elseif ($rc -ne 0) { throw "페어링 실패 ($rc) — 코드가 만료됐으면 작업대에서 새 코드를 받으세요" }
+  }
+  if (-not $Shared) {
+    Write-Host "==> 설치: $Dest ($oldVer → $newVer)"
+    Stop-Runner
+    New-Item -ItemType Directory -Force (Split-Path -Parent $Dest) | Out-Null
+    Copy-Item -Force $File "$Dest.new"
+    # a runner that could not be stopped (elevated, started by hand) still runs the old file: a running .exe can be
+    # renamed, not overwritten — move it aside (as `aidev-runner update` does)
+    $prev = Join-Path (Split-Path -Parent $Dest) 'aidev-runner.prev.exe'
+    Remove-Item -Force $prev -ErrorAction SilentlyContinue
+    if (Test-Path $prev) { $prev = Join-Path (Split-Path -Parent $Dest) "aidev-runner.prev-$PID.exe" }
+    if (Test-Path $Dest) { Move-Item -Force $Dest $prev }
+    Move-Item -Force "$Dest.new" $Dest
+  }
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
+if ($Shared) { exit 0 }
 
-# ---- pairing --------------------------------------------------------------------------------------------
-if ($Code) {
-  $p = @('pair', $Code)
-  if ($Gateway) { $p += @('--gateway', $Gateway) }
-  if ($Name) { $p += @('--name', $Name) }
-  $code = Invoke-Native $Dest $p
-  if ($code -ne 0) { throw "페어링 실패 ($code) — 코드가 만료됐으면 작업대에서 새 코드를 받으세요" }
-}
 if ((Invoke-Native $Dest @('status') -Quiet) -ne 0) {
   Write-Host ''
   Write-Host '설치했습니다. 이 PC는 아직 페어링되지 않았습니다 — 작업대 "원격 대상"에서 코드를 받아:'

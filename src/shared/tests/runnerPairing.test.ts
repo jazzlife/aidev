@@ -34,7 +34,29 @@ describe('runnerPairing', () => {
   });
   it('embedded Linux (musl): fetched with wget, which BusyBox has', () => {
     const steps = pairingSteps({ platform: 'linux-arm64-musl', file: f('linux-arm64-musl'), code: 'AB12CD', gateway: 'https://g' });
-    expect(steps.commands).toContain('wget -qO ~/.aidev/bin/aidev-runner https://g/_runner/download/aidev-runner-0.9.0-linux-arm64-musl');
-    expect(steps.commands).toContain('~/.aidev/bin/aidev-runner install');
+    expect(steps.commands).toContain('wget -qO ~/.aidev/aidev-runner-setup https://g/_runner/download/aidev-runner-0.9.0-linux-arm64-musl');
+    expect(steps.commands).toContain('~/.aidev/aidev-runner-setup install');
+  });
+  it('never downloads over the installed runner, and installs only when the pairing made the PC this account\'s own', () => {
+    // pair exits 10 on a PC another account already paired (it became a share): install must not run then
+    const unix = pairingSteps({ platform: 'linux-x64', file: f('linux-x64'), code: 'AB12CD', gateway: 'https://g' }).commands.split('\n');
+    expect(unix).toEqual([
+      'mkdir -p ~/.aidev',
+      'curl -fsSL https://g/_runner/download/aidev-runner-0.9.0-linux-x64 -o ~/.aidev/aidev-runner-setup',
+      'chmod +x ~/.aidev/aidev-runner-setup',
+      '~/.aidev/aidev-runner-setup pair AB12CD --gateway https://g && ~/.aidev/aidev-runner-setup install',
+      'rm -f ~/.aidev/aidev-runner-setup',
+    ]);
+    const win = pairingSteps({ platform: 'win-x64', file: f('win-x64'), code: 'AB12CD', gateway: 'https://g' }).commands.split('\n');
+    expect(win).toEqual([
+      'New-Item -ItemType Directory -Force "$HOME\\.aidev" | Out-Null',
+      'curl.exe -fsSL https://g/_runner/download/aidev-runner-0.9.0-win-x64.exe -o "$HOME\\.aidev\\aidev-runner-setup.exe"',
+      '& "$HOME\\.aidev\\aidev-runner-setup.exe" pair AB12CD --gateway https://g',
+      'if ($LASTEXITCODE -eq 0) { & "$HOME\\.aidev\\aidev-runner-setup.exe" install }',
+      'Remove-Item -Force -ErrorAction SilentlyContinue "$HOME\\.aidev\\aidev-runner-setup.exe"',
+    ]);
+    // a runner built and placed by hand: the installed file itself, still installed only after its own pairing
+    expect(pairingSteps({ platform: 'mac-universal', file: undefined, code: 'AB12CD', gateway: 'https://g' }).commands)
+      .toBe('~/.aidev/bin/aidev-runner pair AB12CD --gateway https://g && ~/.aidev/bin/aidev-runner install');
   });
 });

@@ -6,6 +6,10 @@
  *   Windows       $HOME\.aidev\bin\aidev-runner.exe   (PowerShell; `&` runs a quoted path)
  *   embedded Linux (`linux-*-musl`)  the same, fetched with wget (BusyBox images often have no curl)
  *   Android       the NadoVibe 러너 app (`android`, an APK): steps to install it, and a link that fills in the code
+ * The download goes to a setup file beside them (`~/.aidev/aidev-runner-setup[.exe]`), never over the installed runner: on a
+ * PC another account already paired, `pair` only adds this account as a share and exits 10 (runner 0.23.0+), so the
+ * `install` after it does not run and the PC's running runner, its file and its service stay as they were. Otherwise
+ * `install` copies the setup file to the fixed path (stopping the old runner properly) and the setup file is removed.
  * Used by remote-target's TargetsPanel and the mobile app's PC screen (pairingSteps). Shared rather than exported from
  * remote-target, whose barrel also carries the run console (xterm) the phone's pairing screen must not download.
  */
@@ -64,14 +68,16 @@ export function pairingSteps(p: { platform: string; file: RunnerFile | undefined
     };
   }
   if (family === 'windows') {
-    const exe = '"$HOME\\.aidev\\bin\\aidev-runner.exe"';
+    const exe = p.file ? '"$HOME\\.aidev\\aidev-runner-setup.exe"' : '"$HOME\\.aidev\\bin\\aidev-runner.exe"';
     const lines = [
       ...(p.file ? [
-        'New-Item -ItemType Directory -Force "$HOME\\.aidev\\bin" | Out-Null',
+        'New-Item -ItemType Directory -Force "$HOME\\.aidev" | Out-Null',
         `curl.exe -fsSL ${p.gateway}/_runner/download/${p.file.name} -o ${exe}`,
       ] : []),
       `& ${exe} pair ${p.code} --gateway ${p.gateway}`,
-      `& ${exe} install`,
+      // Windows PowerShell 5.1 has no `&&`: the exit code decides (10 = shared, nothing to install)
+      `if ($LASTEXITCODE -eq 0) { & ${exe} install }`,
+      ...(p.file ? [`Remove-Item -Force -ErrorAction SilentlyContinue ${exe}`] : []),
     ];
     return {
       commands: lines.join('\n'),
@@ -82,16 +88,16 @@ export function pairingSteps(p: { platform: string; file: RunnerFile | undefined
         + `powershell -ExecutionPolicy Bypass -File aidev-runner-src\\scripts\\build-windows.ps1 -InstallTools -Install -Code ${p.code} -Gateway ${p.gateway} — 또는 빌드한 aidev-runner.exe를 ${'$HOME\\.aidev\\bin\\'}에 넣은 뒤 아래를 실행`,
     };
   }
-  const exe = '~/.aidev/bin/aidev-runner';
+  const exe = p.file ? '~/.aidev/aidev-runner-setup' : '~/.aidev/bin/aidev-runner';
   const url = p.file ? `${p.gateway}/_runner/download/${p.file.name}` : '';
   const lines = [
     ...(p.file ? [
-      'mkdir -p ~/.aidev/bin',
+      'mkdir -p ~/.aidev',
       p.platform.endsWith('-musl') ? `wget -qO ${exe} ${url}` : `curl -fsSL ${url} -o ${exe}`,
       `chmod +x ${exe}`,
     ] : []),
-    `${exe} pair ${p.code} --gateway ${p.gateway}`,
-    `${exe} install`,
+    `${exe} pair ${p.code} --gateway ${p.gateway} && ${exe} install`,
+    ...(p.file ? [`rm -f ${exe}`] : []),
   ];
   return {
     commands: lines.join('\n'),

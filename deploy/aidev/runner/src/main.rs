@@ -56,7 +56,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// 작업대 "원격 대상"에서 받은 페어링 코드로 이 PC를 등록
+    /// 작업대 "원격 대상"에서 받은 페어링 코드로 이 PC를 등록 (다른 계정의 PC면 그 PC를 공유받고 종료 코드 10 — 이 PC는 그대로)
     Pair {
         code: String,
         #[arg(long, default_value = "https://dev.nado.work")]
@@ -206,8 +206,8 @@ fn pair_interactively() -> Result<(), String> {
     if code.is_empty() {
         return Err("페어링 코드가 없습니다".into());
     }
-    let cfg = pair::pair(code, "https://dev.nado.work", None)?;
-    println!("등록 완료: 대상 #{} {}\n", cfg.target_id, cfg.name);
+    // (never paired here: no other account's token to find, so this is always the PC's own pairing)
+    println!("{}\n", pair::pair(code, "https://dev.nado.work", None)?.summary());
     Ok(())
 }
 
@@ -359,8 +359,13 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
     };
     match cmd {
         Cmd::Pair { code, gateway, name } => {
-            let cfg = pair::pair(&code, &gateway, name.as_deref())?;
-            println!("등록 완료: 대상 #{} {}\n{}\n\n다음: `aidev-runner` (포그라운드) 또는 `aidev-runner install` (서비스 설치)", cfg.target_id, cfg.name, config::describe(&cfg));
+            let paired = pair::pair(&code, &gateway, name.as_deref())?;
+            println!("{}", paired.summary());
+            match paired {
+                pair::Paired::Own(cfg) => println!("{}\n\n다음: `aidev-runner` (포그라운드) 또는 `aidev-runner install` (서비스 설치)", config::describe(&cfg)),
+                // a distinct exit code: the pairing card's `&& … install` and the installers stop here
+                pair::Paired::Shared { .. } => return Ok(ExitCode::from(pair::EXIT_SHARED)),
+            }
         }
         Cmd::Start { log, hidden, boot, service } => {
             if hidden {

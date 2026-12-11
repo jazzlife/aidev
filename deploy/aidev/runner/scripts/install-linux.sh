@@ -98,16 +98,20 @@ fi
 chmod 755 "$file"
 new_ver=$("$file" --version 2>/dev/null | awk '{print $2}') || { echo "$file 을 실행하지 못했습니다 (CPU·glibc가 맞지 않음?)"; exit 1; }
 old_ver=""; [ -x "$DEST" ] && old_ver=$("$DEST" --version 2>/dev/null | awk '{print $2}' || true)
+# ---- pairing, before anything on this PC changes ------------------------------------------------------------
+# a PC another account already paired (runner 0.23.0+): `pair` adds this account as a share and exits 10 — the runner
+# already here, its file and its service are left as they are (no second runner, no takeover)
+if [ -n "$code" ]; then
+  args=(pair "$code"); [ -n "$gateway" ] && args+=(--gateway "$gateway"); [ -n "$name" ] && args+=(--name "$name")
+  rc=0; "$file" "${args[@]}" || rc=$?
+  [ $rc = 10 ] && exit 0
+  [ $rc = 0 ] || exit $rc
+fi
 echo "==> 설치: $DEST (${old_ver:-없음} → $new_ver)"
 stop_running
 mkdir -p "$(dirname "$DEST")"
 cp "$file" "$DEST.new" && chmod 755 "$DEST.new" && mv -f "$DEST.new" "$DEST"
 
-# ---- pairing -------------------------------------------------------------------------------------------
-if [ -n "$code" ]; then
-  args=(pair "$code"); [ -n "$gateway" ] && args+=(--gateway "$gateway"); [ -n "$name" ] && args+=(--name "$name")
-  "$DEST" "${args[@]}"
-fi
 if ! "$DEST" status >/dev/null 2>&1; then
   echo; echo "설치했습니다. 이 PC는 아직 페어링되지 않았습니다 — 작업대 \"원격 대상\"에서 코드를 받아:"
   if [ -f "$0" ]; then echo "  $0 --code <페어링 코드>${gateway:+ --gateway $gateway}"

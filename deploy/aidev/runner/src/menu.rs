@@ -135,8 +135,10 @@ fn pair_flow() {
     let gateway = ask(&format!("게이트웨이 [{default_gw}]: ")).filter(|g| !g.is_empty()).unwrap_or(default_gw);
     let name = ask("표시 이름 (Enter: 등록할 때 정한 이름): ").filter(|n| !n.is_empty());
     match pair::pair(&code, &gateway, name.as_deref()) {
-        Ok(cfg) => {
-            println!("등록 완료: 대상 #{} {}", cfg.target_id, cfg.name);
+        // another account's PC: shared with this account, the runner here goes on as it was
+        Ok(shared @ pair::Paired::Shared { .. }) => println!("{}", shared.summary()),
+        Ok(own) => {
+            println!("{}", own.summary());
             if service::installed().is_some() {
                 // the service's runner still holds the old token: the gateway would refuse it from now on
                 show(service::control("restart"));

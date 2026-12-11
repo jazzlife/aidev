@@ -1075,6 +1075,23 @@ export function aidevMethods(db: Database.Database) {
         return db.prepare('DELETE FROM target_shares WHERE target_id=? AND user_id=?').run(id, userId).changes;
       })();
     },
+    /** A pairing code used on a PC another account already owns (2026-12-11): the owner keeps the PC and the code's account
+     *  gets it as a share instead. The code's target goes when it was never paired (made for this PC); a re-pair code of
+     *  a paired PC only loses its code. Returns the owner's username, or null when the owner's account is not active. */
+    shareByPairing(owned: TargetRow, code: TargetRow) {
+      const owner = db.prepare('SELECT username FROM accounts WHERE id=? AND active=1').get(owned.user_id) as { username: string } | undefined;
+      if (!owner) return null;
+      db.transaction(() => {
+        db.prepare('INSERT OR IGNORE INTO target_shares(target_id,user_id,created_at) VALUES(?,?,?)').run(owned.id, code.user_id, Date.now());
+        if (code.token_hash) {
+          db.prepare('UPDATE targets SET pairing_code=NULL,pairing_expires=NULL WHERE id=?').run(code.id);
+        } else {
+          db.prepare('UPDATE session_settings SET target_id=NULL WHERE target_id=?').run(code.id);
+          db.prepare('DELETE FROM targets WHERE id=?').run(code.id);
+        }
+      })();
+      return owner.username;
+    },
     targetById(id: number) { return db.prepare('SELECT * FROM targets WHERE id=?').get(id) as TargetRow | undefined; },
     targetByTokenHash(hash: string) { return db.prepare('SELECT * FROM targets WHERE token_hash=?').get(hash) as TargetRow | undefined; },
     targetByPairingCode(code: string) { return db.prepare('SELECT * FROM targets WHERE pairing_code=? AND pairing_expires>?').get(code, Date.now()) as TargetRow | undefined; },

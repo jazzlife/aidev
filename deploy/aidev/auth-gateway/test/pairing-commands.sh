@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The workbench pairing card's commands, pasted into real shells (F-02):
 #   bash test/pairing-commands.sh <gateway> <token> <workdir>
-# Generates the lines with the card's own code (src/modules/remote-target/utils/runnerPairing.ts) for each OS
+# Generates the lines with the card's own code (src/shared/runnerPairing.ts) for each OS
 # and runs them: Linux → bash, macOS → zsh (its default shell; `#` is not a comment there), Windows →
 # PowerShell (parsed, then run with curl.exe / the runner stubbed). The service manager is stubbed
 # (systemctl logs its arguments). Prints one JSON line per shell.
@@ -9,7 +9,7 @@ set -uo pipefail
 G=$1; A=$2; W=$3
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 mkdir -p "$W"
-"$repo/node_modules/.bin/esbuild" "$repo/src/modules/remote-target/utils/runnerPairing.ts" --bundle --format=esm --platform=node \
+"$repo/node_modules/.bin/esbuild" "$repo/src/shared/runnerPairing.ts" --bundle --format=esm --platform=node \
   "--alias:@=$repo/src" --outfile="$W/pairing.mjs" --log-level=error
 files=$(curl -s "$G/_runner/download")
 newcode() { curl -s -X POST "$G/api/aidev/targets" -H "authorization: Bearer $A" -H 'content-type: application/json' -d "{\"name\":\"paste-$1\",\"policy\":\"ask\"}" | node -pe 'const t=JSON.parse(require("fs").readFileSync(0)).target; t.id+" "+t.pairing_code'; }
@@ -72,10 +72,12 @@ if [ -n "$PWSH" ]; then
     # New-Item runs for real; curl.exe is the stub; '& <exe> …' is recorded instead of run (no Windows binary here)
     \$calls = @()
     foreach (\$l in \$lines) {
+      # 'if (\$LASTEXITCODE -eq 0) { & <exe> install }': the runner call inside it
+      if (\$l -match '^if \\(.*\\) \\{ (& .*) \\}\$') { \$l = \$Matches[1] }
       if (\$l.StartsWith('& ')) { \$ast = [System.Management.Automation.Language.Parser]::ParseInput(\$l, [ref]\$null, [ref]\$null); \$cmd = \$ast.EndBlock.Statements[0].PipelineElements[0]; \$calls += ,(@(\$cmd.CommandElements | ForEach-Object { if (\$_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) { \$ExecutionContext.InvokeCommand.ExpandString(\$_.Value) } else { \$_.SafeGetValue() } }) -join ' ') }
       else { Invoke-Expression \$l }
     }
-    \$o = [ordered]@{ shell='powershell'; parseErrors=\$errs.Count; binDir=(Test-Path -PathType Container (Join-Path \$HOME '.aidev/bin')); curl=((Get-Content '$H/calls.log' -ErrorAction SilentlyContinue) -join ''); runner=\$calls; home=\$HOME }
+    \$o = [ordered]@{ shell='powershell'; parseErrors=\$errs.Count; binDir=(Test-Path -PathType Container (Join-Path \$HOME '.aidev')); curl=((Get-Content '$H/calls.log' -ErrorAction SilentlyContinue) -join ''); runner=\$calls; home=\$HOME }
     \$o | ConvertTo-Json -Compress" 2> "$W/pwsh.err" || echo "{\"shell\":\"powershell\",\"error\":$(node -pe 'JSON.stringify(require("fs").readFileSync(process.argv[1],"utf8").slice(0,300))' "$W/pwsh.err")}"
 else
   echo '{"shell":"powershell","skipped":true}'
