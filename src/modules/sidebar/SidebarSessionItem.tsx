@@ -11,7 +11,7 @@ import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
-import SessionStatusIcon from '@/modules/sidebar/SessionStatusIcon';
+import SessionStatusDot from '@/modules/sidebar/SessionStatusDot';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -61,15 +61,6 @@ function SidebarSessionItem({
   const isSelected = selectedSession?.id === session.id;
   const compactSessionAge = formatCompactAge(sessionView.sessionTime, currentTime);
   const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false);
-  // Left-edge dot priority: attention (amber) > processing (blue) > recently active (green).
-  const showAttentionIndicator = needsAttention && !isSelected;
-  const showProcessingIndicator = !showAttentionIndicator && isProcessing;
-  const showRecentIndicator = !showAttentionIndicator && !isProcessing && sessionView.isActive;
-  const indicatorLabel = showAttentionIndicator
-    ? t('tooltips.attentionRequiredIndicator', { defaultValue: 'Session needs attention' })
-    : showProcessingIndicator
-      ? t('tooltips.processingSessionIndicator', 'Processing session')
-      : t('tooltips.activeSessionIndicator');
   const providerLabel = PROVIDER_LABELS[session.__provider];
 
   // The desktop controls live in SessionOptions, which owns the rename panel and
@@ -125,20 +116,16 @@ function SidebarSessionItem({
   return (
     <>
     <div className="group relative">
-      {(showAttentionIndicator || showProcessingIndicator || showRecentIndicator) && (
-        <div className="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 transform">
-          <Tooltip content={indicatorLabel} position="right">
-            <div
-              role="status"
-              aria-label={indicatorLabel}
-              className={cn(
-                'h-2 w-2 animate-pulse rounded-full',
-                showAttentionIndicator ? 'bg-amber-500' : showProcessingIndicator ? 'bg-blue-500' : 'bg-green-500',
-              )}
-            />
-          </Tooltip>
-        </div>
-      )}
+      {/* the left-edge dot: its colour is the chat's state, its tooltip the details */}
+      <SessionStatusDot
+        sessionId={session.id}
+        provider={session.__provider}
+        isProcessing={isProcessing}
+        needsAttention={needsAttention && !isSelected}
+        isRecent={sessionView.isActive}
+        currentTime={currentTime}
+        t={t}
+      />
 
       {isCompact && (
       <div>
@@ -175,17 +162,17 @@ function SidebarSessionItem({
                   {sessionView.sessionName}
                 </div>
                 {childCount > 0 && <SubSessionCount count={childCount} open={childrenOpen} t={t} />}
-                <SessionStatusIcon
-                  sessionId={session.id}
-                  provider={session.__provider}
-                  isProcessing={isProcessing}
-                  currentTime={currentTime}
-                  t={t}
-                  className="ml-auto"
-                  fallback={compactSessionAge && (
-                    <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
-                  )}
-                />
+                {isProcessing ? (
+                  <span className="ml-auto flex-shrink-0">
+                    <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-md text-blue-500">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      </span>
+                    </Tooltip>
+                  </span>
+                ) : compactSessionAge && (
+                  <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
+                )}
               </div>
               <div className="mt-0.5 flex items-center">
                 {sessionView.messageCount > 0 && (
@@ -385,14 +372,20 @@ function SidebarSessionItem({
                   {sessionView.sessionName}
                 </div>
                 {childCount > 0 && <SubSessionCount count={childCount} open={childrenOpen} t={t} />}
-                <SessionStatusIcon
-                  sessionId={session.id}
-                  provider={session.__provider}
-                  isProcessing={isProcessing}
-                  currentTime={currentTime}
-                  t={t}
-                  className={cn('ml-auto transition-opacity duration-200', isEditing ? 'opacity-0' : 'group-hover:opacity-0')}
-                  fallback={compactSessionAge && (
+                {isProcessing ? (
+                  <span
+                    className={cn(
+                      'ml-auto flex-shrink-0 transition-opacity duration-200',
+                      isEditing ? 'opacity-0' : 'group-hover:opacity-0',
+                    )}
+                  >
+                    <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-md text-blue-500">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      </span>
+                    </Tooltip>
+                  </span>
+                ) : compactSessionAge && (
                   <span
                     className={cn(
                       'ml-auto flex-shrink-0 text-[11px] text-muted-foreground transition-opacity duration-200',
@@ -401,8 +394,7 @@ function SidebarSessionItem({
                   >
                     {compactSessionAge}
                   </span>
-                  )}
-                />
+                )}
               </div>
               <div className="mt-0.5 flex items-center">
                 {sessionView.messageCount > 0 && <Badge variant="secondary" className="px-1 py-0 text-xs">{sessionView.messageCount}</Badge>}

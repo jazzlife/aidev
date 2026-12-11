@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageSquare } from 'lucide-react';
+import { Loader2, MessageSquare } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
 
@@ -9,7 +9,7 @@ import type { ProjectSession, RecentConversationListItem, SessionRowActions } fr
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SidebarChildSessions, { SubSessionCount } from '@/modules/sidebar/SidebarChildSessions';
-import SessionStatusIcon from '@/modules/sidebar/SessionStatusIcon';
+import SessionStatusDot from '@/modules/sidebar/SessionStatusDot';
 
 type SidebarRecentConversationsProps = {
   conversations: RecentConversationListItem[];
@@ -154,32 +154,18 @@ export default function SidebarRecentConversations({
             <div key={conversation.sessionId}>
             <div className="group relative">
               {/*
-                * The amber "needs attention" dot, or the blue "processing" dot, plus
-                * the spinner below. The Projects row also has a green dot for a
-                * session touched recently, which carries no information in a list
-                * ordered by recency.
+                * The left-edge dot: its colour is the chat's state (red stopped, amber waiting or needing a look,
+                * blue working), its tooltip the details. No green "touched recently" dot here: this list is ordered
+                * by recency.
                 */}
-              {(showAttentionIndicator || isProcessing) && (
-                <div className="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 transform">
-                  <Tooltip
-                    content={showAttentionIndicator
-                      ? t('tooltips.attentionRequiredIndicator', { defaultValue: 'Session needs attention' })
-                      : t('tooltips.processingSessionIndicator', 'Processing session')}
-                    position="right"
-                  >
-                    <div
-                      role="status"
-                      aria-label={showAttentionIndicator
-                        ? t('tooltips.attentionRequiredIndicator', { defaultValue: 'Session needs attention' })
-                        : t('tooltips.processingSessionIndicator', 'Processing session')}
-                      className={cn(
-                        'h-2 w-2 animate-pulse rounded-full',
-                        showAttentionIndicator ? 'bg-amber-500' : 'bg-blue-500',
-                      )}
-                    />
-                  </Tooltip>
-                </div>
-              )}
+              <SessionStatusDot
+                sessionId={conversation.sessionId}
+                provider={conversation.provider}
+                isProcessing={isProcessing}
+                needsAttention={showAttentionIndicator}
+                currentTime={currentTime}
+                t={t}
+              />
 
               <a
                 href={`/session/${conversation.sessionId}`}
@@ -207,24 +193,21 @@ export default function SidebarRecentConversations({
                   </span>
                   <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-3 text-muted-foreground">
                     <span className="truncate">{conversation.projectDisplayName}</span>
-                    {/* the chat's status icon (who works is in its tooltip), else its age */}
-                    <SessionStatusIcon
-                      sessionId={conversation.sessionId}
-                      provider={conversation.provider}
-                      isProcessing={isProcessing}
-                      currentTime={currentTime}
-                      t={t}
-                      bare
-                      leading={<span className="flex-shrink-0 text-muted-foreground/40">·</span>}
-                      fallback={age && (
-                        <>
-                          <span className="flex-shrink-0 text-muted-foreground/40">·</span>
-                          <time className="flex-shrink-0 tabular-nums" dateTime={conversation.lastActivity ?? undefined}>
-                            {age}
-                          </time>
-                        </>
-                      )}
-                    />
+                    {isProcessing ? (
+                      <>
+                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
+                          <Loader2 className="h-3 w-3 flex-shrink-0 animate-spin text-blue-500" />
+                        </Tooltip>
+                      </>
+                    ) : age && (
+                      <>
+                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <time className="flex-shrink-0 tabular-nums" dateTime={conversation.lastActivity ?? undefined}>
+                          {age}
+                        </time>
+                      </>
+                    )}
                     {childCount > 0 && (
                       <>
                         <span className="flex-shrink-0 text-muted-foreground/40">·</span>
