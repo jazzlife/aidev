@@ -79,6 +79,15 @@ fi
 chmod 755 "$file"; xattr -c "$file" 2>/dev/null || true
 ver=$("$file" --version 2>/dev/null | awk '{print $2}') || { echo "$file 을 실행하지 못했습니다"; exit 1; }
 old=""; [ -x "$DEST" ] && old=$("$DEST" --version 2>/dev/null | awk '{print $2}' || true)
+# ---- pairing, before anything on this PC changes ------------------------------------------------------------
+# a PC another account already paired (runner 0.23.0+): `pair` adds this account as a share and exits 10 — the runner
+# already here, its file and its service are left as they are (no second runner, no takeover)
+if [ -n "$code" ]; then
+  args=(pair "$code"); [ -n "$gateway" ] && args+=(--gateway "$gateway"); [ -n "$name" ] && args+=(--name "$name")
+  rc=0; "$file" "${args[@]}" || rc=$?
+  [ $rc = 10 ] && exit 0
+  [ $rc = 0 ] || exit $rc
+fi
 [ -f "$plist" ] && echo "현재 서비스 실행 파일: $(plutil -extract ProgramArguments.0 raw "$plist" 2>/dev/null || echo '?')"
 echo "==> 설치: $file → $DEST (${old:-없음} → $ver)"
 stop_running
@@ -127,11 +136,6 @@ sign_stable "$DEST.new" || {
 mv -f "$DEST.new" "$DEST"
 echo "==> $("$DEST" --version)"
 
-# ---- pairing -------------------------------------------------------------------------------------------
-if [ -n "$code" ]; then
-  args=(pair "$code"); [ -n "$gateway" ] && args+=(--gateway "$gateway"); [ -n "$name" ] && args+=(--name "$name")
-  "$DEST" "${args[@]}"
-fi
 if ! "$DEST" status >/dev/null 2>&1; then
   cat <<EOF
 

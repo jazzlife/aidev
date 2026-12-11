@@ -128,7 +128,7 @@ describe('mobile PC pairing', () => {
     expect(card.textContent).toContain('aidev-runner-0.13.1-win-x64.exe');
     expect(card.textContent).toContain('pair AB12CD');
     fireEvent.click(screen.getByText('macOS'));
-    expect(screen.getByTestId('pairing-card').textContent).toContain('~/.aidev/bin/aidev-runner pair AB12CD');
+    expect(screen.getByTestId('pairing-card').textContent).toContain('~/.aidev/bin/aidev-runner pair AB12CD --gateway');
   });
 
   it('deleting my PC removes its runner; a shared PC is only left (공유 해제)', async () => {

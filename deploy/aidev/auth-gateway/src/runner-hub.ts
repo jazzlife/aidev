@@ -13,6 +13,8 @@ import type { TargetRow } from './store-aidev.js';
  *   POST /_runner/pair  {code, hostname, platform, arch, runner, name?} → {token, target_id, name}
  *        The one-time pairing code (10 min) from "원격 대상 → 등록" becomes a 32-byte token; only its
  *        SHA-256 is stored. Pairing again replaces the token and disconnects the old runner (4401).
+ *        `current_token` (the token the PC's runner already holds, 0.23.0+): when it is another account's PC, the code's
+ *        account gets that PC as a share instead → {shared:true, owner, target_id, name} (no token; the PC is not touched).
  *   WS   /_runner/ws  Authorization: Bearer <token>
  *        One socket per target (a new one replaces the old). `runner.hello{capabilities}` marks the
  *        target online; JSON-RPC calls from the platform go out with call(); the runner's replies
@@ -455,8 +457,19 @@ export function createRunnerHub(store: Store, wss: WebSocketServer, opts: { logD
       if (!/^[A-Z0-9]{6,16}$/.test(code)) throw Object.assign(new Error('invalid pairing code'), { status: 400 });
       const target = store.targetByPairingCode(code);
       if (!target) throw Object.assign(new Error('pairing code not found or expired — issue a new one in 원격 대상'), { status: 404 });
-      const token = crypto.randomBytes(32).toString('hex');
       const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+      // the PC's runner already holds another account's token (runner 0.23.0+ sends it): the first owner keeps the PC, its
+      // runner and settings untouched, and this account gets it as a share — no second runner, no takeover
+      const held = typeof body.current_token === 'string' && /^[0-9a-f]{64}$/.test(body.current_token) ? store.targetByTokenHash(hashToken(body.current_token)) : undefined;
+      if (held && held.user_id !== target.user_id) {
+        const owner = store.shareByPairing(held, target);
+        if (owner) {
+          attempts.delete(ip);
+          console.log(`[runner] target #${held.id} ${held.name} (${owner}) shared with user #${target.user_id} by pairing on it (${text(body.hostname, 80) ?? ''}; code of target #${target.id})`);
+          return { shared: true, owner, target_id: held.id, name: held.name };
+        }
+      }
+      const token = crypto.randomBytes(32).toString('hex');
       store.updateTarget(target.user_id, target.id, {
         tokenHash: hashToken(token), pairingCode: null, pairingExpires: null,
         platform: text(body.platform, 20) ?? target.platform, arch: text(body.arch, 20) ?? target.arch,
