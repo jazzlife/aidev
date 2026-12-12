@@ -55,7 +55,8 @@ type ActiveConductor = (aidevRunId: number) => { appSessionId: string; conductor
 /** The access a sub-task gets: read only; edits as the conductor's mode auto-accepts them; or everything (bypass). */
 type Access = 'read' | 'accept' | 'bypass';
 type EngineLimit = { kind: 'account'; type: string; resetsAt: number | null } | { kind: 'model'; model: string; resetsAt: number | null };
-type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null };
+/** `contextTokens`: the conversation's size at its last model call, where the engine reports it (Claude). */
+type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null; contextTokens?: number };
 type EngineTurn = {
   cwd: string; model: string | null; effort: string | null; instructions: string; prompt: string; access: Access; permissionMode: string | null; strictModel: boolean; signal: AbortSignal;
   /** The saved conversation to continue (the engine's own id), or null for a new one. */
@@ -102,6 +103,12 @@ const IDLE_LIMIT_MS = 30 * 60_000;
 const TURN_LIMIT_MS = 4 * 3600_000;
 /** Role and agent of the sub-conversations started here, for a continuation that names neither (lost on restart: the conductor names them again). */
 const CHILD_META_MAX = 200;
+/**
+ * A sub-conversation this large is not continued: every model call of a continued conversation reads all of it again
+ * (StepTicker 12-12: one worker conversation carried through every stage reached ~1M tokens, ~440M input tokens).
+ * The next piece goes to a new one with only what it needs.
+ */
+const CONTINUE_CONTEXT_MAX = 200_000;
 /** A finished result the conductor did not collect is kept this long (its run usually settles first). */
 const FINISHED_KEEP_MS = 30 * 60_000;
 const REPORT_CHARS = 20_000;
@@ -115,7 +122,7 @@ const ENGINE_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex',
 
 let activeConductor: ActiveConductor | null = null;
 const tasks = new Map<string, Task>();
-const childMeta = new Map<string, { role: string | null; agent: string | null }>();
+const childMeta = new Map<string, { role: string | null; agent: string | null; contextTokens?: number }>();
 let watch: NodeJS.Timeout | null = null;
 /** Fable's own weekly share as last refused to a sub-task: a later Fable sub-task does not try it before then. */
 let fableSpentUntil = 0;
@@ -144,12 +151,19 @@ export function subAgentInstructions(input: { role: string | null; mode: Delegat
       '- 다른 엔진의 CLI(agy·codex·claude·opencode 등)를 직접 실행하지 않고, 작업 폴더 밖에 새 폴더를 만들지 않는다.',
       '- 비밀번호·토큰·API 키를 추측하거나 대화·파일에서 찾은 값으로 로그인을 시도하지 않는다. 인증이 필요하면 멈추고 보고한다.',
       '- 마지막 메시지가 보고다: 한 일, 바꾼 파일(경로), 확인한 것(실행한 명령과 결과), 확인하지 못한 것과 남은 문제를 사실대로 적는다. 하지 않은 일을 했다고 쓰지 않는다.',
+      '- 보고는 지휘자가 다음 판단에 쓸 사실만 간결하게 적는다 — 로그·출력 원문이나 전체 diff를 붙이지 않고, 필요한 줄과 파일 경로만 인용한다.',
     ].join('\n'),
     `## 전문가 지침\n${input.agent.prompt.trim()}`,
     input.lessons.length ? `## 이전 실행에서 얻은 교훈 (반드시 지킬 것)\n${input.lessons.map((lesson) => `- ${lesson}`).join('\n')}` : null,
     input.knowledgeDigest ? `## 검증된 최신 지식\n${input.knowledgeDigest.trim()}` : null,
   ];
   return parts.filter((part): part is string => part !== null).join('\n\n');
+}
+
+/** Pure part (exported for tests): why a sub-conversation of this size (its last measured context) is not continued, or null. */
+export function continueRefusal(contextTokens: number | undefined): string | null {
+  if (!contextTokens || contextTokens <= CONTINUE_CONTEXT_MAX) return null;
+  return `이 하위 대화는 이미 약 ${Math.round(contextTokens / 1000)}K 토큰입니다 — 이어 가면 호출마다 그 전체를 다시 읽습니다. 이 일에 필요한 것만 담아 sessionId 없이 새로 맡기세요`;
 }
 
 /** Pure part (exported for tests): the child session's title — who does it and the task's first line. */
@@ -178,6 +192,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
   // one model's own window refused (Opus weekly …): never the account — named as that model's pause, as the chat names it
   let modelScoped: { type: string; resetsAt: number | null } | null = null;
   let lastText = '';
+  let contextTokens = 0;
   let result = '';
   let error: string | null = null;
   // the turn ended in an error (a thrown query or an error result): what decides that a model-scoped rejection refused it
@@ -207,7 +222,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     });
     for await (const message of stream) {
       turn.onProgress();
-      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string; is_error?: boolean; subtype?: string };
+      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }>; usage?: Record<string, unknown> }; result?: string; is_error?: boolean; subtype?: string };
       // a resumed conversation that continues under a new id is that child from now on
       if (record.type === 'system' && typeof record.session_id === 'string' && record.session_id !== conversationId) {
         conversationId = record.session_id;
@@ -222,6 +237,9 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
       } else if (record.type === 'assistant') {
         const text = (record.message?.content ?? []).filter((block) => block.type === 'text' && block.text).map((block) => block.text).join('\n');
         if (text.trim()) lastText = text;
+        const usage = record.message?.usage ?? {};
+        const size = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((sum, key) => sum + (Number(usage[key]) || 0), 0);
+        if (size) contextTokens = size;
       } else if (record.type === 'result') {
         if (typeof record.result === 'string') result = record.result;
         if (record.is_error) failed = true;
@@ -251,7 +269,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     return { text, limit: { kind: 'account', type: blocking.type, resetsAt: blocking.resetsAt }, error: null };
   }
   if (!error) providerUsageLimitsService.recordClear('claude');
-  return { text, limit: null, error };
+  return { text, limit: null, error, ...(contextTokens ? { contextTokens } : {}) };
 }
 
 async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
@@ -399,6 +417,8 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
     outcome = { text: '', limit: null, error: errorText(error) };
   }
   const stopped = task.abort.signal.aborted;
+  const meta = task.base.sessionId ? childMeta.get(task.base.sessionId) : undefined;
+  if (meta && outcome.contextTokens) meta.contextTokens = outcome.contextTokens;
   // the sub-run's end, record-only at the gateway (I-4): an account limit is named (it is the engine's real state);
   // one model's own share is not (it would block the whole engine for every chat) and ends as stopped, like the chat's
   const accountLimit = outcome.limit?.kind === 'account' ? outcome.limit : null;
@@ -484,6 +504,8 @@ export const delegateTaskService = {
       child = { id: row.session_id, provider: row.provider, resumeId: row.provider_session_id };
     }
     const meta = child ? childMeta.get(child.id) : undefined;
+    const tooLarge = child ? continueRefusal(meta?.contextTokens) : null;
+    if (child && tooLarge) return { status: 'expired', sessionId: child.id, message: tooLarge };
     const task: Task = {
       id: randomUUID(), conductorRunId, appSessionId, cwd: conductor.cwd, mode, abort: new AbortController(), stopReason: null, startedAt: Date.now(), lastProgress: 0, finishedAt: 0,
       maxWaitSec: MAX_WAIT_SEC_BY_ENGINE[conductor.provider] ?? MAX_WAIT_SEC,

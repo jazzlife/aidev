@@ -11,7 +11,7 @@ process.env.AIDEV_GATEWAY_URL = 'http://gateway.test';
 
 const { closeConnection, initializeDatabase, sessionsDb, delegatePausesDb } = await import('@/modules/database/index.js');
 const { delegatePauseService } = await import('@/modules/aidev-tools/delegate-pause.service.js');
-const { delegateTaskService, editAccess, subAgentInstructions, childSessionName } = await import('@/modules/aidev-tools/delegate-task.service.js');
+const { delegateTaskService, editAccess, subAgentInstructions, childSessionName, continueRefusal } = await import('@/modules/aidev-tools/delegate-task.service.js');
 const { aidevToolsService } = await import('@/modules/aidev-tools/aidev-tools.service.js');
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
@@ -73,6 +73,13 @@ test('the sub-agent\'s rules come before the specialist\'s prompt; its child ses
   assert.equal(childSessionName('디자인', '## 목표\n시안 3개를 만든다'), '디자인 · 목표');
   assert.equal(childSessionName('generalist', `${'가'.repeat(70)}\n둘째 줄`), `generalist · ${'가'.repeat(60)}…`);
   assert.equal(childSessionName('x', '   \n'), 'x · 하위 작업');
+});
+
+test('a worker gets only its piece: a grown sub-conversation is not continued, and reports stay short', () => {
+  assert.equal(continueRefusal(undefined), null, 'size unknown (Codex, Gemini, after a restart): continued as asked');
+  assert.equal(continueRefusal(120_000), null);
+  assert.match(continueRefusal(999_824) ?? '', /약 1000K 토큰.*sessionId 없이 새로 맡기세요/);
+  assert.match(subAgentInstructions({ role: null, mode: 'read', agent: { name: 'g', prompt: 'p' }, lessons: [], knowledgeDigest: null }), /간결하게.*전체 diff를 붙이지 않고/);
 });
 
 test('only an orchestration chat\'s running turn can delegate; edits need a mode that accepts them', async () => {
