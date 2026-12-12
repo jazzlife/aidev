@@ -11,7 +11,7 @@ process.env.AIDEV_GATEWAY_URL = 'http://gateway.test';
 
 const { closeConnection, initializeDatabase, sessionsDb, delegatePausesDb } = await import('@/modules/database/index.js');
 const { delegatePauseService } = await import('@/modules/aidev-tools/delegate-pause.service.js');
-const { delegateTaskService, editAccess, subAgentInstructions, childSessionName, continueRefusal } = await import('@/modules/aidev-tools/delegate-task.service.js');
+const { delegateTaskService, editAccess, subAgentInstructions, childSessionName } = await import('@/modules/aidev-tools/delegate-task.service.js');
 const { aidevToolsService } = await import('@/modules/aidev-tools/aidev-tools.service.js');
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
@@ -75,13 +75,6 @@ test('the sub-agent\'s rules come before the specialist\'s prompt; its child ses
   assert.equal(childSessionName('x', '   \n'), 'x · 하위 작업');
 });
 
-test('a worker gets only its piece: a grown sub-conversation is not continued, and reports stay short', () => {
-  assert.equal(continueRefusal(undefined), null, 'size unknown (Codex, Gemini, after a restart): continued as asked');
-  assert.equal(continueRefusal(120_000), null);
-  assert.match(continueRefusal(999_824) ?? '', /약 1000K 토큰.*sessionId 없이 새로 맡기세요/);
-  assert.match(subAgentInstructions({ role: null, mode: 'read', agent: { name: 'g', prompt: 'p' }, lessons: [], knowledgeDigest: null }), /간결하게.*전체 diff를 붙이지 않고/);
-});
-
 test('only an orchestration chat\'s running turn can delegate; edits need a mode that accepts them', async () => {
   delegateTaskService.configure({ activeConductor: () => null });
   assert.equal((await delegateTaskService.start(900, { task: 'look' })).status, 'unavailable');
@@ -94,27 +87,23 @@ test('only an orchestration chat\'s running turn can delegate; edits need a mode
   assert.equal((await delegateTaskService.result(900, 'no-such-task', 0)).status, 'expired');
 });
 
-test('a sub-conversation is the chat\'s child session: continued in a later turn, never from another chat', async () => {
+test('a worker gets only its piece: every call is a new sub-conversation, and its report stays short', async () => {
   await withDatabase(async () => {
     delegateTaskService.configure({ activeConductor: (id) => (id === 901 ? { appSessionId: 'orch-1', conductor: conductor() } : null) });
-    sessionsDb.createAppSession('orch-2', 'claude', '/workspace/other', 'other');
     sessionsDb.upsertChildSession({ sessionId: 'child-1', provider: 'gemini', parentSessionId: 'orch-1', customName: '디자인 · 시안', model: 'gemini-4-neon', effort: null });
-    sessionsDb.upsertChildSession({ sessionId: 'child-x', provider: 'claude', parentSessionId: 'orch-2', customName: 'x', model: null, effort: null });
     const calls = mockGateway(() => ({ body: { subtask: true, status: 'unavailable', message: 'Gemini 로그인이 풀려 있습니다' } }));
 
-    assert.equal((await delegateTaskService.start(901, { task: 'look', sessionId: 'gone' })).status, 'expired');
-    assert.equal((await delegateTaskService.start(901, { task: 'look', sessionId: 'child-x' })).status, 'expired');
-    assert.equal(calls.length, 0, 'nothing routed for a conversation that is not this chat\'s');
-    // the conductor turn that started it is long gone (another run id): the saved conversation still continues
-    const continued = await delegateTaskService.start(901, { task: '두 번째 시안', sessionId: 'child-1', role: '디자인', waitSec: 5 });
-    assert.equal(continued.status, 'unavailable');
-    assert.equal(continued.sessionId, 'child-1');
+    // an earlier sub-conversation's id (as an old conductor would pass it) is not carried into the new piece
+    const next = await delegateTaskService.start(901, { task: '두 번째 시안', role: '디자인', waitSec: 5, sessionId: 'child-1' } as Parameters<typeof delegateTaskService.start>[1]);
+    assert.equal(next.status, 'unavailable');
+    assert.equal(next.sessionId, undefined);
     assert.equal(calls.filter((call) => call.path === '/route').length, 1);
-    // the child takes the parent's project and is listed under it, not beside it
+    // a child session takes the parent's project and is listed under it, not beside it
     const child = sessionsDb.getSessionById('child-1');
     assert.equal(child?.parent_session_id, 'orch-1');
     assert.equal(child?.project_path, '/workspace/demo');
   });
+  assert.match(subAgentInstructions({ role: null, mode: 'read', agent: { name: 'g', prompt: 'p' }, lessons: [], knowledgeDigest: null }), /간결하게.*전체 diff를 붙이지 않고/);
 });
 
 test('the gateway\'s refusal reaches the conductor as it is; a limited engine pauses the sub-task instead of moving it', async () => {

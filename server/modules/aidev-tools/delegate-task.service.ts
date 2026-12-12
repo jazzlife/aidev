@@ -21,9 +21,10 @@ import type { ConductorTurn } from '@/shared/types.js';
  * - A sub-task runs as one headless turn on its engine, and its conversation is kept as a child session of the chat
  *   (§18.2): recorded the moment the engine names it, listed under the chat instead of beside it, archived and deleted
  *   with the chat or its project. It has no platform tools; the engine CLIs it runs are filed under the chat too.
- * - Continuing a sub-conversation (`sessionId`) resumes that saved conversation on its engine (Claude resume, Codex
- *   resumeThread, Gemini session/resume) — in a later turn of the chat or after a restart as well. No engine process is
- *   kept between calls, so nothing can be left running after the conductor's turn.
+ * - Every call starts a new sub-conversation: the worker gets its role's instructions and the conductor's task, and
+ *   nothing else — no earlier sub-conversation is carried into it (StepTicker 12-12: one worker conversation continued
+ *   through every stage reached ~1M tokens, ~440M input tokens). No engine process is kept between calls, so nothing
+ *   can be left running after the conductor's turn.
  * - Its lifetime is the conductor's run: when that run is no longer the chat's running turn (stopped, cut in on, ended
  *   without waiting) the sub-task is stopped — checked every 10 s, and at once on the run's settled report. One that
  *   shows no progress for 30 minutes, or runs past 4 hours, is stopped as well (§18.3 L2).
@@ -49,14 +50,13 @@ export type DelegateResult = {
   blockedUntil?: number | null;
   message?: string;
 };
-export type DelegateInput = { task: string; mode?: DelegateMode; role?: string | null; agent?: string | null; depth?: number | null; sessionId?: string | null; waitSec?: number | null };
+export type DelegateInput = { task: string; mode?: DelegateMode; role?: string | null; agent?: string | null; depth?: number | null; waitSec?: number | null };
 
 type ActiveConductor = (aidevRunId: number) => { appSessionId: string; conductor: ConductorTurn } | null;
 /** The access a sub-task gets: read only; edits as the conductor's mode auto-accepts them; or everything (bypass). */
 type Access = 'read' | 'accept' | 'bypass';
 type EngineLimit = { kind: 'account'; type: string; resetsAt: number | null } | { kind: 'model'; model: string; resetsAt: number | null };
-/** `contextTokens`: the conversation's size at its last model call, where the engine reports it (Claude). */
-type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null; contextTokens?: number };
+type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null };
 type EngineTurn = {
   cwd: string; model: string | null; effort: string | null; instructions: string; prompt: string; access: Access; permissionMode: string | null; strictModel: boolean; signal: AbortSignal;
   /** The saved conversation to continue (the engine's own id), or null for a new one. */
@@ -91,8 +91,6 @@ type Task = {
 };
 /** A running sub-task as the chat list shows it (engine and model are null until the gateway assigned them). */
 export type SubTaskWorker = { role: string | null; engine: string | null; model: string | null; sessionId: string | null; startedAt: number; lastProgressAt: number };
-/** A sub-conversation being continued: its child session, engine and the engine's own conversation id. */
-type ChildConversation = { id: string; provider: string; resumeId: string };
 
 /** Sub-turns running at once in this runtime (I-9). */
 const MAX_RUNNING = 3;
@@ -101,14 +99,6 @@ const WATCH_MS = 10_000;
 const IDLE_LIMIT_MS = 30 * 60_000;
 /** … and none runs longer than this, progress or not. */
 const TURN_LIMIT_MS = 4 * 3600_000;
-/** Role and agent of the sub-conversations started here, for a continuation that names neither (lost on restart: the conductor names them again). */
-const CHILD_META_MAX = 200;
-/**
- * A sub-conversation this large is not continued: every model call of a continued conversation reads all of it again
- * (StepTicker 12-12: one worker conversation carried through every stage reached ~1M tokens, ~440M input tokens).
- * The next piece goes to a new one with only what it needs.
- */
-const CONTINUE_CONTEXT_MAX = 200_000;
 /** A finished result the conductor did not collect is kept this long (its run usually settles first). */
 const FINISHED_KEEP_MS = 30 * 60_000;
 const REPORT_CHARS = 20_000;
@@ -122,7 +112,6 @@ const ENGINE_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex',
 
 let activeConductor: ActiveConductor | null = null;
 const tasks = new Map<string, Task>();
-const childMeta = new Map<string, { role: string | null; agent: string | null; contextTokens?: number }>();
 let watch: NodeJS.Timeout | null = null;
 /** Fable's own weekly share as last refused to a sub-task: a later Fable sub-task does not try it before then. */
 let fableSpentUntil = 0;
@@ -160,12 +149,6 @@ export function subAgentInstructions(input: { role: string | null; mode: Delegat
   return parts.filter((part): part is string => part !== null).join('\n\n');
 }
 
-/** Pure part (exported for tests): why a sub-conversation of this size (its last measured context) is not continued, or null. */
-export function continueRefusal(contextTokens: number | undefined): string | null {
-  if (!contextTokens || contextTokens <= CONTINUE_CONTEXT_MAX) return null;
-  return `이 하위 대화는 이미 약 ${Math.round(contextTokens / 1000)}K 토큰입니다 — 이어 가면 호출마다 그 전체를 다시 읽습니다. 이 일에 필요한 것만 담아 sessionId 없이 새로 맡기세요`;
-}
-
 /** Pure part (exported for tests): the child session's title — who does it and the task's first line. */
 export function childSessionName(who: string, task: string): string {
   const firstLine = task.split('\n').map((line) => line.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? '';
@@ -192,7 +175,6 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
   // one model's own window refused (Opus weekly …): never the account — named as that model's pause, as the chat names it
   let modelScoped: { type: string; resetsAt: number | null } | null = null;
   let lastText = '';
-  let contextTokens = 0;
   let result = '';
   let error: string | null = null;
   // the turn ended in an error (a thrown query or an error result): what decides that a model-scoped rejection refused it
@@ -222,7 +204,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     });
     for await (const message of stream) {
       turn.onProgress();
-      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }>; usage?: Record<string, unknown> }; result?: string; is_error?: boolean; subtype?: string };
+      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string; is_error?: boolean; subtype?: string };
       // a resumed conversation that continues under a new id is that child from now on
       if (record.type === 'system' && typeof record.session_id === 'string' && record.session_id !== conversationId) {
         conversationId = record.session_id;
@@ -237,9 +219,6 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
       } else if (record.type === 'assistant') {
         const text = (record.message?.content ?? []).filter((block) => block.type === 'text' && block.text).map((block) => block.text).join('\n');
         if (text.trim()) lastText = text;
-        const usage = record.message?.usage ?? {};
-        const size = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((sum, key) => sum + (Number(usage[key]) || 0), 0);
-        if (size) contextTokens = size;
       } else if (record.type === 'result') {
         if (typeof record.result === 'string') result = record.result;
         if (record.is_error) failed = true;
@@ -269,7 +248,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     return { text, limit: { kind: 'account', type: blocking.type, resetsAt: blocking.resetsAt }, error: null };
   }
   if (!error) providerUsageLimitsService.recordClear('claude');
-  return { text, limit: null, error, ...(contextTokens ? { contextTokens } : {}) };
+  return { text, limit: null, error };
 }
 
 async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
@@ -348,14 +327,13 @@ type SubtaskRoute = {
 };
 
 /** Runs one sub-task to its end; never throws. */
-async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }, ctx: { appSessionId: string; conductor: ConductorTurn; access: Access; child: ChildConversation | null }): Promise<DelegateResult> {
+async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }, ctx: { appSessionId: string; conductor: ConductorTurn; access: Access }): Promise<DelegateResult> {
   const seconds = () => Math.round((Date.now() - task.startedAt) / 1000);
   const finish = (result: Omit<DelegateResult, 'taskId'>): DelegateResult => ({ ...task.base, ...result, taskId: task.id, seconds: seconds() });
   const pause = (engine: string, model: string | null, effort: string | null, limitKind: 'account' | 'model', blockedUntil: number | null) => {
-    const sessionId = task.base.sessionId;
     delegatePauseService.pause({
       kind: 'subtask', sessionId: ctx.appSessionId, userId: ctx.conductor.userId, parentRunId: task.conductorRunId, role: task.base.role ?? null,
-      engine, model, effort, task: input.task, lastReport: sessionId ? `(하위 대화 sessionId ${sessionId} — 이 sessionId로 맡기면 그 대화를 이어 간다)` : null,
+      engine, model, effort, task: input.task, lastReport: null,
       resumeOptions: ctx.conductor.options, limitKind, blockedUntil,
     });
     const who = `${task.base.role ? `'${task.base.role}'(` : ''}${ENGINE_LABEL[engine] ?? engine}${model ? ` ${model}` : ''}${task.base.role ? ')' : ''}`;
@@ -390,35 +368,26 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
 
   const lessons = (routed.lessons ?? []).map((lesson) => `${lesson.trigger} → ${lesson.rule}`);
   const instructions = subAgentInstructions({ role: task.base.role ?? null, mode: input.mode, agent: { name: routed.agent.name, prompt: routed.agent.definition.prompt }, lessons, knowledgeDigest: routed.knowledge_digest ?? null });
-  // a saved conversation continues on its own engine only; routed elsewhere, the work starts a new one there
-  const resumeId = ctx.child && ctx.child.provider === engine ? ctx.child.resumeId : null;
   const who = task.base.role ?? routed.agent.name;
   const onConversation = (conversationId: string) => {
     task.base.sessionId = conversationId;
-    childMeta.delete(conversationId);
-    childMeta.set(conversationId, { role: task.base.role ?? null, agent: task.base.agent ?? null });
-    if (childMeta.size > CHILD_META_MAX) childMeta.delete(childMeta.keys().next().value as string);
     try {
       sessionsDb.upsertChildSession({ sessionId: conversationId, provider: engine, parentSessionId: ctx.appSessionId, customName: childSessionName(who, input.task), model, effort });
     } catch (error) {
       console.warn(`[aidev-tools] delegate child session ${conversationId} not recorded: ${errorText(error)}`);
     }
   };
-  if (resumeId) onConversation(resumeId);
-  else task.base.sessionId = undefined;
   task.lastProgress = Date.now();
   const { agentCliEnv } = await import('@/modules/providers/index.js');
   let outcome: EngineOutcome;
   try {
     outcome = await runEngine(engine, { cwd: task.cwd, model, effort, instructions, prompt: input.task, access: ctx.access,
       permissionMode: ctx.conductor.permissionMode, strictModel: routed.plan.strict_model === true, signal: task.abort.signal,
-      resumeId, onConversation, onProgress: () => { task.lastProgress = Date.now(); }, env: agentCliEnv(ctx.appSessionId) });
+      resumeId: null, onConversation, onProgress: () => { task.lastProgress = Date.now(); }, env: agentCliEnv(ctx.appSessionId) });
   } catch (error) {
     outcome = { text: '', limit: null, error: errorText(error) };
   }
   const stopped = task.abort.signal.aborted;
-  const meta = task.base.sessionId ? childMeta.get(task.base.sessionId) : undefined;
-  if (meta && outcome.contextTokens) meta.contextTokens = outcome.contextTokens;
   // the sub-run's end, record-only at the gateway (I-4): an account limit is named (it is the engine's real state);
   // one model's own share is not (it would block the whole engine for every chat) and ends as stopped, like the chat's
   const accountLimit = outcome.limit?.kind === 'account' ? outcome.limit : null;
@@ -432,15 +401,14 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
     const message = task.stopReason === 'idle' ? '하위 작업이 30분 동안 진행이 없어 중단했습니다'
       : task.stopReason === 'limit' ? '하위 작업이 시간 상한(4시간)을 넘겨 중단했습니다' : '지휘자 턴이 끝나 하위 작업을 중단했습니다';
     return finish({ status: task.stopReason ? 'failed' : 'cancelled', report: outcome.text.slice(-REPORT_CHARS) || undefined,
-      message: task.base.sessionId ? `${message} — sessionId로 맡기면 이 하위 대화를 이어 갑니다` : message });
+      message });
   }
   if (outcome.limit) return pause(engine, outcome.limit.kind === 'model' ? outcome.limit.model : model, effort, outcome.limit.kind, outcome.limit.resetsAt);
   if (outcome.error) return finish({ status: 'failed', report: outcome.text.slice(-REPORT_CHARS) || undefined, message: outcome.error.slice(0, 1000) });
 
   const report = outcome.text.trim() ? outcome.text.slice(-REPORT_CHARS) : '(보고 없음)';
-  const restarted = ctx.child && !resumeId ? ' (이전 하위 대화와 엔진이 달라 새 하위 대화로 시작했습니다)' : '';
-  console.log(`[aidev-tools] delegate run=${runId ?? '-'} conductor=${task.conductorRunId} ${task.base.role ?? '-'} ${engine} ${model ?? ''}: done in ${seconds()}s${resumeId ? ' (continued)' : ''}`);
-  return finish({ status: 'done', report, ...(restarted ? { message: restarted.trim() } : {}) });
+  console.log(`[aidev-tools] delegate run=${runId ?? '-'} conductor=${task.conductorRunId} ${task.base.role ?? '-'} ${engine} ${model ?? ''}: done in ${seconds()}s`);
+  return finish({ status: 'done', report });
 }
 
 function ensureWatch(): void {
@@ -491,30 +459,15 @@ export const delegateTaskService = {
     const running = [...tasks.values()].filter((task) => !task.result);
     if (running.length >= MAX_RUNNING) return { status: 'busy', message: `하위 작업은 동시에 ${MAX_RUNNING}개까지입니다 — delegate_result로 진행 중인 것을 먼저 받으세요` };
     if (mode === 'edit' && running.some((task) => task.mode === 'edit' && task.cwd === conductor.cwd)) return { status: 'busy', message: '이 프로젝트에서 다른 수정 작업이 진행 중입니다 — 끝난 뒤 맡기세요' };
-    // a sub-conversation of this chat, saved as its child session: continued from where it ended
-    let child: ChildConversation | null = null;
-    if (input.sessionId) {
-      const row = sessionsDb.getSessionById(input.sessionId);
-      if (!row || row.parent_session_id !== appSessionId || !row.provider_session_id) {
-        return { status: 'expired', sessionId: input.sessionId, message: '이 채팅의 하위 대화를 찾지 못했습니다(삭제됐거나 다른 채팅의 것) — 지금까지의 내용을 담아 새로 맡기세요' };
-      }
-      if (running.some((task) => task.base.sessionId === row.session_id)) {
-        return { status: 'busy', sessionId: row.session_id, message: '이 하위 대화는 아직 진행 중입니다 — delegate_result로 먼저 받으세요' };
-      }
-      child = { id: row.session_id, provider: row.provider, resumeId: row.provider_session_id };
-    }
-    const meta = child ? childMeta.get(child.id) : undefined;
-    const tooLarge = child ? continueRefusal(meta?.contextTokens) : null;
-    if (child && tooLarge) return { status: 'expired', sessionId: child.id, message: tooLarge };
     const task: Task = {
       id: randomUUID(), conductorRunId, appSessionId, cwd: conductor.cwd, mode, abort: new AbortController(), stopReason: null, startedAt: Date.now(), lastProgress: 0, finishedAt: 0,
       maxWaitSec: MAX_WAIT_SEC_BY_ENGINE[conductor.provider] ?? MAX_WAIT_SEC,
-      base: { role: input.role?.trim() || meta?.role || null, agent: input.agent?.trim() || meta?.agent || null, engine: null, model: null, effort: null, runId: null, sessionId: child?.id },
+      base: { role: input.role?.trim() || null, agent: input.agent?.trim() || null, engine: null, model: null, effort: null, runId: null },
       result: null, done: Promise.resolve(null as never),
     };
     // registered before anything is awaited: the concurrency and edit-lock checks above see it at once
     tasks.set(task.id, task);
-    task.done = execute(task, { ...input, mode }, { appSessionId, conductor, access, child }).then((result) => {
+    task.done = execute(task, { ...input, mode }, { appSessionId, conductor, access }).then((result) => {
       task.result = result;
       task.finishedAt = Date.now();
       return result;

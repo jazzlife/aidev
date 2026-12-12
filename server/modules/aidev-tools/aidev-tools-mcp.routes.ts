@@ -219,7 +219,7 @@ router.post('/tools/:toolName', async (req, res) => {
         const depth = typeof input.depth === 'number' && Number.isFinite(input.depth) ? Math.max(0, Math.min(4, Math.round(input.depth))) : null;
         result = await delegateTaskService.start(readTurn(input).runId, {
           task, mode: input.mode === 'edit' ? 'edit' : 'read', role: text(input.role, 40), agent: text(input.agent, 41), depth,
-          sessionId: text(input.sessionId, 80), waitSec: typeof input.waitSec === 'number' ? input.waitSec : null,
+          waitSec: typeof input.waitSec === 'number' ? input.waitSec : null,
         });
         break;
       }

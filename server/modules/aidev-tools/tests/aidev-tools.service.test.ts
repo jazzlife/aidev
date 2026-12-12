@@ -111,7 +111,8 @@ test('an orchestration turn carries the named roles to the conductor\'s instruct
   assert.match(text, /- 디자인: Gemini gemini-4-neon/);
   assert.match(text, /- 테스트: sol은 로그인이 풀려 있습니다/);
   assert.match(text, /"paused"/);
-  // the conductor hands each worker only its piece, in a new sub-conversation unless it follows up the same result
+  // the conductor hands each worker only its piece, always in a new sub-conversation
   assert.match(text, /필요한 것만 쓴다.*다른 역할의 작업과 보고 원문·로그·너의 추론은 넣지 않는다/);
-  assert.match(text, /새 작업\(다음 단계·다른 기능·다른 파일\)은 sessionId 없이 새 하위 대화로 맡긴다/);
+  assert.match(text, /맡길 때마다 새 하위 대화로 시작한다/);
+  assert.doesNotMatch(text, /sessionId/);
 });

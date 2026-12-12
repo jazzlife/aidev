@@ -92,13 +92,13 @@ export function resumeMessage(rows: DelegatePauseRow[]): string {
   const subtasks = rows.filter((row) => row.kind === 'subtask');
   const lines = conductor || subtasks.length || !interrupted
     ? ['[재개] 사용량 한도가 풀려 멈췄던 작업을 이어서 진행하세요.']
-    : ['[재개] 서버 재시작으로 중단됨 — 서버가 다시 시작되며(배포 또는 장애) 끊긴 지휘자 턴을 이어서 진행하세요. 진행 중이던 하위 작업도 멈췄으니 결과를 파일로 확인하고, 필요하면 받은 sessionId로 그 하위 대화를 이어 맡기세요.'];
+    : ['[재개] 서버 재시작으로 중단됨 — 서버가 다시 시작되며(배포 또는 장애) 끊긴 지휘자 턴을 이어서 진행하세요. 진행 중이던 하위 작업도 멈췄으니 결과를 파일로 확인하고, 남은 일은 필요한 내용만 담아 새로 맡기세요.'];
   if (interrupted && !conductor) {
     lines.push(`${subtasks.length ? '그사이 서버가 다시 시작되어 지휘자 턴도 끊겼습니다. ' : ''}끊긴 턴의 명령: ${clipText(interrupted.task, 2000) || '(알 수 없음)'}`);
   }
   if (conductor) lines.push(`지휘자 턴이 ${label(conductor)} 한도로 멈췄습니다. 그 턴의 명령: ${clipText(conductor.task, 2000) || '(알 수 없음)'}`);
   if (subtasks.length) {
-    lines.push('한도로 멈췄던 하위 작업 — 같은 역할로 다시 맡기세요(sessionId가 적혀 있으면 그 하위 대화를 이어 가고, 없으면 아래 내용을 담아 새로 맡긴다):');
+    lines.push('한도로 멈췄던 하위 작업 — 진행된 부분은 파일로 확인하고, 남은 일만 담아 같은 역할로 새로 맡기세요:');
     for (const row of subtasks) {
       lines.push(`- ${label(row)} 작업: ${clipText(row.task, 2000)}${row.last_report ? `\n  마지막 보고: ${clipText(row.last_report, 1500)}` : ''}`);
     }
