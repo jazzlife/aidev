@@ -25,6 +25,8 @@ type ChatSessionWriterOptions = {
    * `complete` after an abort already completed the run).
    */
   decorateOutboundEvent: (message: NormalizedMessage) => NormalizedMessage | null;
+  /** The runtime holds the provider process open after the turn's `complete` for background work it left running (or stopped). */
+  onBackgroundWork?: (active: boolean) => void;
 };
 
 /**
@@ -167,7 +169,20 @@ export class ChatSessionWriter {
     this.forward({ kind: 'run_started', sessionId: appSessionId, timestamp: new Date().toISOString() });
   }
 
-  private forward(message: NormalizedMessage | { kind: 'run_started'; sessionId: string; timestamp: string }): void {
+  /**
+   * Called by a provider runtime (Claude) when, after the turn's `complete`, it keeps the process open for background
+   * work the turn left running (agents, shells) — and again with false when that ends. The chat stays "working" meanwhile.
+   */
+  setBackgroundWork(active: boolean): void {
+    this.options.onBackgroundWork?.(active);
+  }
+
+  /** Tells the run's audience that its background work started or ended (outside the event log, like `run_started`). */
+  announceBackgroundWork(appSessionId: string, active: boolean, statusText: string): void {
+    this.forward({ kind: 'background_work', sessionId: appSessionId, active, statusText, timestamp: new Date().toISOString() });
+  }
+
+  private forward(message: NormalizedMessage | { kind: 'run_started'; sessionId: string; timestamp: string } | { kind: 'background_work'; sessionId: string; active: boolean; statusText: string; timestamp: string }): void {
     const payload = JSON.stringify(message);
 
     // Sending is also when dead sockets get collected: a refreshed tab leaves

@@ -56,7 +56,8 @@
     "processingSessionIndicator": "Session is processing",
     "runningSessionsIndicator_one": "{{count}} session processing",
     "runningSessionsIndicator_other": "{{count}} sessions processing",
-    "archiveProject": "Archive project (restore it from the archive)"
+    "archiveProject": "Archive project (restore it from the archive)",
+    "newActivityIndicator": "New response"
   },
   "navigation": {
     "chat": "Chat",
@@ -187,6 +188,7 @@
     "cutDetail": "Stopped · {{detail}}",
     "cut": "Stopped · cut by a server restart",
     "failed": "Stopped on an error",
-    "childWorking": "Working"
+    "childWorking": "Working",
+    "background": "{{who}} · background work running · {{minutes}} min"
   }
 }

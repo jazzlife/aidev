@@ -225,6 +225,8 @@ export type SessionListStatus = {
     lastProgressAt: number;
     workers: SessionWorker[];
     approvals: number;
+    /** The turn completed but left background work running (worker CLIs, agents): still working, and stoppable. */
+    background: boolean;
   } | null;
   stop: SessionStop | null;
 };

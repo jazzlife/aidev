@@ -24,6 +24,7 @@ type RunningSessionApiItem = {
   lastEventAt?: unknown;
   workers?: unknown;
   approvals?: unknown;
+  background?: unknown;
 };
 
 type StoppedSessionApiItem = {
@@ -85,6 +86,7 @@ function parseSessionListStatuses(payload: RunningSessionsApiPayload['data']): M
         lastProgressAt,
         workers,
         approvals: finiteNumber(item.approvals) ?? 0,
+        background: item.background === true,
       },
       stop: null,
     });

@@ -221,6 +221,8 @@ export type MessageKind =
 export type GatewayEventKind =
   | 'chat_subscribed'
   | 'run_started'
+  /** the turn completed but left background work running (or that work ended): `active` says which */
+  | 'background_work'
   | 'session_upserted'
   | 'loading_progress'
   | 'protocol_error';

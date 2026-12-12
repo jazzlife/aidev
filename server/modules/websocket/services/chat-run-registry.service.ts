@@ -51,6 +51,12 @@ type ChatRun = {
   model: string | null;
   /** The provider's last event: the chat list tells a turn that went quiet for long. */
   lastEventAt: number;
+  /**
+   * The turn completed but its provider process is held open for background work it left running (a Claude turn's
+   * background agents and shells, e.g. an orchestration conductor's worker CLIs). The chat is still working: listed as
+   * running, reported processing on subscribe, and a stop ends that work.
+   */
+  background: boolean;
 };
 
 /**
@@ -59,6 +65,12 @@ type ChatRun = {
  * example when the browser tab was asleep while the run completed).
  */
 const COMPLETED_RUN_RETENTION_MS = 5 * 60 * 1000;
+
+/**
+ * The activity line a chat shows while its completed turn's background work runs (the chat view, the list). Also used
+ * by the chat handler's subscribe ack.
+ */
+export const BACKGROUND_WORK_STATUS_TEXT = '백그라운드 작업 진행 중';
 
 /**
  * Upper bound on buffered events per run so a very long tool-heavy run cannot
@@ -131,12 +143,29 @@ function evictRunLater(appSessionId: string): void {
   const timer = setTimeout(() => {
     const run = runs.get(appSessionId);
     if (run && run.status === 'completed') {
+      // still working in the background: kept (and listed) until that ends
+      if (run.background) return;
       runs.delete(appSessionId);
     }
   }, COMPLETED_RUN_RETENTION_MS);
 
   // Never keep the process alive just to evict a buffered run.
   timer.unref?.();
+}
+
+/**
+ * Marks a completed run's background work as started or ended and tells the chat's watchers. Only the chat's current
+ * run speaks for it: a run a newer turn replaced is not announced (the newer run is what the chat shows).
+ */
+function setRunBackground(run: ChatRun, active: boolean): void {
+  // background work only follows a completed turn; a running turn is already "working"
+  const next = active && run.status === 'completed';
+  if (run.background === next) return;
+  run.background = next;
+  if (runs.get(run.appSessionId) !== run) return;
+  run.writer.announceBackgroundWork(run.appSessionId, next, BACKGROUND_WORK_STATUS_TEXT);
+  // ended long after the turn: the retention window has passed, so the run goes now
+  if (!next && run.completedAt && Date.now() - run.completedAt >= COMPLETED_RUN_RETENTION_MS) runs.delete(run.appSessionId);
 }
 
 /**
@@ -282,6 +311,7 @@ export const chatRunRegistry = {
       conductor: input.conductor ?? null,
       model: input.model ?? null,
       lastEventAt: Date.now(),
+      background: false,
     };
 
     run.writer = new ChatSessionWriter({
@@ -293,6 +323,7 @@ export const chatRunRegistry = {
         recordProviderSessionId(run, providerSessionId);
       },
       decorateOutboundEvent: (message) => decorateAndRecordEvent(run, message),
+      onBackgroundWork: (active) => setRunBackground(run, active),
     });
 
     // Every other client with this conversation open sees the run live as well.
@@ -357,9 +388,13 @@ export const chatRunRegistry = {
     lastSeq: number;
     model: string | null;
     lastEventAt: number;
+    /** working on background work its completed turn left running (see ChatRun.background) */
+    background: boolean;
+    /** the activity line for background work (a running turn's own comes from its stream) */
+    statusText?: string;
   }> {
     return Array.from(runs.values())
-      .filter((run) => run.status === 'running')
+      .filter((run) => run.status === 'running' || run.background)
       .map((run) => ({
         sessionId: run.appSessionId,
         provider: run.provider,
@@ -367,6 +402,8 @@ export const chatRunRegistry = {
         lastSeq: run.lastSeq,
         model: run.model,
         lastEventAt: run.lastEventAt,
+        background: run.background,
+        ...(run.background ? { statusText: BACKGROUND_WORK_STATUS_TEXT } : {}),
       }));
   },
 

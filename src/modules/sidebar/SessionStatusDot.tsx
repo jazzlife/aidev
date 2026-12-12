@@ -37,6 +37,10 @@ function describeStatus(status: SessionListStatus | null, isProcessing: boolean,
         ? t('sessionStatus.workersMore', { who: workerLabel(workers[0]), count: workers.length - 1, defaultValue: '{{who}} +{{count}}' })
         : workerLabel(workers[0])
       : engineLabel(running?.provider || provider, running?.model ?? null);
+    if (running?.background) {
+      // work the turn left running in the background (worker CLIs, agents) reports only when it ends: never "quiet"
+      return { tone: 'working', text: t('sessionStatus.background', { who, minutes: minutesSince(running.startedAt, now), defaultValue: '{{who}} · background work running · {{minutes}} min' }) };
+    }
     if (running && now - running.lastProgressAt >= QUIET_AFTER_MS) {
       return { tone: 'waiting', text: t('sessionStatus.quiet', { who, minutes: minutesSince(running.lastProgressAt, now), defaultValue: '{{who}} · no response for {{minutes}} min' }) };
     }
@@ -87,29 +91,32 @@ type SessionStatusDotProps = {
   t: TFunction;
 };
 
+// amber is kept for what waits on the user or went wrong; a turn that simply finished (news unseen) is green
 const DOT_CLASSES: Record<Tone | 'attention' | 'recent', string> = {
   stopped: 'bg-red-500',
   waiting: 'bg-amber-500',
-  attention: 'bg-amber-500',
+  attention: 'bg-green-500',
   working: 'bg-blue-500',
   recent: 'bg-green-500',
 };
 
 /**
  * Used by SidebarSessionItem and SidebarRecentConversations: the pulsing dot at a chat row's left edge. Its colour tells
- * the chat's state from the list alone — red stopped, amber waiting on an approval / quiet / on a limit (or needing a
- * look), blue working, green touched recently — and its tooltip says which, and who works on it for how long.
+ * the chat's state from the list alone — red stopped, amber waiting on an approval / quiet / on a limit, blue working
+ * (its turn, or the background work the turn left running), green finished with a new response or touched recently —
+ * and its tooltip says which, and who works on it for how long.
  */
 export default function SessionStatusDot({ sessionId, provider, isProcessing, needsAttention, isRecent = false, currentTime, t }: SessionStatusDotProps) {
   const status = useSessionListStatus(sessionId);
   const line = status ? describeStatus(status, isProcessing, provider, currentTime.getTime(), t) : null;
-  // a stop or a wait says more than unseen news; unseen news more than working (the title's spinner shows that too)
+  // a stop or a wait first, then working — a running chat's own stream counts as unseen news too, so news must not
+  // hide that it still works — then a finished turn's unseen response, then recent activity
   const dot: { tone: keyof typeof DOT_CLASSES; label: string } | null = line && line.tone !== 'working'
     ? { tone: line.tone, label: line.text }
-    : needsAttention
-      ? { tone: 'attention', label: t('tooltips.attentionRequiredIndicator', { defaultValue: 'Session needs attention' }) }
-      : line || isProcessing
-        ? { tone: 'working', label: line?.text ?? t('tooltips.processingSessionIndicator', 'Processing session') }
+    : line || isProcessing
+      ? { tone: 'working', label: line?.text ?? t('tooltips.processingSessionIndicator', 'Processing session') }
+      : needsAttention
+        ? { tone: 'attention', label: t('tooltips.newActivityIndicator', { defaultValue: 'New response' }) }
         : isRecent
           ? { tone: 'recent', label: t('tooltips.activeSessionIndicator') }
           : null;

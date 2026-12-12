@@ -55,7 +55,8 @@
     "attentionRequiredIndicator": "세션에 주의가 필요합니다",
     "processingSessionIndicator": "응답 생성 중인 세션",
     "runningSessionsIndicator": "진행 중인 세션 {{count}}개",
-    "archiveProject": "프로젝트 보관 (보관함에서 언제든 복원)"
+    "archiveProject": "프로젝트 보관 (보관함에서 언제든 복원)",
+    "newActivityIndicator": "새 응답"
   },
   "navigation": {
     "chat": "채팅",
@@ -203,6 +204,7 @@
     "cutDetail": "멈춤 · {{detail}}",
     "cut": "멈춤 · 서버 재시작으로 끊김",
     "failed": "오류로 멈춤",
-    "childWorking": "작업 중"
+    "childWorking": "작업 중",
+    "background": "{{who}} · 백그라운드 작업 중 · {{minutes}}분"
   }
 }

@@ -162,7 +162,10 @@ export function useChatRealtimeHandlers({
           if (!sid) return;
 
           if (msg.isProcessing) {
-            onSessionProcessing?.(sid);
+            // a completed turn whose background work (worker CLIs, agents) still runs: working, and stoppable
+            onSessionProcessing?.(sid, msg.background === true
+              ? { statusText: typeof msg.statusText === 'string' ? msg.statusText : null, canInterrupt: true }
+              : undefined);
           } else {
             // Idle ack: ignore it if a newer request started after the
             // subscribe was sent — the ack describes the older state.
@@ -193,6 +196,18 @@ export function useChatRealtimeHandlers({
           // went out as a plain send and was refused. A fresh run has no status yet and can be interrupted.
           if (sid) {
             onSessionProcessing?.(sid, { statusText: null, canInterrupt: true });
+          }
+          return;
+        }
+
+        case 'background_work': {
+          // The turn completed but left background work running (an orchestration conductor's worker CLIs, agents):
+          // the chat stays working, and its stop ends that work. `active: false` — it ended or was stopped.
+          if (!sid) return;
+          if (msg.active === true) {
+            onSessionProcessing?.(sid, { statusText: typeof msg.statusText === 'string' ? msg.statusText : null, canInterrupt: true });
+          } else {
+            onSessionIdle?.(sid);
           }
           return;
         }

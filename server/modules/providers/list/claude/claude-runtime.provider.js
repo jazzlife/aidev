@@ -76,6 +76,13 @@ const BG_WAIT_CEILING_MS = 30 * 60 * 1000;
 
 const TOOLS_REQUIRING_INTERACTION = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
+// A stop of a process held for background work: the background tasks are stopped first, and if the CLI is still up
+// this long after its stdin closed (it waits on background agents up to the ceiling), it is closed.
+const BACKGROUND_STOP_GRACE_MS = 10_000;
+// Per query: whether its process is held open for background work after the turn, and the background tasks it
+// started that have not reported back (`task_started` / `task_notification`), so a stop can end them.
+const backgroundWork = new WeakMap();
+
 // Ultracode is a session-scoped setting rather than an SDK effort level: it pairs xhigh
 // effort with standing dynamic-workflow orchestration, and the CLI only honours it when
 // Workflows are enabled. The catalog offers it as an effort choice for the picker, so the
@@ -1263,6 +1270,12 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
       if (startsBackgroundWork(message)) {
         backgroundWorkPending = true;
       }
+      if (message.type === 'system' && typeof message.task_id === 'string') {
+        let work = backgroundWork.get(queryInstance);
+        if (!work) backgroundWork.set(queryInstance, work = { held: false, tasks: new Set() });
+        if (message.subtype === 'task_started') work.tasks.add(message.task_id);
+        else if (message.subtype === 'task_notification') work.tasks.delete(message.task_id);
+      }
 
       // The SDK reports subscription usage windows out of band. A 'rejected' status
       // means this account cannot run on Claude until the window resets, so the turn
@@ -1349,10 +1362,20 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
           backgroundWorkPending = false;
           heldForBackgroundWork = true;
           scheduleRelease();
+          // the chat is still working (list, chat view, stop button) until this work ends
+          if (!abortPending) {
+            const work = backgroundWork.get(queryInstance) ?? { held: false, tasks: new Set() };
+            work.held = true;
+            backgroundWork.set(queryInstance, work);
+            ws.setBackgroundWork?.(true);
+          }
         } else {
           // Either nothing was backgrounded, or the background work just
           // reported in — let the CLI exit now, as it always has.
           heldForBackgroundWork = false;
+          const work = backgroundWork.get(queryInstance);
+          if (work) work.held = false;
+          ws.setBackgroundWork?.(false);
           releasePromptStream();
         }
       } else if (idleReleaseTimer) {
@@ -1492,12 +1515,35 @@ async function abortClaudeSDKSession(sessionId) {
     // terminal complete (the abort handler sends the aborted one).
     abortedSessionIds.add(sessionId);
 
+    // A process held for background work (the turn already completed): its background tasks are what runs — stop
+    // them, so the worker shells and agents end with the stop instead of being left to the ceiling.
+    const work = backgroundWork.get(session.instance);
+    const held = work?.held === true;
+    if (held) {
+      for (const taskId of work.tasks) {
+        await session.instance.stopTask(taskId).catch((error) => console.warn(`[Claude SDK] background task ${taskId} not stopped: ${error?.message || error}`));
+      }
+      work.held = false;
+    }
+
     // Call interrupt() on the query instance
     await session.instance.interrupt();
 
     // Release the held stdin stream; without this the CLI stays up for the rest
     // of the post-turn hold even though the user cancelled.
     session.releaseInput?.();
+
+    if (held) {
+      // the CLI waits on background agents after its stdin closes: one still up after the grace is closed
+      const instance = session.instance;
+      setTimeout(() => {
+        try {
+          instance.close();
+        } catch {
+          // already gone
+        }
+      }, BACKGROUND_STOP_GRACE_MS).unref?.();
+    }
 
     // Update session status
     session.status = 'aborted';

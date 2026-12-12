@@ -177,6 +177,9 @@ export const sessionsService = {
     projectPath: string | null;
     model: string | null;
     lastEventAt: number;
+    /** The turn completed but left background work running (worker CLIs, agents): still working. */
+    background: boolean;
+    statusText?: string;
     /** An orchestration chat's sub-tasks running now: the chat list shows who is working. */
     workers: SubTaskWorker[];
     /** Tool approvals the turn waits on. */

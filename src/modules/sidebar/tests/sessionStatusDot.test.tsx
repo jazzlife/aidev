@@ -22,7 +22,7 @@ const t = ((key: string, options?: unknown) => {
   return values.length ? `${key} ${JSON.stringify(Object.fromEntries(values))}` : key;
 }) as never;
 const running = (patch: Partial<NonNullable<SessionListStatus['running']>> = {}): SessionListStatus => ({
-  running: { provider: 'claude', model: 'opus', startedAt: NOW - 3 * 60_000, lastProgressAt: NOW - 30_000, workers: [], approvals: 0, ...patch },
+  running: { provider: 'claude', model: 'opus', startedAt: NOW - 3 * 60_000, lastProgressAt: NOW - 30_000, workers: [], approvals: 0, background: false, ...patch },
   stop: null,
 });
 
@@ -37,10 +37,11 @@ const dotOf = (props: { isProcessing?: boolean; needsAttention?: boolean; isRece
   return result;
 };
 
-test('without a status from the server the dot is as before: attention, then processing, then recent', () => {
+test('without a status from the server: working, then a finished turn\'s new response (green, not amber), then recent', () => {
   status = null;
-  assert.deepEqual(dotOf({ isProcessing: true, needsAttention: true }), { tone: 'attention', label: 'tooltips.attentionRequiredIndicator' });
-  assert.deepEqual(dotOf({ isProcessing: true }), { tone: 'working', label: 'tooltips.processingSessionIndicator' });
+  // a running chat's own stream marks it as having news: it must still read as working
+  assert.deepEqual(dotOf({ isProcessing: true, needsAttention: true }), { tone: 'working', label: 'tooltips.processingSessionIndicator' });
+  assert.deepEqual(dotOf({ needsAttention: true }), { tone: 'attention', label: 'tooltips.newActivityIndicator' });
   assert.deepEqual(dotOf({ isRecent: true }), { tone: 'recent', label: 'tooltips.activeSessionIndicator' });
   assert.equal(dotOf(), null);
 });
@@ -59,6 +60,11 @@ test('a working chat is blue and its tooltip says who works on it and for how lo
   const other = render(<WorkingChildMark parentSessionId="s1" childSessionId="c9" t={t} />);
   assert.equal(other.queryByTestId('child-session-working'), null);
   other.unmount();
+});
+
+test('a completed turn whose background work still runs is blue, never "quiet"', () => {
+  status = running({ background: true, lastProgressAt: NOW - 25 * 60_000 });
+  assert.deepEqual(dotOf({ needsAttention: true }), { tone: 'working', label: 'sessionStatus.background {"who":"Claude opus","minutes":3}' });
 });
 
 test('an approval or a quiet turn is amber, ahead of unseen news', () => {

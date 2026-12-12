@@ -748,6 +748,7 @@ export function useProjectsState({
         eventSessionId
         && eventSessionId !== viewedSessionId
         && event.kind !== 'chat_subscribed'
+        && event.kind !== 'background_work'
         && event.kind !== 'loading_progress'
         && event.kind !== 'session_upserted'
         && event.kind !== 'status'

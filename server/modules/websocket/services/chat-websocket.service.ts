@@ -4,7 +4,7 @@ import type { WebSocket } from 'ws';
 
 import { chatLiveRunsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
-import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { BACKGROUND_WORK_STATUS_TEXT, chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
   getGlobalImageAssetsDir,
@@ -155,6 +155,13 @@ async function abortActiveRun(
   opts: { superseded?: boolean } = {},
 ): Promise<boolean> {
   const run = chatRunRegistry.getRun(sessionId);
+  if (run && run.status === 'completed' && run.background) {
+    // The turn already completed; its background work (agents, shells, worker CLIs) is what runs. Stopping it ends
+    // the held provider process — no second `complete`; the watchers learn it from `background_work`.
+    await dependencies.runtime.abort(run.provider, sessionId);
+    run.writer.setBackgroundWork(false);
+    return true;
+  }
   if (!run || run.status !== 'running') {
     return false;
   }
@@ -392,6 +399,8 @@ async function dispatchRun(
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    // the provider process ended: whatever background work it held is over
+    run.writer.setBackgroundWork(false);
     if (liveRunId) {
       try {
         chatLiveRunsDb.finish(liveRunId);
@@ -575,7 +584,10 @@ function handleChatSubscribe(
       : 0;
 
     const run = chatRunRegistry.getRun(sessionId);
-    const isProcessing = chatRunRegistry.isProcessing(sessionId);
+    const turnRunning = chatRunRegistry.isProcessing(sessionId);
+    // a completed turn whose background work still runs is working too: the chat shows it and can stop it
+    const background = !turnRunning && run?.background === true;
+    const isProcessing = turnRunning || background;
 
     // Runs started later for this session — from another device or a
     // schedule — stream to this socket too, not only to the one that sent them.
@@ -595,6 +607,7 @@ function handleChatSubscribe(
       kind: 'chat_subscribed',
       sessionId,
       isProcessing,
+      ...(background ? { background: true, statusText: BACKGROUND_WORK_STATUS_TEXT } : {}),
       lastSeq: run?.lastSeq ?? 0,
       pendingPermissions,
       timestamp: new Date().toISOString(),
@@ -604,7 +617,7 @@ function handleChatSubscribe(
     // are fully persisted to the provider transcript and served over REST —
     // replaying them (e.g. after a page reload where the client's lastSeq is
     // 0) would duplicate messages the history fetch already returned.
-    if (isProcessing) {
+    if (turnRunning) {
       for (const event of chatRunRegistry.replayEvents(sessionId, lastSeq)) {
         sendJson(ws, event);
       }
