@@ -28,7 +28,7 @@ const JUDGE_ENGINES: Engine[] = ['claude', 'codex'];
 /** How long an account's OpenCode model list is trusted before the runtime is asked again (as the sign-in probe). */
 const ENGINE_MODELS_CACHE_MS = 60_000;
 import { syncModelScores } from './model-scores.js';
-import { adoptOnSessionAttached, adoptOrchestration, applyAssignment, decisionOrchestration, delegationAllowed, markDecision, MAX_CHILD_RUNS, nameDictionary, namesModels, routeResume, routeSubtask, runOrchestration, saveOrchestration, sessionOrchestration, strictModel, type Orchestration, type RoleAssign, type RoleAssignment } from './orchestration.js';
+import { adoptOnSessionAttached, adoptOrchestration, applyAssignment, asksConducting, decisionOrchestration, delegationAllowed, markDecision, MAX_CHILD_RUNS, nameDictionary, namesModels, routeResume, routeSubtask, runOrchestration, saveOrchestration, sessionOrchestration, strictModel, type Orchestration, type RoleAssign, type RoleAssignment } from './orchestration.js';
 /** Hard limit of one judge call in the runtime; a send waits less (routing.ts AIDEV_JUDGE_WAIT_MS) and the rest is cached. */
 const JUDGE_TIMEOUT_MS = Number(process.env.AIDEV_JUDGE_TIMEOUT_MS ?? 60_000);
 /** How long an orchestration command waits for the role-assign turn (ORCHESTRATION-PLAN §4.1); past it the roles stay as they were. */
@@ -278,6 +278,8 @@ export function createAidevApi(deps: AidevDeps) {
     const uid = session.user.id;
     if (!delegationAllowed(store, uid)) return null;
     const sid = input.sessionId ?? null;
+    // a new chat whose first command asks for a conductor is one, toggle or not (an ongoing plain chat stays plain)
+    if (!sid && !requested && asksConducting(input.text, nameDictionary(store, uid))) requested = true;
     let stored: Orchestration | null = sid ? sessionOrchestration(store, uid, sid) : null;
     // the chat's first run had no end report yet (cut in), or this is its first send with an id: written once, guarded, with
     // what its first command decided (the app names that decision)

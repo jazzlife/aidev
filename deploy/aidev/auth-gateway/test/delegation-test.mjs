@@ -13,7 +13,7 @@ const { openStore } = await import('../dist/store.js');
 const { seedAgents } = await import('../dist/seed-agents.js');
 const { route } = await import('../dist/routing.js');
 const { createAidevApi } = await import('../dist/aidev-api.js');
-const { namesModels, nameDictionary, resolveName } = await import('../dist/orchestration.js');
+const { asksConducting, namesModels, nameDictionary, resolveName } = await import('../dist/orchestration.js');
 const store = openStore(path.join(dir, 'auth.db'));
 store.seedAgents(seedAgents);
 await store.add('alice', 'pw1234pw', 'u' + 'a'.repeat(24), 1);
@@ -61,6 +61,9 @@ assert.ok(namesModels(FABLE_COMMAND, dictionary), 'fable/neon/opus are names');
 assert.ok(!namesModels('콘솔 로그를 확인해줘', dictionary), '"콘솔" is no "솔"');
 assert.ok(!namesModels('solution 폴더 정리', dictionary), 'a word containing sol is no name');
 assert.ok(namesModels('구현은 솔이 해', dictionary));
+assert.ok(asksConducting('opus의 지휘하에 gemini가 Lakmon을 최적화해', dictionary), 'a conductor and a worker named');
+assert.ok(!asksConducting('지휘자 화면을 만들어줘', dictionary), 'no model named');
+assert.ok(!asksConducting('opus로 로그인 화면을 만들어줘', dictionary), 'a model, but no one conducts');
 assert.deepEqual(resolveName(store, uid, 'neon').spec, { engine: 'gemini', model: 'gemini-4-neon' }, 'neon: the family before its orchestrator variant');
 assert.deepEqual(resolveName(store, uid, 'opus').spec, { engine: 'claude', model: 'opus' }, 'opus: Claude\'s own');
 assert.deepEqual(resolveName(store, uid, 'opus', 'gemini').spec, { engine: 'gemini', model: 'claude-opus-5-5' }, 'opus on Gemini when the user said so');
@@ -153,7 +156,17 @@ res = await call('POST', '/api/aidev/route', { text: '둘째 명령', sessionId:
 assert.ok(res.body.orchestration, 'adopted on the send with an id');
 assert.equal(res.body.orchestration.roles.코드작업?.model, 'opus', 'with the roles its first command named');
 assert.equal(res.body.plan.model, 'best', 'and its conductor');
-console.log('PASS OR-41 plain chats stay plain');
+// a new chat whose first command asks for a conductor starts as one without the toggle; an ongoing plain chat does not
+roleAssignAnswer = { conductor: { name: 'opus' }, roles: [{ role: '최적화', name: 'gemini' }] };
+res = await call('POST', '/api/aidev/route', { text: 'opus의 지휘하에 gemini가 Lakmon을 최적화해' });
+assert.deepEqual(res.body.orchestration?.conductor, { engine: 'claude', model: 'opus', effort: null }, 'asked for a conductor → an orchestration turn');
+const askedRun = (await call('POST', '/api/aidev/runs', { decision_id: res.body.decision_id, agent_id: res.body.agent.id, engine: 'claude', model: 'opus' })).body.run_id;
+await call('PUT', `/api/aidev/runs/${askedRun}/session`, { session_id: 'chat-asked' });
+assert.ok((await call('GET', '/api/aidev/session-settings/chat-asked')).body.orchestration, 'the chat became an orchestration chat');
+res = await call('POST', '/api/aidev/route', { text: 'opus의 지휘하에 gemini가 Lakmon을 최적화해', sessionId: 'chat-n', sessionEngine: 'claude' });
+assert.equal('orchestration' in res.body, false, 'an ongoing plain chat stays plain');
+roleAssignAnswer = READING;
+console.log('PASS OR-41 plain chats stay plain; a new chat asking for a conductor starts as one');
 
 // ---- an orchestration chat keeps its engine: no switch_back, a limit pauses instead (§4.0) ----------------------------------
 const limited = { claude: { allowed: true, authenticated: true, limited_until: Date.now() + 3600_000 }, codex: { allowed: true, authenticated: true }, gemini: { allowed: true, authenticated: true } };
