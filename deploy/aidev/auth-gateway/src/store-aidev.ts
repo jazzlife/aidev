@@ -50,8 +50,19 @@ export const codexFamily = (model: string) => /^gpt-[\d.]+-(luna|terra|sol|astra
  * version the user picked (2026-12-13) ranks, and meets floors, as its alias. Any other name is returned unchanged.
  */
 export const claudeAlias = (model: string) => { const family = /^claude-(haiku|sonnet|opus|fable)-\d/.exec(model)?.[1]; return family ? (family === 'fable' ? 'best' : family) : model; };
-/** The ladder rung a model name is on its engine (codexFamily for Codex, claudeAlias for Claude). */
-export const ladderName = (engine: Engine, model: string) => (engine === 'codex' ? codexFamily(model) : engine === 'claude' ? claudeAlias(model) : model);
+/**
+ * A versioned agy model's family (gemini-4-hydrogen → gemini-hydrogen, claude-opus-5-5 → claude-opus; the runtime's
+ * gemini-models.provider geminiFamily): Gemini settings and routing follow each family's newest version (2026-12-13).
+ * Any other name is returned unchanged.
+ */
+export const geminiFamily = (model: string) => {
+  const gemini = /^gemini-\d+(?:\.\d+)*-([a-z][a-z-]*)$/.exec(model);
+  if (gemini) return `gemini-${gemini[1]}`;
+  const claude = /^claude-([a-z]+)-\d+(?:-\d+)*$/.exec(model);
+  return claude ? `claude-${claude[1]}` : model;
+};
+/** The ladder rung a model name is on its engine (codexFamily for Codex, claudeAlias for Claude, geminiFamily for Gemini). */
+export const ladderName = (engine: Engine, model: string) => (engine === 'codex' ? codexFamily(model) : engine === 'claude' ? claudeAlias(model) : engine === 'gemini' ? geminiFamily(model) : model);
 /** Whether a stored model name can be one of the engine's (an engine without a fixed ladder: any name). */
 const onLadder = (engine: Engine, model: unknown): model is string => typeof model === 'string' && model.length > 0 && model.length <= 100 && (!MODEL_LADDER[engine].length || MODEL_LADDER[engine].includes(ladderName(engine, model)));
 const cleanFloor = (floor: Partial<Record<Engine, string>>) => Object.fromEntries(ENGINES.filter((e) => onLadder(e, floor[e])).map((e) => [e, ladderName(e, floor[e]!)])) as Partial<Record<Engine, string>>;
@@ -311,6 +322,44 @@ export function migrateAidev(db: Database.Database) {
   // the engine probe) and — global, set by an administrator — the difficulty a model carries (null: unmeasured).
   db.exec(`CREATE TABLE IF NOT EXISTS user_engine_models (user_id INTEGER NOT NULL, engine TEXT NOT NULL, models TEXT NOT NULL, default_model TEXT, fetched_at INTEGER NOT NULL, PRIMARY KEY(user_id, engine));
     CREATE TABLE IF NOT EXISTS engine_models (engine TEXT NOT NULL, model TEXT NOT NULL, level INTEGER, updated_at INTEGER, PRIMARY KEY(engine, model));`);
+  // 2026-12-13: Gemini settings follow each model family's newest version (geminiFamily). Stored Gemini models move to
+  // their family once — a floor or ladder set on gemini-4-hydrogen now follows the newest Gemini Hydrogen — in the
+  // account and chat settings, the measured levels, the score mappings and agent pins. Run history keeps its names.
+  if (!db.prepare("SELECT 1 FROM app_kv WHERE k='gemini.family-names'").get()) {
+    const remap = (text: string | null) => {
+      if (!text) return text;
+      let saved: Record<string, unknown>;
+      try { saved = JSON.parse(text) as Record<string, unknown>; } catch { return text; }
+      const value = saved.gemini;
+      if (typeof value === 'string') saved.gemini = geminiFamily(value);
+      else if (Array.isArray(value)) saved.gemini = [...new Set(value.map((m) => (typeof m === 'string' ? geminiFamily(m) : m)))];
+      else return text;
+      return JSON.stringify(saved);
+    };
+    db.transaction(() => {
+      for (const column of ['model_floor', 'model_ceiling', 'model_ladder']) {
+        const update = db.prepare(`UPDATE accounts SET ${column}=? WHERE id=?`);
+        for (const row of db.prepare(`SELECT id, ${column} AS v FROM accounts WHERE ${column} IS NOT NULL`).all() as Array<{ id: number; v: string }>) update.run(remap(row.v), row.id);
+      }
+      const chat = db.prepare('UPDATE session_settings SET model_floor=? WHERE user_id=? AND session_id=?');
+      for (const row of db.prepare('SELECT user_id, session_id, model_floor AS v FROM session_settings WHERE model_floor IS NOT NULL').all() as Array<{ user_id: number; session_id: string; v: string }>) chat.run(remap(row.v), row.user_id, row.session_id);
+      // two versions of one family: the first keeps the family's row, the rest go
+      for (const table of ['engine_models', 'model_scores']) {
+        const keys = table === 'model_scores' ? 'model, effort' : 'model';
+        const rows = db.prepare(`SELECT ${keys} FROM ${table} WHERE engine='gemini'`).all() as Array<{ model: string; effort?: string }>;
+        for (const row of rows) {
+          if (geminiFamily(row.model) === row.model) continue;
+          const where = table === 'model_scores' ? 'AND effort=?' : '';
+          const args = table === 'model_scores' ? [row.effort] : [];
+          db.prepare(`UPDATE OR IGNORE ${table} SET model=? WHERE engine='gemini' AND model=? ${where}`).run(geminiFamily(row.model), row.model, ...args);
+          db.prepare(`DELETE FROM ${table} WHERE engine='gemini' AND model=? ${where}`).run(row.model, ...args);
+        }
+      }
+      const pin = db.prepare('UPDATE agents SET model=? WHERE id=?');
+      for (const row of db.prepare("SELECT id, model FROM agents WHERE model LIKE 'gemini-%'").all() as Array<{ id: number; model: string }>) if (geminiFamily(row.model) !== row.model) pin.run(geminiFamily(row.model), row.id);
+      db.prepare("INSERT INTO app_kv(k,v) VALUES('gemini.family-names', ?)").run(String(Date.now()));
+    })();
+  }
   // Orchestration (docs/aidev/ORCHESTRATION-PLAN.md §11, additions only): a sub-task's run names its conductor's run, a
   // route decision made as an orchestration turn says so, and a chat started with the toggle on has its own row (never in
   // session_settings: that table's clean-up deletes a row once its own four columns are empty).
@@ -571,14 +620,25 @@ export function aidevMethods(db: Database.Database) {
       let listed: Array<{ model: string; efforts: string[] }> = [];
       try { listed = row ? JSON.parse(row.models) as Array<{ model: string; efforts: string[] }> : []; } catch { listed = []; }
       const levels = new Map((db.prepare('SELECT model, level FROM engine_models WHERE engine=?').all(engine) as Array<{ model: string; level: number | null }>).map((r) => [r.model, r.level]));
-      return listed.map((entry) => ({ model: entry.model, efforts: entry.efforts, level: levels.get(entry.model) ?? UNMEASURED_LEVEL }));
+      // one entry per family (Gemini: gemini-hydrogen for every Gemini N Hydrogen): the runtime lists the families first,
+      // with their newest version's efforts; a level measured on a version counts for its family
+      const byName = new Map<string, CatalogModel>();
+      for (const entry of listed) {
+        const name = ladderName(engine, entry.model);
+        const level = levels.get(name) ?? levels.get(entry.model);
+        const known = byName.get(name);
+        if (!known) byName.set(name, { model: name, efforts: entry.efforts, level: level ?? UNMEASURED_LEVEL });
+        else if (known.level === UNMEASURED_LEVEL && level !== undefined && level !== null) known.level = level;
+      }
+      return [...byName.values()];
     },
     /** The model the engine starts on for this account when no ladder is set (OpenCode's own default), or null. */
     defaultModel(userId: number, engine: Engine): string | null {
       const row = db.prepare('SELECT default_model, models FROM user_engine_models WHERE user_id=? AND engine=?').get(userId, engine) as { default_model: string | null; models: string } | undefined;
       if (!row) return null;
       const listed = m.catalog(userId, engine).map((c) => c.model);
-      return row.default_model && listed.includes(row.default_model) ? row.default_model : listed[0] ?? null;
+      const preferred = row.default_model ? ladderName(engine, row.default_model) : null;
+      return preferred && listed.includes(preferred) ? preferred : listed[0] ?? null;
     },
     /** What the account's runtime says the engine can run now (the engine probe stores it; sync code reads it). */
     setUserEngineModels(userId: number, engine: Engine, models: Array<{ model: string; efforts: string[] }>, defaultModel: string | null) {
@@ -591,7 +651,8 @@ export function aidevMethods(db: Database.Database) {
     /** An administrator's measure of how hard a task a model carries (0–4; null: back to unmeasured). */
     setModelLevel(engine: Engine, model: string, level: number | null) {
       if (level !== null && (!Number.isInteger(level) || level < 0 || level > 4)) throw new Error('level must be 0-4 or null');
-      db.prepare('INSERT INTO engine_models(engine,model,level,updated_at) VALUES(?,?,?,?) ON CONFLICT(engine,model) DO UPDATE SET level=excluded.level, updated_at=excluded.updated_at').run(engine, model, level, Date.now());
+      // measured for the family: the level is the newest version's (2026-12-13)
+      db.prepare('INSERT INTO engine_models(engine,model,level,updated_at) VALUES(?,?,?,?) ON CONFLICT(engine,model) DO UPDATE SET level=excluded.level, updated_at=excluded.updated_at').run(engine, ladderName(engine, model), level, Date.now());
     },
     // ---- provider policy (PROVIDER-ENGINE-PLAN §2.1) -------------------------------------
     /** The account's model ceiling per engine (none = the ladder's strongest). */

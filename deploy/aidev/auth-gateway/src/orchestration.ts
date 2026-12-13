@@ -1,5 +1,5 @@
 import type { openStore } from './store.js';
-import { EFFORT_LADDER, ENGINES, type Engine, type RunRow } from './store-aidev.js';
+import { EFFORT_LADDER, ENGINES, geminiFamily, type Engine, type RunRow } from './store-aidev.js';
 import { JUDGE_USE_FIT, KNOWLEDGE_DIGEST_CHARS, LESSON_TOPK, PROMPT_BUDGET_CHARS, tierFor, type EngineAvailability, type OrchestrationConductor, type SpecialistJudge } from './routing.js';
 
 /**
@@ -106,6 +106,8 @@ const FIXED_NAMES: Array<{ names: string[]; engine: Engine; model: string }> = [
 const CODEX_MODEL_NAME = /gpt-\d+(?:\.\d+)*-(?:luna|terra|sol|astra)/;
 /** A concrete Claude model name (claude-opus-5-5): that exact version, not the alias that moves to the next one (2026-12-13). */
 const CLAUDE_MODEL_NAME = /claude-(?:haiku|sonnet|opus|fable)-\d+(?:-\d+)*/;
+/** A concrete Gemini version (gemini-4-hydrogen): that version, not the family (gemini-hydrogen) that moves to the next one. */
+const GEMINI_MODEL_NAME = /gemini-\d+(?:\.\d+)*-[a-z][a-z-]*/;
 const ENGINE_NAMES: Array<{ names: string[]; engine: Engine }> = [
   { names: ['claude', '클로드'], engine: 'claude' }, { names: ['codex', '코덱스'], engine: 'codex' }, { names: ['gemini', '제미나이', '제미니'], engine: 'gemini' },
 ];
@@ -126,7 +128,7 @@ export function nameDictionary(store: Store, userId: number): string[] {
  */
 export function namesModels(text: string, dictionary: string[]): boolean {
   const lower = text.toLowerCase();
-  if (CODEX_MODEL_NAME.test(lower) || CLAUDE_MODEL_NAME.test(lower)) return true;
+  if (CODEX_MODEL_NAME.test(lower) || CLAUDE_MODEL_NAME.test(lower) || GEMINI_MODEL_NAME.test(lower)) return true;
   return dictionary.some((name) => {
     const escaped = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return /[가-힣]/.test(name) ? new RegExp(`(^|[^가-힣])${escaped}`).test(lower) : new RegExp(`(^|[^a-z0-9.-])${escaped}($|[^a-z0-9.-])`).test(lower);
@@ -149,6 +151,8 @@ export function resolveName(store: Store, userId: number, name: string, engineHi
   if (new RegExp(`^${CLAUDE_MODEL_NAME.source}$`).test(raw) && (!hinted || hinted === 'claude')) return { spec: { engine: 'claude', model: raw } };
   if (!hinted || hinted === 'gemini') {
     const models = store.catalog(userId, 'gemini').map((c) => c.model);
+    // the account lists Gemini by family (gemini-hydrogen, 2026-12-13): a version of one named exactly runs that version
+    if (geminiFamily(raw) !== raw && models.includes(geminiFamily(raw))) return { spec: { engine: 'gemini', model: raw } };
     let candidates = models.filter((id) => id.toLowerCase() === raw);
     if (!candidates.length) candidates = models.filter((id) => shortName(id) === raw);
     if (candidates.length > 1 && !raw.includes('orchestrator')) { const plain = candidates.filter((id) => !id.toLowerCase().includes('orchestrator')); if (plain.length) candidates = plain; }

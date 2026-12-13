@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { GeminiProviderModels, parseGeminiModels } from '@/modules/providers/list/gemini/gemini-models.provider.js';
+import { GeminiProviderModels, geminiFamily, parseGeminiModels, withGeminiFamilies } from '@/modules/providers/list/gemini/gemini-models.provider.js';
 import { GeminiTranscriptFolder, mapGeminiTool } from '@/modules/providers/list/gemini/gemini-transcript.js';
 import { geminiUsageWindows } from '@/modules/providers/services/provider-usage-limits.service.js';
 import { appendImagesInputTag } from '@/shared/image-attachments.js';
@@ -122,11 +122,37 @@ test('a signed-out agy gives the picker its stand-in list marked FALLBACK; a rea
   const signedOut = new GeminiProviderModels(async () => ({ code: 1, stdout: 'Error: Please sign in to view available models.', stderr: '' }));
   const fallback = await signedOut.getSupportedModels();
   assert.equal(fallback.FALLBACK, true);
-  assert.deepEqual(fallback.OPTIONS.map((option) => option.value), ['gemini-4-hydrogen']);
+  assert.deepEqual(fallback.OPTIONS.map((option) => option.value), ['gemini-hydrogen', 'gemini-4-hydrogen']);
   const signedIn = new GeminiProviderModels(async () => ({ code: 0, stdout: 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)', stderr: '' }));
   const listed = await signedIn.getSupportedModels();
   assert.equal(listed.FALLBACK, undefined);
-  assert.deepEqual(listed.OPTIONS.map((option) => option.value), ['gemini-4-neon', 'gemini-4-hydrogen']);
+  assert.deepEqual(listed.OPTIONS.map((option) => option.value), ['gemini-neon', 'gemini-hydrogen', 'gemini-4-neon', 'gemini-4-hydrogen']);
+});
+
+test('each Gemini family leads the menu as its newest version, and runs as that version', async () => {
+  assert.deepEqual(geminiFamily('gemini-4.1-hydrogen'), { family: 'gemini-hydrogen', version: [4, 1] });
+  assert.deepEqual(geminiFamily('claude-opus-5-5'), { family: 'claude-opus', version: [5, 5] });
+  assert.equal(geminiFamily('gemini-pro-orchestrator-neon'), null);
+  const agy = [
+    'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)', 'gemini-4.1-hydrogen-high\tGemini 4.1 Hydrogen (High)', 'gemini-4.1-hydrogen-xhigh\tGemini 4.1 Hydrogen (XHigh)',
+    'gemini-pro-orchestrator-neon\tOrchestrator (High)', 'claude-opus-5-5\tClaude Opus 5.5',
+  ].join('\n');
+  const menu = withGeminiFamilies(parseGeminiModels(agy)!);
+  assert.deepEqual(menu.OPTIONS.map((o) => [o.value, o.label, o.version]), [
+    ['gemini-hydrogen', 'Gemini Hydrogen (latest: Gemini 4.1 Hydrogen)', 'Gemini 4.1 Hydrogen'],
+    ['claude-opus', 'Claude Opus (latest: Claude Opus 5.5)', 'Claude Opus 5.5'],
+    ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'Gemini 4 Hydrogen'],
+    ['gemini-4.1-hydrogen', 'Gemini 4.1 Hydrogen', 'Gemini 4.1 Hydrogen'],
+    ['gemini-pro-orchestrator-neon', 'Orchestrator', 'Orchestrator'],
+    ['claude-opus-5-5', 'Claude Opus 5.5', 'Claude Opus 5.5'],
+  ]);
+  assert.deepEqual(menu.OPTIONS[0].effort, menu.OPTIONS[3].effort, 'the family takes its newest version\'s efforts');
+  assert.equal(menu.DEFAULT, 'gemini-hydrogen', 'the account default becomes its family');
+  const models = new GeminiProviderModels(async () => ({ code: 0, stdout: agy, stderr: '' }));
+  assert.equal(await models.resolveModel('gemini-hydrogen'), 'gemini-4.1-hydrogen');
+  assert.equal(await models.resolveModel('claude-opus'), 'claude-opus-5-5');
+  assert.equal(await models.resolveModel('gemini-4-hydrogen'), 'gemini-4-hydrogen', 'a pinned version runs as named');
+  assert.equal(await models.resolveModel('gemini-pro-orchestrator-neon'), 'gemini-pro-orchestrator-neon');
 });
 
 test('geminiUsageWindows reads agy usage buckets as drawer windows', () => {

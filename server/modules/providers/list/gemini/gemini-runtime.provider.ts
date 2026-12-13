@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { aidevToolsService, composeAgentInstructions, sanitizeAidevOptions } from '@/modules/aidev-tools/index.js';
 import { createNotificationEvent, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '@/modules/notifications/index.js';
 import { AcpClient, initializeAcp } from '@/modules/providers/list/gemini/gemini-acp.client.js';
+import { resolveGeminiModel } from '@/modules/providers/list/gemini/gemini-models.provider.js';
 import { GeminiTranscriptFolder, mapGeminiTool } from '@/modules/providers/list/gemini/gemini-transcript.js';
 import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
 import { appendFilesInputTag, appendImagesInputTag, buildClaudeUserContent } from '@/shared/image-attachments.js';
@@ -241,6 +242,8 @@ async function queryGemini(
   const selectedModel = catalog.OPTIONS.find((option) => option.value === resolvedModel) || null;
   const allowedEfforts = selectedModel?.effort?.values?.map((value) => value.value) || [];
   const resolvedEffort = typeof effort === 'string' && allowedEfforts.includes(effort) ? effort : null;
+  // a family (gemini-hydrogen) runs its newest listed version (2026-12-13); a listed version runs as named
+  const agyModel = await resolveGeminiModel(resolvedModel);
 
   const aidev = sanitizeAidevOptions(options.aidev);
   const mcpServers = buildMcpServers(aidev);
@@ -399,9 +402,9 @@ async function queryGemini(
     }
 
     const acpSessionId = capturedSessionId as string;
-    if (resolvedModel) {
-      await client.request('session/set_config_option', { sessionId: acpSessionId, configId: 'model', value: resolvedModel })
-        .catch((error: unknown) => console.warn(`[Gemini] model ${resolvedModel} not applied:`, error instanceof Error ? error.message : error));
+    if (agyModel) {
+      await client.request('session/set_config_option', { sessionId: acpSessionId, configId: 'model', value: agyModel })
+        .catch((error: unknown) => console.warn(`[Gemini] model ${agyModel} not applied:`, error instanceof Error ? error.message : error));
     }
     if (resolvedEffort) {
       await client.request('session/set_config_option', { sessionId: acpSessionId, configId: 'thought_level', value: resolvedEffort })
@@ -479,7 +482,7 @@ async function queryGemini(
         actualSessionId: capturedSessionId || appSessionId,
         exitCode: failure ? 1 : 0,
         usageLimit: blockingUsageLimit,
-        modelVersion: resolvedModel,
+        modelVersion: agyModel,
       }));
     }
 

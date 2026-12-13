@@ -56,8 +56,11 @@ function useModelVersions(): Record<string, string> {
 
 /**
  * A model's name with its version (2026-12-13: the user wants the concrete model named, not just the tier):
- * `Opus 5.5 (D3)`, `GPT-6.3-Astra (D4)`, `최상위 · Fable 5.2 (D4)`; the plain label until the menus are read.
- * Used by the router bar's chat floor and the provider policy settings.
+ * `Opus 5.5 · 최신 (D3)`, `GPT-6.3-Astra · 최신 (D4)`, `Gemini 4 Hydrogen · 최신`, `최상위 · Fable 5.2 · 최신 (D4)`; the
+ * plain label until the menus are read. `최신` marks an alias or family — a name without a version (opus, astra,
+ * gemini-hydrogen) whose model has one — which moves to the next version by itself; a pinned version
+ * (claude-opus-5-5) or an unversioned model (Orchestrator) carries no mark. Used by the router bar's chat floor and the
+ * provider policy settings.
  */
 export function useModelLabel(): (model: string) => string {
   const versions = useModelVersions();
@@ -65,7 +68,8 @@ export function useModelLabel(): (model: string) => string {
     const version = versions[model];
     if (!version) return MODEL_LABEL[model] ?? model;
     const tier = MODEL_TIER[model];
-    return `${model === 'best' ? '최상위 · ' : ''}${version}${tier ? ` (${tier})` : ''}`;
+    const latest = !/\d/.test(model) && /\d/.test(version);
+    return `${model === 'best' ? '최상위 · ' : ''}${version}${latest ? ' · 최신' : ''}${tier ? ` (${tier})` : ''}`;
   }, [versions]);
 }
 

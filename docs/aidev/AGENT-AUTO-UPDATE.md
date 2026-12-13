@@ -13,6 +13,8 @@
 - (추가 결정) **모든 엔진은 버전별로 고른다.** 별칭·계열은 오늘 도는 버전을 이름에 보이고(`Opus (latest: Opus 5.5)`, `Astra (latest: GPT-6.3-Astra)`), 구체 버전(`claude-opus-5-5`, `claude-opus-4-8`, `gpt-6-astra` …)은 따로 고를 수 있다. Claude는 설치된 CLI의 `supportedModels()`(프롬프트 없이, persistSession false)로 읽고, 한 번 본 버전은 `~/.cloudcli/claude-model-versions.json`에 남아 다음 릴리스 뒤에도 고를 수 있다. 모든 옵션에 `version`이 붙어 라우터 바·채팅 라벨·하한/사다리 설정·등급표·검증 카드가 구체 모델을 보인다.
 - (추가 결정) **가중치는 최신 버전의 것.** 라우팅(사다리·등급표·하한)은 별칭·계열 = 최신 버전으로 돈다. 사용자가 고른 구체 버전은 그 별칭 등급으로 친다(게이트웨이 claudeAlias·codexFamily). 런타임이 턴의 `complete`에 실제로 돈 모델을 실어 보내고(runs.model_version), 등급 정책은 한 칸을 그 칸의 **가장 새 버전** 실행만으로 판정한다(tier-policy.ts).
 
+- (추가 결정) **설정은 버전 없이 최신.** Claude(별칭)·Codex(계열)처럼 Gemini도 계열로 저장한다: `gemini-4-hydrogen` → `gemini-hydrogen`, agy의 `claude-opus-5-5` → `claude-opus`(게이트웨이 geminiFamily, 런타임 gemini-models.provider). 런타임 메뉴는 계열을 먼저(`Gemini Hydrogen (latest: Gemini 4 Hydrogen)`) 내고, 실행 직전 계열이 가장 새 버전으로 바뀐다(resolveGeminiModel). 저장된 Gemini 하한·사다리·상한·채팅 하한·측정 등급·점수·에이전트 고정은 1회 이전(app_kv `gemini.family-names`). 설정 화면은 따라가는 이름에 `· 최신`을 붙인다(`Gemini 4 Hydrogen · 최신`). 구체 버전 고정은 채팅 입력창 선택과 오케스트레이션의 정확한 이름(`gemini-4-hydrogen`)에서만.
+
 ## 1. 왜 (실측 2026-12-13)
 - `gpt-6.3-astra`는 `minimal_client_version 0.177.0`이다. 앱에 고정된 `@openai/codex` 0.153.4의 `model/list`에는 나오지 않는다(0.153: gpt-6-astra·gpt-5.6-*; 0.177.4: gpt-6.3-astra·gpt-6.2-sol/astra·gpt-6.1-terra/sol·gpt-6-luna/sol/astra …).
 - 사다리는 `gpt-5.6-luna/terra/sol`, `gpt-6-astra`로 코드에 박혀 있었다. 그래서 D0~D3는 legacy 5.6 세대로 돌았다.

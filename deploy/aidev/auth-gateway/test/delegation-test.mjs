@@ -64,9 +64,10 @@ assert.ok(namesModels('구현은 솔이 해', dictionary));
 assert.ok(asksConducting('opus의 지휘하에 gemini가 Lakmon을 최적화해', dictionary), 'a conductor and a worker named');
 assert.ok(!asksConducting('지휘자 화면을 만들어줘', dictionary), 'no model named');
 assert.ok(!asksConducting('opus로 로그인 화면을 만들어줘', dictionary), 'a model, but no one conducts');
-assert.deepEqual(resolveName(store, uid, 'neon').spec, { engine: 'gemini', model: 'gemini-4-neon' }, 'neon: the family before its orchestrator variant');
+assert.deepEqual(resolveName(store, uid, 'neon').spec, { engine: 'gemini', model: 'gemini-neon' }, 'neon: the family before its orchestrator variant');
+assert.deepEqual(resolveName(store, uid, 'gemini-4-neon').spec, { engine: 'gemini', model: 'gemini-4-neon' }, 'a version named exactly runs that version');
 assert.deepEqual(resolveName(store, uid, 'opus').spec, { engine: 'claude', model: 'opus' }, 'opus: Claude\'s own');
-assert.deepEqual(resolveName(store, uid, 'opus', 'gemini').spec, { engine: 'gemini', model: 'claude-opus-5-5' }, 'opus on Gemini when the user said so');
+assert.deepEqual(resolveName(store, uid, 'opus', 'gemini').spec, { engine: 'gemini', model: 'claude-opus' }, 'opus on Gemini when the user said so');
 assert.deepEqual(resolveName(store, uid, '페이블').spec, { engine: 'claude', model: 'best' });
 assert.deepEqual(resolveName(store, uid, 'orchestrator').spec, { engine: 'gemini', model: 'gemini-pro-orchestrator' });
 assert.ok('note' in resolveName(store, uid, 'krypton'), 'an unknown name is a note, not a guess');
@@ -94,7 +95,7 @@ assert.equal(res.body.delegation_allowed, true);
 res = await call('POST', '/api/aidev/route', { text: FABLE_COMMAND, orchestration: true });
 assert.equal(roleAssignCalls, 1, 'names in the command → one role-assign turn');
 assert.deepEqual(res.body.orchestration.conductor, { engine: 'claude', model: 'best', effort: null });
-assert.deepEqual(res.body.orchestration.roles, { 디자인: { engine: 'gemini', model: 'gemini-4-neon', effort: null }, 코드작업: { engine: 'claude', model: 'opus', effort: null } });
+assert.deepEqual(res.body.orchestration.roles, { 디자인: { engine: 'gemini', model: 'gemini-neon', effort: null }, 코드작업: { engine: 'claude', model: 'opus', effort: null } });
 assert.equal(res.body.orchestration.strict_model, true, 'Fable named → no Opus fallback');
 assert.deepEqual([res.body.plan.engine, res.body.plan.model], ['claude', 'best'], res.body.plan.reason.join(' | '));
 const firstDecision = res.body.decision_id;
@@ -105,7 +106,7 @@ assert.equal(count('SELECT COUNT(*) AS n FROM session_orchestration'), 0, 'nothi
 res = await call('PATCH', `/api/aidev/runs/${conductorRun}/outcome`, { exit_code: 0, session_id: 'chat-o', verify: false });
 assert.equal(res.status, 200);
 res = await call('GET', '/api/aidev/session-settings/chat-o');
-assert.deepEqual(res.body.orchestration.roles.디자인, { engine: 'gemini', model: 'gemini-4-neon', effort: null }, 'stored with the chat');
+assert.deepEqual(res.body.orchestration.roles.디자인, { engine: 'gemini', model: 'gemini-neon', effort: null }, 'stored with the chat');
 // the chat's last run comes with its settings: the router bar shows it after a reload
 assert.deepEqual([res.body.last_run.engine, res.body.last_run.model, res.body.last_run.effort], ['claude', 'best', 'xhigh']);
 assert.ok(res.body.last_run.agent && res.body.last_run.finished_at, JSON.stringify(res.body.last_run));
@@ -117,7 +118,7 @@ assert.ok(res.body.orchestration, 'an orchestration chat stays one'); assert.equ
 // a role named again replaces it; a conductor on another engine is refused in an ongoing chat
 roleAssignAnswer = { conductor: { name: 'neon' }, roles: [{ role: '디자인', name: 'carbon' }] };
 res = await call('POST', '/api/aidev/route', { text: '디자인은 carbon이 하고 지휘는 neon이 해', sessionId: 'chat-o', sessionEngine: 'claude' });
-assert.equal(res.body.orchestration.roles.디자인.model, 'gemini-4-carbon');
+assert.equal(res.body.orchestration.roles.디자인.model, 'gemini-carbon');
 assert.equal(res.body.orchestration.conductor.model, 'best', 'the chat keeps its engine');
 assert.ok(res.body.orchestration.notes.some((note) => note.includes('새 채팅')), res.body.orchestration.notes.join(' | '));
 roleAssignAnswer = READING;
@@ -181,7 +182,7 @@ const tables = () => ({ decisions: count('SELECT COUNT(*) AS n FROM decision_log
 const before = tables();
 res = await call('POST', '/api/aidev/route', { text: '로그인 화면 시안을 만들어', sessionId: 'chat-o', subtask: { parent_run_id: conductorRun, role: '디자인' } });
 assert.equal(res.body.status, 'ok', JSON.stringify(res.body));
-assert.deepEqual([res.body.plan.engine, res.body.plan.model], ['gemini', 'gemini-4-carbon'], 'the role named by the user');
+assert.deepEqual([res.body.plan.engine, res.body.plan.model], ['gemini', 'gemini-carbon'], 'the role named by the user');
 assert.equal(res.body.agent.name, 'frontend-react', 'the specialist judge picked it');
 assert.ok(res.body.agent.definition.prompt.length > 0);
 res = await call('POST', '/api/aidev/route', { text: '폼 검증 로직 구현', sessionId: 'chat-o', subtask: { parent_run_id: conductorRun, role: '코드작업', agent: 'backend-node' } });

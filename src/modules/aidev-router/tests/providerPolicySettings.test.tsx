@@ -68,7 +68,7 @@ test('a provider\'s range tab shows the gateway preview and sends its range', as
   await waitFor(() => screen.getByTestId('provider-policy-claude'));
   assert.match(screen.getByTestId('provider-preview-claude').textContent ?? '', /D0.*Haiku/);
   // the model is named by its version once the runtime's menu answers
-  await waitFor(() => assert.match(screen.getByTestId('provider-preview-claude').textContent ?? '', /D0.*Haiku 5\.5 \(D0\)/));
+  await waitFor(() => assert.match(screen.getByTestId('provider-preview-claude').textContent ?? '', /D0.*Haiku 5\.5 · 최신 \(D0\)/));
   assert.equal(screen.queryByTestId('provider-policy-codex'), null, 'only the selected provider');
   // "범위 설정" turns the tier table into the split over the catalog ladder
   fireEvent.click(screen.getByText('범위 설정'));

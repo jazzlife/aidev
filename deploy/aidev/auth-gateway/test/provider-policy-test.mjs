@@ -342,11 +342,12 @@ store.setUserEngineModels(uid, 'gemini', [{ model: NEON, efforts: ['low', 'high'
 store.db.prepare('UPDATE user_engine_models SET fetched_at=0').run();
 geminiModelsBody = { data: { provider: 'gemini', models: { OPTIONS: [{ value: HYDROGEN, effort: { values: [{ value: 'high' }] } }], DEFAULT: HYDROGEN, FALLBACK: true } } };
 await call('GET', '/api/aidev/settings/provider-policy');
-assert.deepEqual(store.catalog(uid, 'gemini').map((m) => m.model), [NEON, HYDROGEN], 'the stand-in list is not stored');
-assert.equal(store.defaultModel(uid, 'gemini'), NEON);
+// stored by family (2026-12-13): gemini-4-neon is gemini-neon, which follows the newest Gemini Neon
+assert.deepEqual(store.catalog(uid, 'gemini').map((m) => m.model), ['gemini-neon', 'gemini-hydrogen'], 'the stand-in list is not stored');
+assert.equal(store.defaultModel(uid, 'gemini'), 'gemini-neon');
 geminiModelsBody = { data: { provider: 'gemini', models: { OPTIONS: [{ value: NEON, effort: { values: [{ value: 'xhigh' }] } }], DEFAULT: NEON } } };
 await call('GET', '/api/aidev/settings/provider-policy');
-assert.deepEqual(store.catalog(uid, 'gemini').map((m) => [m.model, m.efforts]), [[NEON, ['xhigh']]], 'a real list (signed in again) is stored');
+assert.deepEqual(store.catalog(uid, 'gemini').map((m) => [m.model, m.efforts]), [['gemini-neon', ['xhigh']]], 'a real list (signed in again) is stored');
 geminiModelsBody = null;
 assert.equal(res.body.providers.opencode.allowed, false, 'OpenCode is on only where an administrator named it'); assert.equal(res.body.providers.claude.allowed, true);
 store.setAccountEngines('alice', ['claude', 'codex', 'opencode']);

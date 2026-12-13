@@ -1,5 +1,6 @@
 import { sessionsDb } from '@/modules/database/index.js';
 import { AcpClient, initializeAcp, runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
+import { resolveGeminiModel } from '@/modules/providers/list/gemini/gemini-models.provider.js';
 import { isGeminiUsageLimit } from '@/modules/providers/list/gemini/gemini-runtime.provider.js';
 import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
 import type { AnyRecord } from '@/shared/types.js';
@@ -128,7 +129,7 @@ export async function askGeminiSideTurn(turn: GeminiSideTurn): Promise<string> {
       }
     }
     if (turn.model) {
-      await client.request('session/set_config_option', { sessionId: conversationId, configId: 'model', value: turn.model }).catch(() => undefined);
+      await client.request('session/set_config_option', { sessionId: conversationId, configId: 'model', value: await resolveGeminiModel(turn.model) }).catch(() => undefined);
     }
     if (turn.effort) {
       await client.request('session/set_config_option', { sessionId: conversationId, configId: 'thought_level', value: turn.effort }).catch(() => undefined);
