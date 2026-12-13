@@ -84,6 +84,32 @@ export function codexCheckSandboxMode(): 'workspace-write' | 'read-only' {
 }
 
 // ---------------------------
+//----------------- AGENT CLI UTILITIES ------------
+/**
+ * The Codex CLI the platform keeps at its newest release (docs/aidev/AGENT-AUTO-UPDATE.md): runtime-manager runs
+ * deploy/aidev/runtime/agents-update.sh, which installs each release under /srv/app/agents/codex/<version> and points
+ * codex/current at the one that passed its smoke check (AIDEV_AGENTS_DIR overrides the directory). Null where there
+ * is none — a development machine, a runtime before the first update — and the caller keeps the CLI in node_modules,
+ * whose model list stops at the release the app was built with (0.153 never lists gpt-6.3-astra). Checked on every
+ * call, so a switch applies from the next launch. Claude and agy need no such lookup: the runtime's PATH starts with
+ * /srv/app/agents/bin (runtime/entrypoint.mjs). Used by codexCliOptions and the two app-server clients (providers'
+ * codex-app-server.client, aidev-tools' codex-judge.client).
+ */
+export function codexCliPath(): string | null {
+  const cli = path.join(process.env.AIDEV_AGENTS_DIR ?? '/srv/app/agents', 'codex', 'current', 'cli');
+  return fs.existsSync(cli) ? cli : null;
+}
+
+/**
+ * The `new Codex({...})` options that start the newest CLI (codexCliPath), or none. Used by the Codex runtime provider
+ * and every aidev-tools Codex turn (delegate_task, verifier, curator, designer, judge, knowledge check).
+ */
+export function codexCliOptions(): { codexPathOverride?: string } {
+  const cli = codexCliPath();
+  return cli ? { codexPathOverride: cli } : {};
+}
+
+// ---------------------------
 //----------------- CODEX SIGN-IN FAILURES ------------
 const CODEX_AUTH_FAILURE = /upgrade to plus|refresh token was rejected|failed to refresh token|not logged in|401 unauthorized|login is restricted to workspace/i;
 let codexAuthFailure: { at: number; message: string } | null = null;

@@ -19,6 +19,7 @@ import {
   appendFilesInputTag,
   buildCodexInputItems,
   codexCheckSandboxMode,
+  codexCliOptions,
   codexSandboxConfig,
   normalizeImageDescriptors,
   createCompleteMessage,
@@ -26,6 +27,7 @@ import {
   noteCodexTurnError,
 } from '@/shared/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { resolveCodexModel } from '@/modules/providers/list/codex/codex-models.provider.js';
 import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
 
@@ -354,6 +356,8 @@ async function queryCodex(
   const resolvedEffort = typeof effort === 'string' && effort !== 'default' && allowedEfforts.includes(effort)
     ? effort as ModelReasoningEffort
     : undefined;
+  // a family name (astra — what routing picks, or the picker's "latest" entry) runs the newest model the CLI lists
+  const cliModel = await resolveCodexModel(resolvedModel);
 
   let codex: Codex;
   let thread: Thread;
@@ -382,6 +386,7 @@ async function queryCodex(
   try {
     const agentEnv = options.agentCliEnv && typeof options.agentCliEnv === 'object' ? options.agentCliEnv as Record<string, string> : {};
     codex = new Codex({
+      ...codexCliOptions(),
       ...buildCodexOptions(options.aidev),
       // the SDK passes `env` instead of inheriting: the whole environment, plus this chat's CLI wrappers
       ...(Object.keys(agentEnv).length ? { env: { ...process.env, ...agentEnv } as Record<string, string> } : {}),
@@ -396,7 +401,7 @@ async function queryCodex(
       skipGitRepoCheck: true,
       sandboxMode,
       approvalPolicy,
-      model: resolvedModel,
+      model: cliModel,
       modelReasoningEffort: resolvedEffort,
       ...(wantsWeb ? { webSearchMode: 'live' as const } : {}),
     };

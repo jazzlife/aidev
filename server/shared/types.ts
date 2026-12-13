@@ -109,6 +109,21 @@ export type ProviderModelsDefinition = {
 };
 
 /**
+ * One Codex model as the CLI's app-server `model/list` describes it — what OpenAI serves to that CLI version for the
+ * signed-in account, so a CLI release that adds a model lists it here first. `efforts` are the reasoning efforts it
+ * accepts, weakest first (gpt-6.3-astra adds `persistent`). Read by the Codex app-server client and kept by the Codex
+ * catalog (providers/list/codex), which builds the picker and resolves the family aliases (luna, terra, sol, astra).
+ */
+export type CodexListedModel = {
+  model: string;
+  displayName: string;
+  description: string;
+  hidden: boolean;
+  efforts: string[];
+  defaultEffort: string | null;
+};
+
+/**
  * One persisted custom-model row in the provider model library.
  *
  * Provider modules use this shape at the database boundary. Predefined models

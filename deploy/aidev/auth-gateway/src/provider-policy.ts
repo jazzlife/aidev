@@ -29,10 +29,11 @@ export const MODEL_CATALOG: Partial<Record<Engine, CatalogModel[]>> = {
     { model: 'best', level: 4, efforts: CLAUDE_EFFORTS },
   ],
   codex: [
-    { model: 'gpt-5.6-luna', level: 0, efforts: CODEX_EFFORTS.slice(0, 5) },
-    { model: 'gpt-5.6-terra', level: 2, efforts: CODEX_EFFORTS },
-    { model: 'gpt-5.6-sol', level: 3, efforts: CODEX_EFFORTS },
-    { model: 'gpt-6-astra', level: 4, efforts: CODEX_EFFORTS },
+    // the families (store-aidev codexFamily): each runs the newest model of its family the runtime's CLI lists
+    { model: 'luna', level: 0, efforts: CODEX_EFFORTS.slice(0, 5) },
+    { model: 'terra', level: 2, efforts: CODEX_EFFORTS },
+    { model: 'sol', level: 3, efforts: CODEX_EFFORTS },
+    { model: 'astra', level: 4, efforts: CODEX_EFFORTS },
   ],
 };
 /**

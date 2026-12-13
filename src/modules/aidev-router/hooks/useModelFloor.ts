@@ -3,9 +3,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { aidevApi, type Engine } from '@/modules/aidev-router/api';
 import { allowedOnly } from '@/modules/aidev-router/hooks/useEffortCap';
 
-/** Short Korean names for the tier models (the value itself is what the engines receive). */
+/**
+ * Short Korean names for the tier models (the value itself is what the engines receive). Codex tiers are its model
+ * families: each runs the newest model of the family the runtime's Codex CLI lists (2026-12-13). The concrete names
+ * stay for runs and chats recorded before that.
+ */
 export const MODEL_LABEL: Record<string, string> = {
   haiku: 'Haiku (D0)', sonnet: 'Sonnet (D1–D2)', opus: 'Opus (D3)', best: '최상위 · Fable (D4)',
+  luna: 'Luna · 최신 (D0)', terra: 'Terra · 최신 (D1–D2)', sol: 'Sol · 최신 (D3)', astra: 'Astra · 최신 (D4)',
   'gpt-5.6-luna': 'Luna (D0)', 'gpt-5.6-terra': 'Terra (D1–D2)', 'gpt-5.6-sol': 'Sol (D3)', 'gpt-6-astra': 'Astra (D4)',
   // Gemini's models come from the account (agy's list); the one it starts on today
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',

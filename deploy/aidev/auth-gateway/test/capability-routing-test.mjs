@@ -45,7 +45,7 @@ assert.equal(r.scope.depth, 4, r.plan.reason.join(' | '));
 assert.equal(r.plan.model, TIER_TABLE[4].claude.model, 'Claude runs it on its strongest model (best = Fable)');
 assert.ok(r.plan.reason.some((line) => line === 'judge: comfortable at D4 (Laya D2)'), r.plan.reason.join(' | '));
 r = await route(store, laya(), uid, codexOnly, { text: `${comfyui} (codex)` }, { judge: judgeSays({ agent: 'devops', fit: 0.7, level: 4 }), judgeWaitMs: 2000 });
-assert.equal(r.plan.model, 'gpt-6-astra', 'Codex runs it on Astra');
+assert.equal(r.plan.model, 'astra', 'Codex runs it on Astra');
 // …and a light command runs light even where Laya's score is in the middle
 r = await route(store, laya({ kind: 'explain' }), uid, claudeOnly, { text: 'README에 있는 포트 번호 알려줘' }, { judge: judgeSays({ agent: 'generalist', fit: 0.9, level: 0 }) });
 assert.equal(r.scope.depth, 0); assert.equal(r.plan.model, 'haiku');

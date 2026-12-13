@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
+import { codexCliOptions, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import { askCodexJudge, CodexJudgeTurnError } from '@/modules/aidev-tools/codex-judge.client.js';
@@ -409,7 +409,7 @@ async function askClaudeOn(judgeProcess: JudgeProcess, prompt: string): Promise<
  * and the chat handoff, which the D0 luna was not trusted with (user decision 2026-10-13, as sonnet for Claude).
  * gpt-5.4-mini is refused for ChatGPT-account logins (server 2026-10-01).
  */
-const JUDGE_CODEX_MODEL = process.env.AIDEV_JUDGE_CODEX_MODEL || 'gpt-5.6-terra';
+const JUDGE_CODEX_MODEL = process.env.AIDEV_JUDGE_CODEX_MODEL || 'terra';
 
 // Codex is an agent: left alone it searches the web or looks around the folder before answering (server bench:
 // median 13 s, up to 45 s). The judge is a lookup — no search, an empty folder, and an explicit "answer only".
@@ -436,10 +436,11 @@ async function askCodex(prompt: string): Promise<string> {
 
 /** The SDK path (`codex exec` per verdict): the fallback when the app-server transport fails. */
 async function askCodexExec(prompt: string): Promise<string> {
-  const codex = new Codex({ config: { ...codexSandboxConfig(), developer_instructions: JUDGE_PROMPT } as never });
+  const { resolveCodexModel } = await import('@/modules/providers/index.js');
+  const codex = new Codex({ ...codexCliOptions(), config: { ...codexSandboxConfig(), developer_instructions: JUDGE_PROMPT } as never });
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-judge-'));
   try {
-    const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: empty, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', model: JUDGE_CODEX_MODEL, modelReasoningEffort: 'low', webSearchMode: 'disabled' });
+    const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: empty, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', model: await resolveCodexModel(JUDGE_CODEX_MODEL), modelReasoningEffort: 'low', webSearchMode: 'disabled' });
     const turn = await thread.run(`${prompt}${CODEX_JUDGE_RULE}`, { signal: AbortSignal.timeout(HARD_TIMEOUT_MS) }).catch((error: unknown) => { noteCodexTurnError(error); throw error; });
     return turn.finalResponse ?? '';
   } finally {

@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createRequire } from 'node:module';
 import readline from 'node:readline';
 
+import { codexCliPath } from '@/shared/index.js';
+
 /**
  * The Codex judge on one long-lived `codex app-server` (2026-10-13): the SDK path (`codex exec` per verdict) boots the
  * CLI and a thread every time, 12–28 s per verdict on the server; the app-server is up in ~0.2 s once and each verdict
@@ -21,7 +23,8 @@ export class CodexJudgeTurnError extends Error {}
 let server: Promise<Server> | null = null;
 
 function start(): Promise<Server> {
-  const launcher = createRequire(import.meta.url).resolve('@openai/codex/bin/codex.js');
+  // the newest CLI the platform keeps (an app-server started before a switch keeps its version until it idles out)
+  const launcher = codexCliPath() ?? createRequire(import.meta.url).resolve('@openai/codex/bin/codex.js');
   const child = spawn(process.execPath, [launcher, 'app-server'], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map<number, (message: Rpc) => void>();
   const listeners = new Set<(message: Rpc) => void>();
@@ -72,10 +75,12 @@ function current(): Promise<Server> {
  * until `isComplete` says it is whole (the judge stops at the first complete JSON object) or the turn ends.
  */
 export async function askCodexJudge(input: { instructions: string; prompt: string; model: string; cwd: string; config: Record<string, unknown>; timeoutMs: number; isComplete: (text: string) => boolean }): Promise<string> {
+  const { resolveCodexModel } = await import('@/modules/providers/index.js');
+  const model = await resolveCodexModel(input.model);
   const s = await current();
   if (s.idle) clearTimeout(s.idle);
   try {
-    const started = await s.call('thread/start', { model: input.model, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only', developerInstructions: input.instructions, ephemeral: true, config: input.config, threadSource: 'subagent' }) as { thread?: { id?: string } };
+    const started = await s.call('thread/start', { model, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only', developerInstructions: input.instructions, ephemeral: true, config: input.config, threadSource: 'subagent' }) as { thread?: { id?: string } };
     const threadId = started.thread?.id;
     if (!threadId) throw new Error('codex app-server started no thread');
     let text = '';

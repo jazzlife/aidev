@@ -3,7 +3,8 @@ import { stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import readline from 'node:readline';
 
-import { AppError } from '@/shared/utils.js';
+import type { CodexListedModel } from '@/shared/types.js';
+import { AppError, codexCliPath } from '@/shared/utils.js';
 
 /**
  * Minimal JSON-RPC client for `codex app-server`.
@@ -43,13 +44,15 @@ export type CodexThreadFork = {
 };
 
 /**
- * Resolves the `codex` launcher shipped in node_modules.
+ * Resolves the `codex` launcher: the newest CLI the platform keeps (codexCliPath — the same one the SDK turns
+ * start, so a fork reads the rollouts they wrote), else the one shipped in node_modules.
  *
  * Deliberately not the `codex` on PATH: a machine can have a second, older
- * install, and the protocol this speaks is only guaranteed against the
- * version this package depends on.
+ * install of unknown provenance.
  */
 function resolveCodexLauncher(): string {
+  const managed = codexCliPath();
+  if (managed) return managed;
   const require_ = createRequire(import.meta.url);
   try {
     return require_.resolve('@openai/codex/bin/codex.js');
@@ -192,6 +195,39 @@ async function withAppServer<T>(
 }
 
 export const codexAppServer = {
+  /**
+   * The models this CLI offers the signed-in account (`model/list`, every page): what OpenAI serves to this CLI
+   * version, so a release that adds a model lists it here first. Used by CodexProviderModels (codex-models.provider.ts).
+   */
+  async listModels(): Promise<CodexListedModel[]> {
+    return withAppServer(async (call) => {
+      const models: CodexListedModel[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 10; page++) {
+        const result = await call('model/list', cursor ? { cursor } : {}) as { data?: unknown[]; nextCursor?: unknown } | undefined;
+        for (const raw of result?.data ?? []) {
+          const m = raw as Record<string, unknown>;
+          const model = typeof m.model === 'string' ? m.model : typeof m.id === 'string' ? m.id : '';
+          if (!model) continue;
+          const efforts = Array.isArray(m.supportedReasoningEfforts)
+            ? m.supportedReasoningEfforts.map((e) => (typeof e === 'string' ? e : (e as { reasoningEffort?: unknown })?.reasoningEffort)).filter((e): e is string => typeof e === 'string')
+            : [];
+          models.push({
+            model,
+            displayName: typeof m.displayName === 'string' && m.displayName ? m.displayName : model,
+            description: typeof m.description === 'string' ? m.description : '',
+            hidden: m.hidden === true,
+            efforts,
+            defaultEffort: typeof m.defaultReasoningEffort === 'string' ? m.defaultReasoningEffort : null,
+          });
+        }
+        cursor = typeof result?.nextCursor === 'string' && result.nextCursor ? result.nextCursor : null;
+        if (!cursor) break;
+      }
+      return models;
+    });
+  },
+
   /**
    * Copies a thread into a new one that ends at `lastTurnId`, or copies the
    * whole thread when it is omitted.

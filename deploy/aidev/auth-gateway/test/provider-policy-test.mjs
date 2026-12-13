@@ -44,8 +44,8 @@ console.log('PASS steps split (example 2) and Q2');
 // ---- effort floor / ceiling make the range ------------------------------------------------------------------------
 assert.deepEqual(policySteps('claude', policy({ floor: 'sonnet', ceiling: 'sonnet', effortFloor: 'medium', effortCap: 'high' })).map(at), ['sonnet·medium', 'sonnet·high']);
 assert.deepEqual(policySteps('claude', policy({ ceiling: 'sonnet', effortFloor: 'high', effortCap: 'high' })).map(at), ['haiku', 'sonnet·high'], 'haiku has no efforts: one step');
-assert.deepEqual(policySteps('codex', { ladder: null, floor: 'gpt-5.6-luna', ceiling: 'gpt-5.6-luna', effortFloor: null, effortCap: 'ultra' }).map(at),
-  ['gpt-5.6-luna·low', 'gpt-5.6-luna·medium', 'gpt-5.6-luna·high', 'gpt-5.6-luna·xhigh', 'gpt-5.6-luna·max'], 'luna stops at max');
+assert.deepEqual(policySteps('codex', { ladder: null, floor: 'luna', ceiling: 'luna', effortFloor: null, effortCap: 'ultra' }).map(at),
+  ['luna·low', 'luna·medium', 'luna·high', 'luna·xhigh', 'luna·max'], 'luna stops at max');
 assert.deepEqual(policySteps('claude', policy({ floor: 'opus', ceiling: 'opus', effortFloor: 'ultra', effortCap: 'xhigh' })).map(at), ['opus·max'], 'no effort in range → the nearest');
 console.log('PASS effort floor and ceiling');
 
@@ -88,7 +88,7 @@ assert.equal(store.providerPolicy(uid, 'claude').ladder, null, 'no ladder: tier 
 assert.throws(() => store.setProviderPolicy(uid, 'claude', { floor: 'opus', ceiling: 'sonnet' }), /above the ceiling/);
 assert.throws(() => store.setProviderPolicy(uid, 'claude', { ladder: ['sonnet', 'opus'], floor: 'haiku' }), /not on the ladder/);
 assert.throws(() => store.setProviderPolicy(uid, 'claude', { effortFloor: 'max', effortCap: 'high' }), /above its ceiling/);
-assert.throws(() => store.setProviderPolicy(uid, 'claude', { ladder: ['gpt-6-astra'] }), /model must be one of/);
+assert.throws(() => store.setProviderPolicy(uid, 'claude', { ladder: ['astra'] }), /model must be one of/);
 store.setProviderPolicy(uid, 'claude', { ladder: ['sonnet', 'opus', 'best'], floor: 'sonnet', ceiling: 'opus', effortFloor: 'low', effortCap: 'xhigh' });
 { const { catalog, ...range } = store.providerPolicy(uid, 'claude');
   assert.deepEqual(range, { ladder: ['sonnet', 'opus', 'best'], floor: 'sonnet', ceiling: 'opus', effortFloor: 'low', effortCap: 'xhigh' }); assert.equal(catalog, MODEL_CATALOG.claude); }
@@ -131,7 +131,7 @@ assert.equal(r.plan.engine, 'claude', 'priority wins over weights');
 const limited = { ...both, claude: { ...both.claude, limited_until: Date.now() + 3600_000 } };
 r = await route(store, laya(1), uid, limited, { text: '설명해줘' });
 assert.equal(r.plan.engine, 'codex', 'claude on a usage limit → the next provider');
-assert.deepEqual([r.plan.model, r.plan.effort, r.plan.step], ['gpt-5.6-terra', 'medium', null], 'codex has no ladder: the tier table');
+assert.deepEqual([r.plan.model, r.plan.effort, r.plan.step], ['terra', 'medium', null], 'codex has no ladder: the tier table');
 // a chat bound to a limited provider is moved on (switch_back), unless pinned
 r = await route(store, laya(1), uid, limited, { text: '계속', sessionId: 's-lim', sessionEngine: 'claude' });
 assert.equal(r.plan.engine, 'claude'); assert.equal(r.plan.switch_back?.engine, 'codex', 'bound engine limited → next');
@@ -177,7 +177,7 @@ const worker = store.addRun({ userId: uid, sessionId: 'v1', agentId: store.agent
 await call('PATCH', `/api/aidev/runs/${worker}/outcome`, { exit_code: 0 }); await settle();
 assert.deepEqual(verifyBody.candidates, [{ engine: 'claude', model: 'opus', effort: 'medium' }, { engine: 'codex', model: null, effort: null }], 'order as set; claude D3 pick, codex the runtime\'s model');
 // a failed run's lesson curation follows the work order too (claude > codex), each at D0 of its policy
-const failedRun = store.addRun({ userId: uid, sessionId: 'v2', agentId: store.agent(uid, 'frontend-react').id, engine: 'codex', model: 'gpt-5.6-terra', effort: 'medium', depth: 1, taskKind: 'implement' });
+const failedRun = store.addRun({ userId: uid, sessionId: 'v2', agentId: store.agent(uid, 'frontend-react').id, engine: 'codex', model: 'terra', effort: 'medium', depth: 1, taskKind: 'implement' });
 await call('PATCH', `/api/aidev/runs/${failedRun}/outcome`, { exit_code: 1 }); await settle();
 assert.deepEqual(curateBody.candidates, [{ engine: 'claude', model: 'sonnet' }, { engine: 'codex', model: null }], 'work order; claude D0 of sonnet..opus, codex the runtime\'s light model');
 console.log('PASS verifier and curator candidates');
@@ -253,14 +253,14 @@ assert.equal(checks, 2, 'no check of the other chat');
 console.log('PASS one end reported twice');
 
 // ---- settings API: one provider's range in one request, preview from the same split -----------------------------------
-res = await call('PUT', '/api/aidev/settings/provider-policy', { engine: 'codex', ladder: ['gpt-5.6-terra', 'gpt-5.6-sol'], floor: 'gpt-5.6-terra', ceiling: 'gpt-5.6-sol', effort_floor: 'medium', effort_cap: 'high' });
+res = await call('PUT', '/api/aidev/settings/provider-policy', { engine: 'codex', ladder: ['terra', 'sol'], floor: 'terra', ceiling: 'sol', effort_floor: 'medium', effort_cap: 'high' });
 assert.equal(res.status, 200, JSON.stringify(res.body));
 assert.equal(res.body.providers.codex.mode, 'split');
-assert.deepEqual(res.body.providers.codex.preview.map(at), ['gpt-5.6-terra·medium', 'gpt-5.6-terra·high', 'gpt-5.6-sol·medium', 'gpt-5.6-sol·medium', 'gpt-5.6-sol·high']);
-res = await call('PUT', '/api/aidev/settings/provider-policy', { engine: 'codex', floor: 'gpt-6-astra' });
+assert.deepEqual(res.body.providers.codex.preview.map(at), ['terra·medium', 'terra·high', 'sol·medium', 'sol·medium', 'sol·high']);
+res = await call('PUT', '/api/aidev/settings/provider-policy', { engine: 'codex', floor: 'astra' });
 assert.equal(res.status, 400);
 res = await call('PUT', '/api/aidev/settings/provider-policy', { engine: 'codex', reset: true });
-assert.equal(res.body.providers.codex.mode, 'tier'); assert.equal(res.body.providers.codex.preview[1].model, 'gpt-5.6-terra');
+assert.equal(res.body.providers.codex.mode, 'tier'); assert.equal(res.body.providers.codex.preview[1].model, 'terra');
 res = await call('PUT', '/api/aidev/settings/score-index', { index: 'intelligence' });
 assert.equal(res.body.score_index, 'intelligence'); assert.equal(res.body.scores_source.name, 'Artificial Analysis');
 res = await call('GET', '/api/aidev/model-scores');

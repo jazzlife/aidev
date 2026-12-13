@@ -12,12 +12,40 @@ const store = openStore(process.env.DATABASE_PATH ?? '/data/auth.db');
 const [action, username, extra] = process.argv.slice(2);
 const managerUrl = process.env.RUNTIME_MANAGER_URL ?? 'http://runtime-manager:8090';
 const managerToken = fs.readFileSync(process.env.RUNTIME_MANAGER_TOKEN_FILE ?? '/run/secrets/runtime-token', 'utf8').trim();
+/**
+ * The agent CLIs every runtime runs (runtime-manager keeps them at their newest release, docs/aidev/AGENT-AUTO-UPDATE.md):
+ * `agents` prints what is installed; `agents update [ENGINE]`, `agents rollback ENGINE` and `agents pin ENGINE VERSION|none`
+ * start that change and print its log once it ends.
+ */
+async function agents(args: string[]) {
+  const call = async (method: string, url: string, body?: unknown) => {
+    const response = await fetch(`${managerUrl}${url}`, { method, headers: { 'x-runtime-token': managerToken, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+    const json = await response.json().catch(() => ({})) as Record<string, any>;
+    if (!response.ok) throw new Error(json.error ?? `runtime-manager ${response.status}`);
+    return json;
+  };
+  const [op, engine, version] = args;
+  if (!op) { console.log(JSON.stringify((await call('GET', '/v1/agents')).state, null, 1)); return; }
+  if (!['update', 'rollback', 'pin'].includes(op)) throw new Error('Usage: agents | agents update [claude|codex|agy] | agents rollback ENGINE | agents pin ENGINE VERSION|none');
+  const { id } = await call('POST', `/v1/agents/${op}`, { ...(engine ? { engine } : {}), ...(version ? { version } : {}) });
+  for (const deadline = Date.now() + 15 * 60_000; Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const { update } = await call('GET', `/v1/agents/${id}`);
+    if (update?.running) continue;
+    console.log(String(update?.log ?? '').replace(/\r/g, ''));
+    if (update?.exitCode) process.exitCode = 1;
+    return;
+  }
+  throw new Error(`agent update ${id} is still running; check again with: agents`);
+}
 async function runtime(name: string, operation: 'provision' | 'delete') {
   const response = await fetch(`${managerUrl}/v1/runtimes/${name}/${operation}`, { method: 'POST', headers: { 'x-runtime-token': managerToken }, signal: AbortSignal.timeout(125_000) });
   if (!response.ok) throw new Error(`Runtime ${operation} failed; check runtime-manager logs and retry`);
 }
 try {
-  const usage = 'Usage: list | decisions [N] | tier-policy [run] | session USERNAME | end-session SID | api-key USERNAME NAME[:DAYS][@decide|@analyze] (scoped key: Laya decisions for a game/tool, or the AI analysis API; token printed once) | api-keys USERNAME | revoke-key USERNAME KEY_ID | add USERNAME | admin-login USERNAME (password on stdin; signs in to /admin) | delete USERNAME | disable USERNAME | engines USERNAME codex|claude|claude,codex|claude,codex,opencode | default-engine USERNAME claude|codex|opencode|none | role USERNAME user|admin | effort-cap USERNAME claude=xhigh|max,codex=xhigh|max|ultra | model-floor USERNAME claude=opus|best|none,codex=gpt-5.6-sol|gpt-6-astra|none | engine-priority USERNAME claude,codex|opencode,claude,codex|none | model-ceiling USERNAME claude=opus|none,codex=… | effort-floor USERNAME claude=medium|none,codex=… | model-ladder USERNAME claude=sonnet+opus+best|none,codex=… | engine-model opencode MODEL=0..4|none (how hard a task an OpenCode model carries) | verify-priority USERNAME codex,claude|none | score-index USERNAME coding|intelligence|agentic | aa-key (Artificial Analysis API key on stdin) | model-scores [sync] | model-score ENGINE/MODEL[/EFFORT] (OpenCode: opencode/PROVIDER/MODEL[/EFFORT]) ref=AA_ID_OR_SLUG|ref=none|coding=N,intelligence=N,agentic=N|scores=none';
+  // handled before the account-argument checks below: its arguments are an operation, an engine and a version
+  if (action === 'agents') { await agents(process.argv.slice(3)); store.db.close(); process.exit(); }
+  const usage = 'Usage: list | decisions [N] | tier-policy [run] | session USERNAME | end-session SID | api-key USERNAME NAME[:DAYS][@decide|@analyze] (scoped key: Laya decisions for a game/tool, or the AI analysis API; token printed once) | api-keys USERNAME | revoke-key USERNAME KEY_ID | add USERNAME | admin-login USERNAME (password on stdin; signs in to /admin) | delete USERNAME | disable USERNAME | engines USERNAME codex|claude|claude,codex|claude,codex,opencode | default-engine USERNAME claude|codex|opencode|none | role USERNAME user|admin | effort-cap USERNAME claude=xhigh|max,codex=xhigh|max|ultra | model-floor USERNAME claude=opus|best|none,codex=sol|astra|none (Codex families: each runs its newest model) | engine-priority USERNAME claude,codex|opencode,claude,codex|none | model-ceiling USERNAME claude=opus|none,codex=… | effort-floor USERNAME claude=medium|none,codex=… | model-ladder USERNAME claude=sonnet+opus+best|none,codex=… | engine-model opencode MODEL=0..4|none (how hard a task an OpenCode model carries) | verify-priority USERNAME codex,claude|none | score-index USERNAME coding|intelligence|agentic | agents [update [ENGINE]|rollback ENGINE|pin ENGINE VERSION|none] (the agent CLIs the runtimes run) | aa-key (Artificial Analysis API key on stdin) | model-scores [sync] | model-score ENGINE/MODEL[/EFFORT] (OpenCode: opencode/PROVIDER/MODEL[/EFFORT]) ref=AA_ID_OR_SLUG|ref=none|coding=N,intelligence=N,agentic=N|scores=none';
   const withExtra = ['engines', 'default-engine', 'role', 'effort-cap', 'api-key', 'revoke-key', 'model-floor', 'engine-priority', 'model-ceiling', 'effort-floor', 'model-ladder', 'verify-priority', 'score-index', 'model-score', 'engine-model'].includes(action ?? '');
   if ((extra && !withExtra) || (withExtra && !extra) || (action === 'list' ? username : action === 'decisions' ? false : action === 'end-session' ? !/^[A-Za-z0-9_-]{16,128}$/.test(username ?? '') : action === 'tier-policy' ? (username !== undefined && username !== 'run') : action === 'model-scores' ? (username !== undefined && username !== 'sync') : action === 'aa-key' ? username !== undefined : action === 'model-score' ? !/^[a-z]+(\/[A-Za-z0-9._:\[\]-]+){1,3}$/.test(username ?? '') : action === 'engine-model' ? !ENGINES.includes(username as never) : !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username ?? ''))) throw new Error(usage);
   if (action === 'decisions') {

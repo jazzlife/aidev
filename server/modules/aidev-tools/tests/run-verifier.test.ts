@@ -30,8 +30,12 @@ test('verifierModel never goes below opus/sol, follows a stronger worker and the
   assert.equal(verifierModel('claude', { workerEngine: 'codex', workerModel: 'gpt-6-astra', floor: 'best' }), 'best');
   // a Codex worker's model does not rank on Claude's ladder: the rung is the minimum
   assert.equal(verifierModel('claude', { workerEngine: 'codex', workerModel: 'gpt-6-astra', floor: undefined }), 'opus');
-  assert.equal(verifierModel('codex', { workerEngine: 'codex', workerModel: 'gpt-5.6-terra', floor: undefined }), 'gpt-5.6-sol');
-  assert.equal(verifierModel('codex', { workerEngine: 'codex', workerModel: 'gpt-6-astra', floor: undefined }), 'gpt-6-astra');
+  // Codex rungs are families: a concrete model ranks as its family, and the verifier runs the family's newest model
+  assert.equal(verifierModel('codex', { workerEngine: 'codex', workerModel: 'gpt-5.6-terra', floor: undefined }), 'sol');
+  assert.equal(verifierModel('codex', { workerEngine: 'codex', workerModel: 'terra', floor: undefined }), 'sol');
+  assert.equal(verifierModel('codex', { workerEngine: 'codex', workerModel: 'gpt-6-astra', floor: undefined }), 'astra');
+  assert.equal(verifierModel('codex', { workerEngine: 'codex', workerModel: 'gpt-6.3-astra', floor: undefined }), 'astra');
+  assert.equal(verifierModel('codex', { workerEngine: 'claude', workerModel: 'opus', floor: 'astra' }), 'astra');
 });
 
 test('verifierEngineOrder prefers the worker\'s other engine and stays inside the usable ones', () => {
@@ -81,10 +85,10 @@ test('buildVerificationBrief covers only the last turn: its files, commands, err
 test('verifierCandidates follows the gateway\'s order with its models and efforts, else the runtime\'s own order', () => {
   const base = { engine: 'claude' as const, engines: ['claude', 'codex'] as Array<'claude' | 'codex' | 'opencode'>, workerModel: 'opus', modelFloor: {} };
   // no candidates: the runtime's order (other engine first) with verifierModel and no effort
-  assert.deepEqual(verifierCandidates({ ...base, candidates: null }), [{ engine: 'codex', model: 'gpt-5.6-sol', effort: null }, { engine: 'claude', model: 'opus', effort: null }]);
+  assert.deepEqual(verifierCandidates({ ...base, candidates: null }), [{ engine: 'codex', model: 'sol', effort: null }, { engine: 'claude', model: 'opus', effort: null }]);
   // the verification order as the gateway sent it — the worker's own provider first when the user put it first
   const candidates = [{ engine: 'claude' as const, model: 'opus', effort: 'medium' }, { engine: 'codex' as const, model: null, effort: null }];
-  assert.deepEqual(verifierCandidates({ ...base, candidates }), [{ engine: 'claude', model: 'opus', effort: 'medium' }, { engine: 'codex', model: 'gpt-5.6-sol', effort: null }]);
+  assert.deepEqual(verifierCandidates({ ...base, candidates }), [{ engine: 'claude', model: 'opus', effort: 'medium' }, { engine: 'codex', model: 'sol', effort: null }]);
   // this runtime's knowledge of Codex still applies: signed out → dropped, at capacity → last
   assert.deepEqual(verifierCandidates({ ...base, candidates: [...candidates].reverse() }, { signedOut: true }).map((c) => c.engine), ['claude']);
   assert.deepEqual(verifierCandidates({ ...base, candidates: [...candidates].reverse() }, { busy: true }).map((c) => c.engine), ['claude', 'codex']);

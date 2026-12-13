@@ -35,12 +35,21 @@ export const DEFAULT_EFFORT_CAP: Record<Engine, string> = { claude: 'xhigh', cod
  * routing.ts (D0..D4; sonnet serves D1 and D2). A model floor (account or chat) is one of these:
  * routing never runs below it, whatever depth Laya scored (2026-10-07 — "high-level work landed on sonnet").
  */
-export const MODEL_LADDER: Record<Engine, string[]> = { claude: ['haiku', 'sonnet', 'opus', 'best'], codex: ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra'],
+export const MODEL_LADDER: Record<Engine, string[]> = { claude: ['haiku', 'sonnet', 'opus', 'best'], codex: ['luna', 'terra', 'sol', 'astra'],
   // Gemini and OpenCode have no fixed ladder: their models are the account's own (store.catalog), checked when a floor is set
   gemini: [], opencode: [] };
+/**
+ * Codex routes on its model families (2026-12-13, docs/aidev/AGENT-AUTO-UPDATE.md): luna, terra, sol, astra each run
+ * the newest model of that family the runtime's Codex CLI lists (the runtime's resolveCodexModel), as Claude's 'best'
+ * runs the newest Fable — so a new release is used the moment the CLI offers it. A concrete Codex name (gpt-6-astra,
+ * gpt-6.3-astra) stands for its family wherever a rung is compared or stored; any other name is unchanged.
+ */
+export const codexFamily = (model: string) => /^gpt-[\d.]+-(luna|terra|sol|astra)$/.exec(model)?.[1] ?? model;
+/** The ladder rung a model name is on its engine (codexFamily for Codex). */
+export const ladderName = (engine: Engine, model: string) => (engine === 'codex' ? codexFamily(model) : model);
 /** Whether a stored model name can be one of the engine's (an engine without a fixed ladder: any name). */
-const onLadder = (engine: Engine, model: unknown): model is string => typeof model === 'string' && model.length > 0 && model.length <= 100 && (!MODEL_LADDER[engine].length || MODEL_LADDER[engine].includes(model));
-const cleanFloor = (floor: Partial<Record<Engine, string>>) => Object.fromEntries(ENGINES.filter((e) => onLadder(e, floor[e])).map((e) => [e, floor[e]!])) as Partial<Record<Engine, string>>;
+const onLadder = (engine: Engine, model: unknown): model is string => typeof model === 'string' && model.length > 0 && model.length <= 100 && (!MODEL_LADDER[engine].length || MODEL_LADDER[engine].includes(ladderName(engine, model)));
+const cleanFloor = (floor: Partial<Record<Engine, string>>) => Object.fromEntries(ENGINES.filter((e) => onLadder(e, floor[e])).map((e) => [e, ladderName(e, floor[e]!)])) as Partial<Record<Engine, string>>;
 /** Keeps only engines with a level on their ladder (quietly: stored data). */
 const cleanCap = (cap: Partial<Record<Engine, string>>) => Object.fromEntries(ENGINES.filter((e) => typeof cap[e] === 'string' && EFFORT_LADDER[e].includes(cap[e]!)).map((e) => [e, cap[e]!])) as Partial<Record<Engine, string>>;
 /** Same, but a wrong level is an error (user input). */
@@ -236,6 +245,40 @@ export function migrateAidev(db: Database.Database) {
     PRIMARY KEY (engine, model, effort));`);
   // Independent verification of a finished run (worker ≠ verifier): the verifier's verdict (JSON).
   addColumn(db, 'runs', 'verification', 'TEXT');
+  // 2026-12-13 (AGENT-AUTO-UPDATE.md): Codex rungs became its model families (codexFamily). Stored Codex names move to
+  // their family once — a floor, ceiling or ladder set on gpt-5.6-sol now follows the newest Sol — in the account and
+  // chat settings, the learned tier overrides, the score mappings (an administrator re-maps aa_ref to the new model)
+  // and agent pins. Run history keeps the names it ran with.
+  if (!db.prepare("SELECT 1 FROM app_kv WHERE k='codex.family-names'").get()) {
+    const remap = (text: string | null) => {
+      if (!text) return text;
+      let saved: Record<string, unknown>;
+      try { saved = JSON.parse(text) as Record<string, unknown>; } catch { return text; }
+      const value = saved.codex;
+      if (typeof value === 'string') saved.codex = codexFamily(value);
+      else if (Array.isArray(value)) saved.codex = [...new Set(value.map((m) => (typeof m === 'string' ? codexFamily(m) : m)))];
+      else return text;
+      return JSON.stringify(saved);
+    };
+    db.transaction(() => {
+      for (const column of ['model_floor', 'model_ceiling', 'model_ladder']) {
+        const update = db.prepare(`UPDATE accounts SET ${column}=? WHERE id=?`);
+        for (const row of db.prepare(`SELECT id, ${column} AS v FROM accounts WHERE ${column} IS NOT NULL`).all() as Array<{ id: number; v: string }>) update.run(remap(row.v), row.id);
+      }
+      const chat = db.prepare('UPDATE session_settings SET model_floor=? WHERE user_id=? AND session_id=?');
+      for (const row of db.prepare('SELECT user_id, session_id, model_floor AS v FROM session_settings WHERE model_floor IS NOT NULL').all() as Array<{ user_id: number; session_id: string; v: string }>) chat.run(remap(row.v), row.user_id, row.session_id);
+      const tier = db.prepare("UPDATE tier_policy SET model=? WHERE domain=? AND depth=? AND engine='codex'");
+      for (const row of db.prepare("SELECT domain, depth, model FROM tier_policy WHERE engine='codex' AND model IS NOT NULL").all() as Array<{ domain: string; depth: number; model: string }>) tier.run(codexFamily(row.model), row.domain, row.depth);
+      // two old models of one family (gpt-5.6-sol, gpt-6-sol): the first keeps the family's row, the rest go
+      const score = db.prepare("UPDATE OR IGNORE model_scores SET model=? WHERE engine='codex' AND model=? AND effort=?");
+      const scoreRows = db.prepare("SELECT model, effort FROM model_scores WHERE engine='codex'").all() as Array<{ model: string; effort: string }>;
+      for (const row of scoreRows) if (codexFamily(row.model) !== row.model) score.run(codexFamily(row.model), row.model, row.effort);
+      for (const row of scoreRows) if (codexFamily(row.model) !== row.model) db.prepare("DELETE FROM model_scores WHERE engine='codex' AND model=? AND effort=?").run(row.model, row.effort);
+      const pin = db.prepare('UPDATE agents SET model=? WHERE id=?');
+      for (const row of db.prepare("SELECT id, model FROM agents WHERE model LIKE 'gpt-%'").all() as Array<{ id: number; model: string }>) if (codexFamily(row.model) !== row.model) pin.run(codexFamily(row.model), row.id);
+      db.prepare("INSERT INTO app_kv(k,v) VALUES('codex.family-names', ?)").run(String(Date.now()));
+    })();
+  }
   // A run the engine refused on a usage limit (2026-10-09): when the window resets (epoch ms; 0 = unknown).
   // Such a run is a temporary refusal, not an engine failure — routing skips the engine only until then.
   addColumn(db, 'runs', 'usage_limit_resets_at', 'INTEGER');                  // per-engine effort ceiling chosen by the user (JSON), see routing EFFORT_LADDER                // last reminder sent ("<expiresAt>:<days>" or "fail:<at>")
@@ -476,9 +519,10 @@ export function aidevMethods(db: Database.Database) {
         const value = floor[engine];
         if (value === undefined) continue;
         if (value === null || value === '') { delete next[engine]; continue; }
-        knownModel(userId, engine, value);
-        checkRange(userId, engine, m.modelLadder(userId)[engine] ?? null, value, m.modelCeiling(userId)[engine] ?? null);
-        next[engine] = value;
+        const model = ladderName(engine, value);
+        knownModel(userId, engine, model);
+        checkRange(userId, engine, m.modelLadder(userId)[engine] ?? null, model, m.modelCeiling(userId)[engine] ?? null);
+        next[engine] = model;
       }
       db.prepare('UPDATE accounts SET model_floor=? WHERE id=?').run(Object.keys(next).length ? JSON.stringify(next) : null, userId);
       return next;
@@ -490,7 +534,7 @@ export function aidevMethods(db: Database.Database) {
       try { return cleanFloor(JSON.parse(row.model_floor) as Partial<Record<Engine, string>>); } catch { return null; }
     },
     setSessionModelFloor(userId: number, sessionId: string, floor: Partial<Record<Engine, string>> | null) {
-      if (floor) for (const engine of ENGINES) if (floor[engine] !== undefined) knownModel(userId, engine, floor[engine]!);
+      if (floor) for (const engine of ENGINES) if (floor[engine] !== undefined) knownModel(userId, engine, ladderName(engine, floor[engine]!));
       const clean = floor ? cleanFloor(floor) : null;
       if (!clean || !Object.keys(clean).length) {
         db.prepare('UPDATE session_settings SET model_floor=NULL, updated_at=? WHERE user_id=? AND session_id=?').run(Date.now(), userId, sessionId);
@@ -554,9 +598,10 @@ export function aidevMethods(db: Database.Database) {
         const value = patch[engine];
         if (value === undefined) continue;
         if (value === null || value === '') { delete next[engine]; continue; }
-        knownModel(userId, engine, value);
-        checkRange(userId, engine, m.modelLadder(userId)[engine] ?? null, m.modelFloor(userId)[engine] ?? null, value);
-        next[engine] = value;
+        const model = ladderName(engine, value);
+        knownModel(userId, engine, model);
+        checkRange(userId, engine, m.modelLadder(userId)[engine] ?? null, m.modelFloor(userId)[engine] ?? null, model);
+        next[engine] = model;
       }
       return writeEngineJson(userId, 'model_ceiling', next);
     },
@@ -580,7 +625,7 @@ export function aidevMethods(db: Database.Database) {
         const value = patch[engine];
         if (value === undefined) continue;
         if (value === null) { delete next[engine]; continue; }
-        const ladder = cleanLadder(engine, m.catalog(userId, engine), value);
+        const ladder = cleanLadder(engine, m.catalog(userId, engine), value.map((model) => ladderName(engine, String(model))));
         checkRange(userId, engine, ladder, m.modelFloor(userId)[engine] ?? null, m.modelCeiling(userId)[engine] ?? null);
         next[engine] = ladder;
       }
@@ -593,9 +638,11 @@ export function aidevMethods(db: Database.Database) {
     setProviderPolicy(userId: number, engine: Engine, patch: { ladder?: string[] | null; floor?: string | null; ceiling?: string | null; effortFloor?: string | null; effortCap?: string | null }) {
       if (!ENGINES.includes(engine)) throw new Error(`engine must be one of ${ENGINES.join('|')}`);
       const pick = <T>(value: T | null | undefined, current: T | null) => (value === undefined ? current : value === '' ? null : value);
-      const ladder = patch.ladder === undefined ? m.modelLadder(userId)[engine] ?? null : patch.ladder === null ? null : cleanLadder(engine, m.catalog(userId, engine), patch.ladder);
-      const floor = pick(patch.floor, m.modelFloor(userId)[engine] ?? null);
-      const ceiling = pick(patch.ceiling, m.modelCeiling(userId)[engine] ?? null);
+      const named = (model: string | null) => (model ? ladderName(engine, model) : model);
+      const ladder = patch.ladder === undefined ? m.modelLadder(userId)[engine] ?? null : patch.ladder === null ? null
+        : cleanLadder(engine, m.catalog(userId, engine), Array.isArray(patch.ladder) ? patch.ladder.map((model) => ladderName(engine, String(model))) : patch.ladder);
+      const floor = named(pick(patch.floor, m.modelFloor(userId)[engine] ?? null));
+      const ceiling = named(pick(patch.ceiling, m.modelCeiling(userId)[engine] ?? null));
       const effortFloor = pick(patch.effortFloor, m.effortFloor(userId)[engine] ?? null);
       const effortCap = patch.effortCap === undefined || patch.effortCap === null || patch.effortCap === '' ? m.effortCap(userId)[engine] : patch.effortCap;
       for (const model of [floor, ceiling]) if (model) knownModel(userId, engine, model);

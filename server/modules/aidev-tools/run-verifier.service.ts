@@ -7,7 +7,7 @@ import { Codex } from '@openai/codex-sdk';
 
 import { askOpenCodeSideTurn } from '@/modules/aidev-tools/opencode-side-turn.client.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, codexCheckSandboxMode, codexSandboxConfig, currentCodexAuthFailure, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliModel, codexCheckSandboxMode, codexCliOptions, codexSandboxConfig, currentCodexAuthFailure, noteCodexTurnError } from '@/shared/index.js';
 import type { AidevSideEngine } from '@/shared/index.js';
 
 /**
@@ -73,10 +73,13 @@ const VERIFIER_PROMPT = `당신은 독립 검증자다. 다른 agent(작업자)�
 verdict 기준: 작업자가 한 일에 대한 주장(수정·구현·검사 통과)이 하나라도 wrong이거나, 작업자가 끝냈다고 한 핵심 요구가 실제로 되지 않았으면 fail. 모든 주장이 ok이면 pass. 핵심 주장을 확인할 수 없으면 unclear.
 다음은 fail 사유가 아니다 — 필요하면 issues에만 적는다: 작업자가 하지 못했다거나 사용자 확인을 기다린다고 스스로 밝힌 것, 진단·설명의 표현이나 수치 해석의 차이, 사용자가 요구하지 않은 개선점. fail이면 issues가 그대로 작업자에게 다시 맡겨지므로, 사용자의 명령을 바꾸는 요구를 issues에 넣지 않는다.`;
 
-/** Engine ladders as routing's MODEL_LADDER (weakest first); the verifier never runs below the third rung. */
-const LADDER: Record<'claude' | 'codex', string[]> = { claude: ['haiku', 'sonnet', 'opus', 'best'], codex: ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra'] };
+/** Engine ladders as routing's MODEL_LADDER (weakest first); the verifier never runs below the third rung. Codex rungs
+ *  are its model families: each runs the newest model of the family (resolveCodexModel). */
+const LADDER: Record<'claude' | 'codex', string[]> = { claude: ['haiku', 'sonnet', 'opus', 'best'], codex: ['luna', 'terra', 'sol', 'astra'] };
 const VERIFIER_MIN_RUNG = 2;
 const CLAUDE_ALIASES: Record<string, string> = { fable: 'best', 'opus[1m]': 'opus', 'sonnet[1m]': 'sonnet' };
+/** The rung name of a model: Claude's aliases, and a concrete Codex model's family (gpt-6.3-astra ranks as astra). */
+const rungName = (model: string) => CLAUDE_ALIASES[model] ?? /^gpt-[\d.]+-(luna|terra|sol|astra)$/.exec(model)?.[1] ?? model;
 
 /**
  * The verifier's model on `engine`: the strongest of the ladder's third rung (opus / sol), the worker's
@@ -85,7 +88,7 @@ const CLAUDE_ALIASES: Record<string, string> = { fable: 'best', 'opus[1m]': 'opu
  */
 export function verifierModel(engine: 'claude' | 'codex', input: { workerEngine: string | null; workerModel: string | null; floor: string | null | undefined }): string {
   const ladder = LADDER[engine];
-  const rank = (model: string | null | undefined) => (model ? ladder.indexOf(CLAUDE_ALIASES[model] ?? model) : -1);
+  const rank = (model: string | null | undefined) => (model ? ladder.indexOf(rungName(model)) : -1);
   const rung = Math.max(VERIFIER_MIN_RUNG, input.workerEngine === engine ? rank(input.workerModel) : -1, rank(input.floor));
   return ladder[Math.min(rung, ladder.length - 1)];
 }
@@ -328,10 +331,11 @@ async function askClaude(prompt: string, cwd: string, model: string, effort: str
 const SIDE_TURN_SOURCE = 'subagent';
 
 async function askCodex(prompt: string, cwd: string, model: string, effort: string | null, systemPrompt: string, timeoutMs: number, images: string[]): Promise<string> {
-  const codex = new Codex({ config: { ...codexSandboxConfig(), developer_instructions: systemPrompt } as never });
+  const { resolveCodexModel } = await import('@/modules/providers/index.js');
+  const codex = new Codex({ ...codexCliOptions(), config: { ...codexSandboxConfig(), developer_instructions: systemPrompt } as never });
   // reads and runs checks in the project; write access (where the host's sandbox allows it) only so build/test caches
   // work — the prompt forbids edits
-  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: codexCheckSandboxMode(), approvalPolicy: 'never', model, modelReasoningEffort: (effort ?? 'high') as 'high', webSearchMode: 'disabled' });
+  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: codexCheckSandboxMode(), approvalPolicy: 'never', model: await resolveCodexModel(model), modelReasoningEffort: (effort ?? 'high') as 'high', webSearchMode: 'disabled' });
   // the command's images go in as images: the model sees them without a tool call
   const input = images.length ? [{ type: 'text' as const, text: prompt }, ...images.map((file) => ({ type: 'local_image' as const, path: file }))] : prompt;
   const turn = await thread.run(input, { signal: AbortSignal.timeout(timeoutMs) }).catch((error: unknown) => { noteCodexTurnError(error); throw error; });

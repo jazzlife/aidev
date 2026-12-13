@@ -1,5 +1,5 @@
 import type { openStore } from './store.js';
-import { EFFORT_LADDER, ENGINES, MODEL_LADDER, routingHint, type Engine } from './store-aidev.js';
+import { EFFORT_LADDER, ENGINES, ladderName, MODEL_LADDER, routingHint, type Engine } from './store-aidev.js';
 import { pickStep, policySteps, type StepPick } from './provider-policy.js';
 import { budgetState, topChoice, type LayaClient, type Question } from './laya.js';
 import { DEPTH_LEVELS, REMOTE_ACTIONS, RISK_LEVELS, TASK_KIND_CRITERIA, decide } from './laya-questions.js';
@@ -101,16 +101,17 @@ export type RouteInput = { text: string; sessionId?: string | null; sessionEngin
   /** this chat's own ceiling (a new chat sends it with its first message; later it is stored per session) */ effortCap?: Partial<Record<Engine, string>> | null;
   /** this chat's own model floor (same lifecycle as effortCap) */ modelFloor?: Partial<Record<Engine, string>> | null };
 
-// Each engine's ladder ends on its strongest model: Codex gpt-6-astra, Claude 'best' (= the latest Fable: the
+// Each engine's ladder ends on its strongest model: Codex 'astra' (= the newest Astra the runtime's CLI lists, its
+// resolveCodexModel; Codex rungs are families — store-aidev codexFamily), Claude 'best' (= the latest Fable: the
 // runtime hands it to the CLI as 'fable', claudeCliModel; Opus while Fable's weekly share is spent). 'opusplan' is not used at
 // the top: it plans with Opus but executes with Sonnet, i.e. weaker than D3 on the hardest tasks.
 // OpenCode has no column: its models differ per account, so it always runs on its provider policy (store.providerPolicy).
 export const TIER_TABLE: Record<number, Partial<Record<Engine, { model: string; effort: string }>>> = {
-  0: { claude: { model: 'haiku', effort: 'low' }, codex: { model: 'gpt-5.6-luna', effort: 'low' } },
-  1: { claude: { model: 'sonnet', effort: 'medium' }, codex: { model: 'gpt-5.6-terra', effort: 'medium' } },
-  2: { claude: { model: 'sonnet', effort: 'high' }, codex: { model: 'gpt-5.6-terra', effort: 'high' } },
-  3: { claude: { model: 'opus', effort: 'high' }, codex: { model: 'gpt-5.6-sol', effort: 'high' } },
-  4: { claude: { model: 'best', effort: 'xhigh' }, codex: { model: 'gpt-6-astra', effort: 'xhigh' } },
+  0: { claude: { model: 'haiku', effort: 'low' }, codex: { model: 'luna', effort: 'low' } },
+  1: { claude: { model: 'sonnet', effort: 'medium' }, codex: { model: 'terra', effort: 'medium' } },
+  2: { claude: { model: 'sonnet', effort: 'high' }, codex: { model: 'terra', effort: 'high' } },
+  3: { claude: { model: 'opus', effort: 'high' }, codex: { model: 'sol', effort: 'high' } },
+  4: { claude: { model: 'best', effort: 'xhigh' }, codex: { model: 'astra', effort: 'xhigh' } },
 };
 /** The table's model and effort for a depth; nulls for an engine without a column (its policy's split decides). */
 export function tierOf(engine: Engine, depth: number): { model: string | null; effort: string | null } {
@@ -199,7 +200,7 @@ const FALLBACK_DEPTH = 2;      // Laya unavailable: assume real work rather than
 export function modelRank(engine: Engine, model: string | null): number {
   if (!model) return -1;
   const aliases: Record<string, string> = { fable: 'best', 'opus[1m]': 'opus', 'sonnet[1m]': 'sonnet' };
-  const name = aliases[model] ?? model;
+  const name = aliases[model] ?? ladderName(engine, model);
   for (let level = 0; level <= 4; level++) if (TIER_TABLE[level][engine]?.model === name) return level;
   return 2;   // unknown model: treat as mid-tier
 }
@@ -574,7 +575,7 @@ export function tierFor(store: Store, userId: number, engine: Engine, depth: num
     if (tp?.model) { tier.model = tp.model; tier.effort = tp.effort ?? tier.effort; reason.push(`tier_policy override ${tp.model}/${tp.effort}`); }
     // an agent-pinned model applies only when it is at least as strong as the tier's (it never weakens a run) — and
     // never a model of another engine's ladder (an agent pinned to opus running on Codex keeps Codex's model)
-    const foreign = agent.model !== null && ENGINES.some((other) => other !== engine && MODEL_LADDER[other].includes(agent.model!));
+    const foreign = agent.model !== null && ENGINES.some((other) => other !== engine && MODEL_LADDER[other].includes(ladderName(other, agent.model!)));
     if (foreign) reason.push(`agent model ${agent.model} ignored (not a ${engine} model)`);
     else if (agent.model && modelRank(engine, agent.model) >= modelRank(engine, tier.model)) { if (agent.model !== tier.model) reason.push(`agent pins model ${agent.model}`); tier.model = agent.model; }
     else if (agent.model) reason.push(`agent model ${agent.model} ignored (weaker than ${tier.model})`);

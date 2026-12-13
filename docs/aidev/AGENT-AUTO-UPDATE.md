@@ -1,0 +1,62 @@
+# Agent CLI 자동 업데이트 · 최신 모델 즉시 사용 (2026-12-13)
+
+> 항목 ID(AU-…)로 추적한다. 완료하면 `[x]`, 로컬 확인만 됐으면 `[~]`. **서버에서 확인된 것만 [x]**.
+> 여기 없는 일을 하게 되면 먼저 이 문서를 고친다.
+
+## 0. 사용자 결정 (2026-12-13)
+> "codex astra 6.3을 써야하는데 …" / "agent가 지속적인 업데이트가 가능해야해 계속해서 새로운 모델들이 나오고 있는데 나올 때 마다 즉각 사용해야하거든"
+
+- Claude Code·Codex·Antigravity(agy) CLI는 **서버가 스스로 최신 릴리스로 유지한다**. 이미지 재빌드도, 런타임 재시작도 필요 없다.
+- 플랫폼은 Codex를 **계열 이름**(luna·terra·sol·astra)으로 다룬다. 각 계열은 실행 직전에 CLI가 나열하는 그 계열의 최신 모델로 바뀐다. Claude의 `best`(→ `fable` → 최신 Fable)와 같은 방식이다.
+
+## 1. 왜 (실측 2026-12-13)
+- `gpt-6.3-astra`는 `minimal_client_version 0.177.0`이다. 앱에 고정된 `@openai/codex` 0.153.4의 `model/list`에는 나오지 않는다(0.153: gpt-6-astra·gpt-5.6-*; 0.177.4: gpt-6.3-astra·gpt-6.2-sol/astra·gpt-6.1-terra/sol·gpt-6-luna/sol/astra …).
+- 사다리는 `gpt-5.6-luna/terra/sol`, `gpt-6-astra`로 코드에 박혀 있었다. 그래서 D0~D3는 legacy 5.6 세대로 돌았다.
+- Claude Code 2.1.322는 이미 최신 모델을 다 알았다(Fable 5.2·Opus 5.5·Sonnet 5.5·Haiku 5.5, 2.1.346과 같은 목록). agy 모델 목록은 계정 서버에서 온다.
+
+## 2. 구조
+- **설치 위치**: 릴리스 볼륨 `aidev_app`의 `/srv/app/agents`. 모든 런타임에 `/srv/app`(읽기 전용)으로 이미 붙어 있고, `release.sh prune`은 `releases/`·`deps/`만 지운다.
+  - `<engine>/<version>/cli`(진입점), `<engine>/current`·`previous`(심링크), `<engine>/pinned`·`skip`, `bin/{claude,codex,agy}`, `state.json`
+  - 버전은 current와 previous 둘만 남긴다(Claude는 버전당 약 320MB).
+- **업데이트**: `deploy/aidev/runtime/agents-update.sh`(릴리스의 `runtime/`). runtime-manager가 부팅 1분 뒤와 `AIDEV_AGENTS_UPDATE_MS`(기본 30분, 0이면 끔)마다 `aidev-agents-<id>` 컨테이너로 돌린다. 이미지는 런타임 이미지, 사용자는 1001, `aidev_app`은 쓰기 가능.
+  - 최신 버전 확인: `npm view`(claude-code, codex), agy는 `manifests/linux_amd64.json`(sha512 확인)
+  - smoke 검사: `--version`이 그 버전을 말해야 한다. Codex는 여기에 더해 다음 둘을 통과해야 한다.
+    - `codex sandbox`로 실제 명령 1개. 사용자 네임스페이스가 막힌 호스트면 런타임과 같이 legacy Landlock을 켠다.
+    - `app-server` initialize + `model/list`
+  - 통과해야만 `current`를 원자적으로 바꾼다. 실패하면 그대로 두고 `state.json`의 error에 남긴다.
+- **런타임이 쓰는 법**
+  - `runtime/entrypoint.mjs`가 PATH 앞에 `/srv/app/agents/bin`을 둔다. Claude(`claude`), agy, 웹 셸이 여기서 최신을 집는다.
+  - Codex SDK와 app-server는 바이너리를 직접 찾으므로 `codexCliPath()`/`codexCliOptions()`(server/shared/utils.ts)로 `codex/current/cli`를 넘긴다.
+  - 턴마다 프로세스를 새로 띄우므로 전환하면 **다음 턴부터** 새 CLI를 쓴다. 이미 돌고 있는 턴은 시작한 바이너리를 그대로 쓴다.
+  - 볼륨에 아직 아무것도 없으면 이미지·앱에 들어 있는 CLI를 그대로 쓴다.
+- **Codex 계열**: 런타임 `codex-models.provider.ts`
+  - `model/list`는 CLI 설치마다 캐시하고(10분), 전환되면 즉시 다시 읽는다. 실패하면 마지막 목록, 그것도 없으면 앱에 들어 있는 목록을 쓴다.
+  - `resolveCodexModel`: 계열 이름 → 최신 모델, 구체 이름 → 그대로. 채팅 런타임과 aidev-tools의 모든 Codex 턴(검증·판정·역할 배정·교훈·설계·지식·delegate_task)이 SDK에 넘기기 직전에 거친다.
+  - 모델 선택기는 맨 위에 계열 4개("Astra (latest: GPT-6.3-Astra)", 그 모델의 강도 포함 — 6.3 Astra는 `persistent`까지), 그 아래 CLI가 나열한 모델 전부를 보여 준다. 기본값은 `sol`.
+- **게이트웨이**
+  - `MODEL_LADDER`·`MODEL_CATALOG`·`TIER_TABLE`·오케스트레이션 이름 사전이 계열 이름을 쓴다.
+  - `codexFamily()`/`ladderName()`은 구체 이름(gpt-6-astra)을 그 계열로 본다. 대상은 등급 비교, 하한·상한·사다리 입력, 새 채팅의 인라인 하한.
+  - 1회 마이그레이션(app_kv `codex.family-names`)으로 계정·채팅 하한, 상한, 사다리, tier_policy, model_scores, agent 고정 모델을 계열 이름으로 옮겼다. 실행 기록(runs)은 그대로 둔다.
+  - 오케스트레이션에서 사용자가 정확한 이름(`gpt-6.3-astra`)을 쓰면 그 모델로 돈다.
+
+## 3. 관리
+- `manage-users agents` — 설치된 버전(state.json)을 보여 준다.
+- `manage-users agents update [claude|codex|agy]` — 지금 바로 확인하고 설치한다(로그 출력).
+- `manage-users agents rollback ENGINE` — previous로 되돌린다. 되돌린 버전은 더 새 릴리스가 나올 때까지 건너뛴다(`skip`).
+- `manage-users agents pin ENGINE VERSION|none` — 그 버전에 고정하거나 고정을 푼다. agy는 최신이나 이미 설치된 버전만 가능하다.
+- runtime-manager API: `GET /v1/agents`, `GET /v1/agents/<id>`, `POST /v1/agents/{update,rollback,pin}`(x-runtime-token)
+
+## 4. 체크리스트
+- [~] AU-01 agents-update.sh: 설치·smoke·전환·previous·skip·pin(Mac에서 claude 2.1.346, codex 0.177.4↔0.153.4, agy 1.5.30 확인)
+- [~] AU-02 runtime-manager 주기 실행 + API(단위 테스트 agents-test)
+- [~] AU-03 런타임이 볼륨의 CLI를 쓴다(PATH, codexCliPath; 단위 테스트, 로컬에서 SDK 옵션 확인)
+- [~] AU-04 Codex 실시간 목록과 계열 해석(로컬 CLI 0.177.4: astra→gpt-6.3-astra, sol→gpt-6.2-sol, terra→gpt-6.1-terra, luna→gpt-6-luna)
+- [~] AU-05 게이트웨이 계열 사다리 + 마이그레이션 + 오케스트레이션(codex-family-test)
+- [ ] AU-06 서버: ship 후 `manage-users agents update` → codex 0.177.4·claude 2.1.346·agy 1.5.30, Linux smoke(샌드박스) 통과
+- [ ] AU-07 서버: Codex Astra 채팅 1턴이 gpt-6.3-astra로 돈다(SDK 0.153 + CLI 0.177), Claude·Gemini도 각 1턴, verify-b
+
+## 5. 범위 밖
+- 원격 PC 러너에 설치된 CLI(사용자 PC의 것)
+- Codex SDK(`@openai/codex-sdk`) 자체의 업그레이드: 앱 릴리스가 필요하다. SDK는 `codex exec --experimental-json`을 감싼 얇은 래퍼라 CLI만 최신이면 된다.
+- 새 Codex 계열 이름(5번째 계열)이 생기면 `CODEX_MODEL_FAMILIES`·`codexFamily`·사다리에 한 줄씩 추가해야 한다.
+- AA 점수 매핑(aa_ref)은 옛 모델을 가리킨 채 계열로 옮겨졌다. 새 모델 점수가 필요하면 `manage-users model-score codex/astra/high ref=…`로 다시 매핑한다.

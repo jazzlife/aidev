@@ -5,7 +5,7 @@ import { Codex } from '@openai/codex-sdk';
 
 import { askOpenCodeSideTurn } from '@/modules/aidev-tools/opencode-side-turn.client.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliModel, codexCliOptions, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
 import type { AidevSideEngine } from '@/shared/index.js';
 
 /**
@@ -145,8 +145,9 @@ async function askClaude(input: AgentDesignInput, prompt: string, cwd: string): 
 const SIDE_TURN_SOURCE = 'subagent';
 
 async function askCodex(input: AgentDesignInput, prompt: string, cwd: string): Promise<string> {
-  const codex = new Codex({ config: { ...codexSandboxConfig(), developer_instructions: input.prompt } as never });
-  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', webSearchMode: 'live', modelReasoningEffort: 'high', ...(input.model ? { model: input.model } : {}) });
+  const { resolveCodexModel } = await import('@/modules/providers/index.js');
+  const codex = new Codex({ ...codexCliOptions(), config: { ...codexSandboxConfig(), developer_instructions: input.prompt } as never });
+  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', webSearchMode: 'live', modelReasoningEffort: 'high', ...(input.model ? { model: await resolveCodexModel(input.model) } : {}) });
   const turn = await thread.run(prompt).catch((error: unknown) => { noteCodexTurnError(error); throw error; });
   return turn.finalResponse ?? '';
 }

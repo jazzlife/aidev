@@ -6,7 +6,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/runtime-manager.js",
     "dev": "tsx src/runtime-manager.ts",
-    "test": "npm run build && node test/ship-test.mjs"
+    "test": "npm run build && node test/ship-test.mjs && node test/agents-test.mjs"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",

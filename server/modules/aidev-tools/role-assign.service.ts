@@ -35,7 +35,7 @@ const CODEX_RULE = '\n\nAnswer directly from the text above. Do not run commands
 /** The gateway waits 15 s for this answer. */
 const TIMEOUT_MS = 13_000;
 const CLAUDE_MODEL = process.env.AIDEV_JUDGE_MODEL || 'sonnet';
-const CODEX_MODEL = process.env.AIDEV_JUDGE_CODEX_MODEL || 'gpt-5.6-terra';
+const CODEX_MODEL = process.env.AIDEV_JUDGE_CODEX_MODEL || 'terra';
 const ENGINES = new Set(['claude', 'codex', 'gemini']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 

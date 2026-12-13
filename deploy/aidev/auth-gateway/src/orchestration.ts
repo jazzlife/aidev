@@ -96,11 +96,14 @@ const FIXED_NAMES: Array<{ names: string[]; engine: Engine; model: string }> = [
   { names: ['sonnet', '소넷'], engine: 'claude', model: 'sonnet' },
   { names: ['opus', '오퍼스', '오푸스'], engine: 'claude', model: 'opus' },
   { names: ['fable', '페이블', 'best'], engine: 'claude', model: 'best' },
-  { names: ['luna', '루나', 'gpt-5.6-luna'], engine: 'codex', model: 'gpt-5.6-luna' },
-  { names: ['terra', '테라', 'gpt-5.6-terra'], engine: 'codex', model: 'gpt-5.6-terra' },
-  { names: ['sol', '솔', 'gpt-5.6-sol'], engine: 'codex', model: 'gpt-5.6-sol' },
-  { names: ['astra', '아스트라', 'gpt-6-astra'], engine: 'codex', model: 'gpt-6-astra' },
+  // Codex families: each runs the newest model of its family the runtime's CLI lists (store-aidev codexFamily)
+  { names: ['luna', '루나'], engine: 'codex', model: 'luna' },
+  { names: ['terra', '테라'], engine: 'codex', model: 'terra' },
+  { names: ['sol', '솔'], engine: 'codex', model: 'sol' },
+  { names: ['astra', '아스트라'], engine: 'codex', model: 'astra' },
 ];
+/** A concrete Codex model name (gpt-6.3-astra): one the family names do not cover when the user wants that exact model. */
+const CODEX_MODEL_NAME = /gpt-\d+(?:\.\d+)*-(?:luna|terra|sol|astra)/;
 const ENGINE_NAMES: Array<{ names: string[]; engine: Engine }> = [
   { names: ['claude', '클로드'], engine: 'claude' }, { names: ['codex', '코덱스'], engine: 'codex' }, { names: ['gemini', '제미나이', '제미니'], engine: 'gemini' },
 ];
@@ -121,6 +124,7 @@ export function nameDictionary(store: Store, userId: number): string[] {
  */
 export function namesModels(text: string, dictionary: string[]): boolean {
   const lower = text.toLowerCase();
+  if (CODEX_MODEL_NAME.test(lower)) return true;
   return dictionary.some((name) => {
     const escaped = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return /[가-힣]/.test(name) ? new RegExp(`(^|[^가-힣])${escaped}`).test(lower) : new RegExp(`(^|[^a-z0-9.-])${escaped}($|[^a-z0-9.-])`).test(lower);
@@ -138,6 +142,8 @@ export function resolveName(store: Store, userId: number, name: string, engineHi
   if (engineOnly) return { spec: { engine: engineOnly.engine, model: null } };
   const fixed = FIXED_NAMES.find((n) => n.names.includes(raw));
   if (fixed && (!hinted || hinted === fixed.engine)) return { spec: { engine: fixed.engine, model: fixed.model } };
+  // a Codex model named exactly (gpt-6.3-astra) runs that model
+  if (new RegExp(`^${CODEX_MODEL_NAME.source}$`).test(raw) && (!hinted || hinted === 'codex')) return { spec: { engine: 'codex', model: raw } };
   if (!hinted || hinted === 'gemini') {
     const models = store.catalog(userId, 'gemini').map((c) => c.model);
     let candidates = models.filter((id) => id.toLowerCase() === raw);

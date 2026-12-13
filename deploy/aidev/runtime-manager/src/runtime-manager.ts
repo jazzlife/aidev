@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import jwt from 'jsonwebtoken';
+import { agentsArgs, readAgentsLog } from './agents.js';
 import { checkShipRequest, readShipLog, validRuntimeName, type ShipRequest } from './ship.js';
 
 const token = fs.readFileSync(process.env.RUNTIME_MANAGER_TOKEN_FILE ?? '/run/secrets/runtime-token', 'utf8').trim();
@@ -258,6 +259,58 @@ async function shipList() {
   const all = (await shipContainers()).sort((a, b) => b.Created - a.Created);
   return { ships: all.map((c) => ({ id: c.Labels[shipLabel], requester: c.Labels[`${shipLabel}.requester`] ?? null, running: c.State === 'running', created: c.Created * 1000 })) };
 }
+// ---- Agent CLIs at their newest release (docs/aidev/AGENT-AUTO-UPDATE.md, 2026-12-13) ---------------------------------
+// runtime/agents-update.sh of the active release, in a short-lived `aidev-agents-<id>` container from the runtime image
+// (the CLIs are checked on the libc and node the runtimes run them on) with the release volume writable: it installs
+// each engine's newest Claude Code / Codex / agy under /srv/app/agents and switches <engine>/current once the new one
+// passes its smoke check. Runtimes read that directory through their read-only /srv/app, so no image rebuild and no
+// restart. Every AGENTS_EVERY_MS (off with 0), and on request (manage-users agents …).
+const agentsLabel = 'work.nado.aidev.agents';
+const AGENTS_EVERY_MS = Number(process.env.AIDEV_AGENTS_UPDATE_MS ?? 30 * 60_000);
+const AGENTS_KEEP = 5;
+async function agentsContainers(running = false) {
+  const filters = encodeURIComponent(JSON.stringify({ label: [agentsLabel], ...(running ? { status: ['running'] } : {}) }));
+  return await docker('GET', `/containers/json?all=1&filters=${filters}`) as Array<{ Id: string; Names: string[]; State: string; Created: number; Labels: Record<string, string> }>;
+}
+async function agentsStart(args: string[]) {
+  if ((await agentsContainers(true)).length) throw Object.assign(new Error('an agent update is already running'), { status: 409 });
+  const id = crypto.randomBytes(6).toString('hex');
+  const name = `aidev-agents-${id}`;
+  await docker('POST', `/containers/create?name=${name}`, {
+    Image: image,
+    User: '1001:1001',
+    Cmd: ['bash', '/srv/app/current/runtime/agents-update.sh', ...args],
+    Tty: true,
+    Env: ['HOME=/tmp'],
+    Labels: { [agentsLabel]: id, [`${agentsLabel}.args`]: args.join(' ') },
+    HostConfig: { SecurityOpt: ['no-new-privileges:true'], ...RUNTIME_LIMITS, Mounts: [{ Type: 'volume', Source: appVolume, Target: '/srv/app' }] },
+  });
+  await docker('POST', `/containers/${name}/start`);
+  const done = (await agentsContainers()).filter((c) => c.State !== 'running').sort((a, b) => b.Created - a.Created).slice(AGENTS_KEEP);
+  for (const c of done) await docker('DELETE', `/containers/${c.Id}?force=true`, undefined, [204, 404]).catch(() => undefined);
+  return { id, args };
+}
+/** The installed versions (state.json through this container's read-only /srv/app) and the newest update's log. */
+async function agentsStatus(id?: string) {
+  const all = (await agentsContainers()).sort((a, b) => b.Created - a.Created);
+  const pick = id ? all.find((c) => c.Labels[agentsLabel] === id) : all[0];
+  if (id && !pick) throw Object.assign(new Error('no such agent update'), { status: 404 });
+  let state: unknown = null;
+  try { state = JSON.parse(fs.readFileSync('/srv/app/agents/state.json', 'utf8')); } catch { /* never updated yet */ }
+  if (!pick) return { state, update: null };
+  const info = await lookup('containers', pick.Id);
+  const log = await dockerText(`/containers/${pick.Id}/logs?stdout=1&stderr=1&tail=200`).catch(() => '');
+  return {
+    state,
+    update: { id: pick.Labels[agentsLabel], args: pick.Labels[`${agentsLabel}.args`] ?? '', running: Boolean(info?.State?.Running), exitCode: info?.State?.Running ? null : info?.State?.ExitCode ?? null,
+      startedAt: info?.State?.StartedAt ?? null, finishedAt: info?.State?.Running ? null : info?.State?.FinishedAt ?? null, result: readAgentsLog(log), log: log.slice(-6000) },
+  };
+}
+if (AGENTS_EVERY_MS > 0) {
+  const tick = () => void agentsStart(['update']).catch((error) => { if ((error as { status?: number }).status !== 409) console.error('[runtime-manager] agents update', error instanceof Error ? error.message : error); });
+  setTimeout(tick, 60_000).unref();
+  setInterval(tick, Math.max(5 * 60_000, AGENTS_EVERY_MS)).unref();
+}
 async function readBody(req: http.IncomingMessage, limit = 8192) {
   const chunks: Buffer[] = []; let size = 0;
   for await (const chunk of req) { size += Buffer.byteLength(chunk); if (size > limit) throw Object.assign(new Error('Body too large'), { status: 413 }); chunks.push(Buffer.from(chunk)); }
@@ -294,6 +347,20 @@ const server = http.createServer(async (req, res) => {
       const status = (error as { status?: number }).status ?? (error instanceof Error && /^bad /.test(error.message) ? 400 : 503);
       console.error('[runtime-manager] ship', error instanceof Error ? error.message : error);
       return reply(status, { error: error instanceof Error ? error.message : 'Ship failed' });
+    }
+  }
+  if (req.url === '/v1/agents' || req.url?.startsWith('/v1/agents/')) {
+    try {
+      if (req.method === 'GET' && req.url === '/v1/agents') return reply(200, await agentsStatus());
+      const statusMatch = /^\/v1\/agents\/([a-f0-9]{12})$/.exec(req.url);
+      if (req.method === 'GET' && statusMatch) return reply(200, await agentsStatus(statusMatch[1]));
+      const opMatch = /^\/v1\/agents\/(update|rollback|pin)$/.exec(req.url);
+      if (req.method === 'POST' && opMatch) return reply(202, await agentsStart(agentsArgs(opMatch[1], await readBody(req))));
+      return reply(404, { error: 'Not found' });
+    } catch (error) {
+      const status = (error as { status?: number }).status ?? (error instanceof Error && /^bad /.test(error.message) ? 400 : 503);
+      console.error('[runtime-manager] agents', error instanceof Error ? error.message : error);
+      return reply(status, { error: error instanceof Error ? error.message : 'Agent update failed' });
     }
   }
   const match = /^\/v1\/runtimes\/([^/]+)\/(provision|start|delete)$/.exec(req.url ?? '');

@@ -109,7 +109,7 @@
 4. 감지가 잘못 걸려도("네온사인 디자인") 2차 해석이 지정이 아니라고 판단하면 끝 — 짧은 턴 한 번만 늘 뿐 잘못된 배정은 없다. 해석이 실패·시간 초과면 "지정 없음"으로 진행하고 전송을 막지 않는다.
 
 ### 4.2 이름 사전 (계정마다)
-- 고정 목록: Claude `haiku·sonnet·opus·best`(별칭 `fable`), Codex `gpt-5.6-luna·terra·sol`, `gpt-6-astra`(짧은 이름 `luna·terra·sol·astra`).
+- 고정 목록: Claude `haiku·sonnet·opus·best`(별칭 `fable`), Codex 계열 `luna·terra·sol·astra`(각 계열의 최신 모델로 돈다, 2026-12-13 [AGENT-AUTO-UPDATE.md](AGENT-AUTO-UPDATE.md)). Codex 모델을 정확히 쓰면(`gpt-6.3-astra`) 그 모델로 돈다.
 - 계정의 실제 목록(`user_engine_models`, Gemini): id의 마지막 조각이 짧은 이름(`gemini-4-neon` → `neon`).
 - 한글 표기(고정 목록): 페이블·오퍼스·소넷·하이쿠·솔·테라·루나·아스트라.
 - 엔진 이름: claude·클로드, codex·코덱스, gemini·제미나이(엔진만 지정한 역할에 사용).

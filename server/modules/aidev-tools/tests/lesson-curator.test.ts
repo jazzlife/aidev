@@ -24,7 +24,7 @@ test('parseLesson returns null for none / malformed output', () => {
 
 test('curatorOrder: the gateway\'s candidates as sent, else the session\'s engine first inside the account\'s engines', () => {
   // no candidates: the session's engine first, the other one as the fallback
-  assert.deepEqual(curatorOrder({ engine: 'claude', engines: ['claude', 'codex'] }), [{ engine: 'claude', model: 'haiku' }, { engine: 'codex', model: 'gpt-5.6-luna' }]);
+  assert.deepEqual(curatorOrder({ engine: 'claude', engines: ['claude', 'codex'] }), [{ engine: 'claude', model: 'haiku' }, { engine: 'codex', model: 'luna' }]);
   assert.deepEqual(curatorOrder({ engine: 'codex', engines: ['claude', 'codex'] }).map((c) => c.engine), ['codex', 'claude']);
   // a Codex-only account never gets Claude (D-05)
   assert.deepEqual(curatorOrder({ engine: 'claude', engines: ['codex'] }).map((c) => c.engine), ['codex']);

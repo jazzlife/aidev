@@ -28,3 +28,5 @@ export { isGeminiUsageLimit } from './list/gemini/gemini-runtime.provider.js';
 export { isBlockingRateLimit, isFableOnlyRefusal, normalizeUsageLimit } from './list/claude/claude-runtime.provider.js';
 export { isClaudeUsageLimit } from './services/claude-auth-store.service.js';
 export { isCodexUsageLimit } from './list/codex/codex-runtime.provider.js';
+// resolveCodexModel: used by aidev-tools' Codex turns so a family name (astra) runs the newest model the CLI lists.
+export { resolveCodexModel } from './list/codex/codex-models.provider.js';

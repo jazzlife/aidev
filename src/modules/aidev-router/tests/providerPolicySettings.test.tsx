@@ -14,7 +14,7 @@ const tierEntry = (models: string[], efforts: string[]) => ({
   catalog: models.map((model, level) => ({ model, level, efforts, scores: efforts.map((effort) => ({ effort, score: null, estimated: false })) })),
 });
 const view = (claude: Record<string, unknown> = {}) => ({
-  providers: { claude: { ...tierEntry(['haiku', 'sonnet', 'opus', 'best'], ['low', 'medium', 'high', 'xhigh', 'max']), ...claude }, codex: tierEntry(['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra'], ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']) },
+  providers: { claude: { ...tierEntry(['haiku', 'sonnet', 'opus', 'best'], ['low', 'medium', 'high', 'xhigh', 'max']), ...claude }, codex: tierEntry(['luna', 'terra', 'sol', 'astra'], ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']) },
   work_priority: [], verify_priority: [], score_index: 'coding',
   scores_source: { name: 'Artificial Analysis', url: 'https://artificialanalysis.ai', version: '4.3', synced_at: null },
 });
@@ -43,7 +43,7 @@ test('moveInOrder and stepLabel', () => {
 
 test('policyNote: a provider passed over on a usage limit and where the split landed', () => {
   const engines = { claude: { allowed: true, authenticated: true, limited_until: 2000, score: null, notes: [] }, codex: { allowed: true, authenticated: true, score: 0.5, notes: [] } };
-  const plan = { engine: 'codex' as const, engine_locked: false, model: 'gpt-5.6-sol', effort: 'medium', target: null, reason: [] };
+  const plan = { engine: 'codex' as const, engine_locked: false, model: 'sol', effort: 'medium', target: null, reason: [] };
   assert.equal(policyNote({ plan: { ...plan, step: { index: 4, total: 8, mode: 'steps', q2: false, target: null, score: null } }, engines }, 1000), 'Claude 한도 → Codex · 범위 5/8');
   assert.equal(policyNote({ plan: { ...plan, step: { index: 7, total: 8, mode: 'steps', q2: true, target: null, score: null } }, engines }, 3000), '범위 8/8 · 상한·최대', 'the limit is over');
   assert.equal(policyNote({ plan: { ...plan, step: { index: 2, total: 8, mode: 'score', q2: false, target: 48, score: 48.5 } }, engines }, 3000), '범위 3/8 · 점수 48.5');
