@@ -9,6 +9,10 @@
 - Claude Code·Codex·Antigravity(agy) CLI는 **서버가 스스로 최신 릴리스로 유지한다**. 이미지 재빌드도, 런타임 재시작도 필요 없다.
 - 플랫폼은 Codex를 **계열 이름**(luna·terra·sol·astra)으로 다룬다. 각 계열은 실행 직전에 CLI가 나열하는 그 계열의 최신 모델로 바뀐다. Claude의 `best`(→ `fable` → 최신 Fable)와 같은 방식이다.
 
+- (추가 결정) Codex 0.177은 Landlock 단독 샌드박스를 없앴다("filesystem-restricted execution requires bubblewrap"). 서버 호스트는 비특권 user namespace를 막아(apparmor_restrict_unprivileged_userns=1) bwrap이 못 뜬다. → 그런 곳에서는 **런타임 컨테이너가 격리**다(10-13 채팅 결정을 모든 Codex 턴으로 확장). smoke가 `codex/<version>/sandbox`에 `bwrap|landlock|none`을 적고, `none`이면 앱이 read-only 보조 턴까지 danger-full-access로 돌린다(`server/shared/utils.ts` codexSandboxMode). user namespace가 막히지 않은 곳에서 샌드박스가 실패하면 여전히 그 릴리스를 거부한다.
+- (추가 결정) **모든 엔진은 버전별로 고른다.** 별칭·계열은 오늘 도는 버전을 이름에 보이고(`Opus (latest: Opus 5.5)`, `Astra (latest: GPT-6.3-Astra)`), 구체 버전(`claude-opus-5-5`, `claude-opus-4-8`, `gpt-6-astra` …)은 따로 고를 수 있다. Claude는 설치된 CLI의 `supportedModels()`(프롬프트 없이, persistSession false)로 읽고, 한 번 본 버전은 `~/.cloudcli/claude-model-versions.json`에 남아 다음 릴리스 뒤에도 고를 수 있다. 모든 옵션에 `version`이 붙어 라우터 바·채팅 라벨·하한/사다리 설정·등급표·검증 카드가 구체 모델을 보인다.
+- (추가 결정) **가중치는 최신 버전의 것.** 라우팅(사다리·등급표·하한)은 별칭·계열 = 최신 버전으로 돈다. 사용자가 고른 구체 버전은 그 별칭 등급으로 친다(게이트웨이 claudeAlias·codexFamily). 런타임이 턴의 `complete`에 실제로 돈 모델을 실어 보내고(runs.model_version), 등급 정책은 한 칸을 그 칸의 **가장 새 버전** 실행만으로 판정한다(tier-policy.ts).
+
 ## 1. 왜 (실측 2026-12-13)
 - `gpt-6.3-astra`는 `minimal_client_version 0.177.0`이다. 앱에 고정된 `@openai/codex` 0.153.4의 `model/list`에는 나오지 않는다(0.153: gpt-6-astra·gpt-5.6-*; 0.177.4: gpt-6.3-astra·gpt-6.2-sol/astra·gpt-6.1-terra/sol·gpt-6-luna/sol/astra …).
 - 사다리는 `gpt-5.6-luna/terra/sol`, `gpt-6-astra`로 코드에 박혀 있었다. 그래서 D0~D3는 legacy 5.6 세대로 돌았다.
@@ -52,8 +56,9 @@
 - [~] AU-03 런타임이 볼륨의 CLI를 쓴다(PATH, codexCliPath; 단위 테스트, 로컬에서 SDK 옵션 확인)
 - [~] AU-04 Codex 실시간 목록과 계열 해석(로컬 CLI 0.177.4: astra→gpt-6.3-astra, sol→gpt-6.2-sol, terra→gpt-6.1-terra, luna→gpt-6-luna)
 - [~] AU-05 게이트웨이 계열 사다리 + 마이그레이션 + 오케스트레이션(codex-family-test)
-- [ ] AU-06 서버: ship 후 `manage-users agents update` → codex 0.177.4·claude 2.1.346·agy 1.5.30, Linux smoke(샌드박스) 통과
-- [ ] AU-07 서버: Codex Astra 채팅 1턴이 gpt-6.3-astra로 돈다(SDK 0.153 + CLI 0.177), Claude·Gemini도 각 1턴, verify-b
+- [x] AU-06 서버(12-13): claude 2.1.346·agy 1.5.30 전환, codex 0.177.4는 첫 시도에 샌드박스 smoke로 거부 → sandbox=none 결정 후 전환(app-server 12 models)
+- [x] AU-07 서버(12-13, jazzlife 런타임, 릴리스 cda4b8b6): astra→gpt-6.3-astra 실제 턴(셸 명령 포함) 성공, MCP 도구 호출 성공(0.177 probe), Claude claude-sonnet-5-5 고정 턴 성공(CLI 2.1.346), Gemini 메뉴 8개 버전명, verify-b는 기존부터 실패하던 fused routing accuracy 1건만 FAIL
+- [ ] AU-08 서버: 다음 라우팅 실행부터 runs.model_version이 채워지는지 확인
 
 ## 5. 범위 밖
 - 원격 PC 러너에 설치된 CLI(사용자 PC의 것)
