@@ -163,3 +163,33 @@ test('Codex drops the Landlock deprecation notice instead of showing it as the t
 
   assert.deepEqual(forwarded.filter((event) => event.itemType === 'error').map((event) => event.message.content), ['real problem']);
 });
+
+test('a finished Codex turn ends once, with its exit code and the model it ran — not as a bare mid-stream complete', async (t) => {
+  const thread = {
+    id: 'native-thread',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'native-thread' };
+        yield { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } };
+      })() };
+    },
+  } as unknown as Thread;
+
+  t.mock.method(Codex.prototype, 'startThread', () => thread);
+  const messages: any[] = [];
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    // what the Codex normalizer makes of `turn.completed`
+    normalizeMessage: (event: any) => event.type === 'turn_complete' ? [{ kind: 'complete', provider: 'codex' } as any] : [],
+    isProviderInstalled: async () => true,
+  };
+
+  await codexRuntime.run('hey', { cwd: process.cwd() }, { isWebSocketWriter: true, send: (message) => messages.push(message) }, context);
+
+  const completes = messages.filter((message) => message.kind === 'complete');
+  assert.equal(completes.length, 1);
+  assert.equal(completes[0].exitCode, 0);
+  assert.equal(completes[0].modelVersion, 'test-model');
+});

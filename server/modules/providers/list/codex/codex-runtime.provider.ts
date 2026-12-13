@@ -498,6 +498,10 @@ async function queryCodex(
       // Normalize the transformed event into NormalizedMessage(s) via adapter
       const normalizedMsgs = context.normalizeMessage(transformed, capturedSessionId || sessionId || null);
       for (const msg of normalizedMsgs) {
+        // `turn.completed` normalizes to a bare `complete` (no exit code, no model): forwarded, it ended the run first
+        // and the run was reported as exit 1 — every Codex chat run counted as failed (2026-12-13). The terminal
+        // `complete` below is the run's one end.
+        if (msg.kind === 'complete') continue;
         sendMessage(ws, msg);
       }
 
