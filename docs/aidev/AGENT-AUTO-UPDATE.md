@@ -60,7 +60,7 @@
 - [~] AU-05 게이트웨이 계열 사다리 + 마이그레이션 + 오케스트레이션(codex-family-test)
 - [x] AU-06 서버(12-13): claude 2.1.346·agy 1.5.30 전환, codex 0.177.4는 첫 시도에 샌드박스 smoke로 거부 → sandbox=none 결정 후 전환(app-server 12 models)
 - [x] AU-07 서버(12-13, jazzlife 런타임, 릴리스 cda4b8b6): astra→gpt-6.3-astra 실제 턴(셸 명령 포함) 성공, MCP 도구 호출 성공(0.177 probe), Claude claude-sonnet-5-5 고정 턴 성공(CLI 2.1.346), Gemini 메뉴 8개 버전명, verify-b는 기존부터 실패하던 fused routing accuracy 1건만 FAIL
-- [ ] AU-08 서버: 다음 라우팅 실행부터 runs.model_version이 채워지는지 확인
+- [x] AU-08 서버: runs.model_version이 채워짐 — 12-14 run 4640 opus → claude-opus-5-5. 확인 중 발견: Codex 채팅 턴은 매번 exit 1(실패)로 기록되고 있었음(turn.completed가 먼저 빈 complete로 나감) → bee00fcb에서 수정
 
 ## 5. 범위 밖
 - 원격 PC 러너에 설치된 CLI(사용자 PC의 것)
