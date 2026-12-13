@@ -56,7 +56,8 @@ type ActiveConductor = (aidevRunId: number) => { appSessionId: string; conductor
 /** The access a sub-task gets: read only; edits as the conductor's mode auto-accepts them; or everything (bypass). */
 type Access = 'read' | 'accept' | 'bypass';
 type EngineLimit = { kind: 'account'; type: string; resetsAt: number | null } | { kind: 'model'; model: string; resetsAt: number | null };
-type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null };
+/** `modelVersion`: the concrete model the sub-task ran (gpt-6.3-astra), reported with its end for per-version tier learning. */
+type EngineOutcome = { text: string; limit: EngineLimit | null; error: string | null; modelVersion?: string | null };
 type EngineTurn = {
   cwd: string; model: string | null; effort: string | null; instructions: string; prompt: string; access: Access; permissionMode: string | null; strictModel: boolean; signal: AbortSignal;
   /** The saved conversation to continue (the engine's own id), or null for a new one. */
@@ -162,6 +163,8 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
   // Lazy: the providers module imports this module's barrel (see lesson-curator.service.ts).
   const { providerUsageLimitsService, isBlockingRateLimit, normalizeUsageLimit, isFableOnlyRefusal, isClaudeUsageLimit } = await import('@/modules/providers/index.js');
   let model = claudeCliModel(turn.model);
+  // the concrete model the CLI ran (its init message), reported with the sub-run's end
+  let ranModel: string | null = null;
   const fable = () => /^fable/i.test(model ?? '');
   // Fable's own share known to be spent: a named Fable pauses at once, any other turn runs on Opus (as the chat does)
   if (fable() && fableSpentUntil > Date.now()) {
@@ -204,7 +207,8 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     });
     for await (const message of stream) {
       turn.onProgress();
-      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string; is_error?: boolean; subtype?: string };
+      const record = message as { type?: string; session_id?: string; rate_limit_info?: Record<string, unknown>; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string; is_error?: boolean; subtype?: string; model?: string };
+      if (record.type === 'system' && record.subtype === 'init' && typeof record.model === 'string') ranModel = record.model;
       // a resumed conversation that continues under a new id is that child from now on
       if (record.type === 'system' && typeof record.session_id === 'string' && record.session_id !== conversationId) {
         conversationId = record.session_id;
@@ -248,7 +252,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     return { text, limit: { kind: 'account', type: blocking.type, resetsAt: blocking.resetsAt }, error: null };
   }
   if (!error) providerUsageLimitsService.recordClear('claude');
-  return { text, limit: null, error };
+  return { text, limit: null, error, modelVersion: ranModel };
 }
 
 async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
@@ -258,7 +262,8 @@ async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
   // all; there the user's own container is the isolation, as for the chat's own Codex turns (2026-10-13)
   const sandboxMode = turn.access === 'read' ? codexSandboxMode('read-only') : turn.access === 'bypass' || codexCheckSandboxMode() !== 'workspace-write' ? 'danger-full-access' : 'workspace-write';
   // an ordinary thread (indexed like any rollout, filed under the chat as its child session)
-  const threadOptions = { workingDirectory: turn.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(turn.model ? { model: await resolveCodexModel(turn.model) } : {}), ...(turn.effort ? { modelReasoningEffort: turn.effort as 'high' } : {}) } as const;
+  const cliModel = turn.model ? await resolveCodexModel(turn.model) : null;
+  const threadOptions = { workingDirectory: turn.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(cliModel ? { model: cliModel } : {}), ...(turn.effort ? { modelReasoningEffort: turn.effort as 'high' } : {}) } as const;
   const thread = turn.resumeId ? codex.resumeThread(turn.resumeId, threadOptions) : codex.startThread(threadOptions);
   let conversationId = turn.resumeId;
   let text = '';
@@ -278,7 +283,7 @@ async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
       }
     }
     providerUsageLimitsService.recordClear('codex');
-    return { text, limit: null, error: null };
+    return { text, limit: null, error: null, modelVersion: cliModel };
   } catch (caught) {
     noteCodexTurnError(caught);
     const message = errorText(caught);
@@ -286,17 +291,17 @@ async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
       providerUsageLimitsService.recordBlock('codex', { type: 'unknown', resetsAt: null });
       return { text, limit: { kind: 'account', type: 'unknown', resetsAt: null }, error: null };
     }
-    return { text, limit: null, error: message };
+    return { text, limit: null, error: message, modelVersion: cliModel };
   }
 }
 
 async function runGemini(turn: EngineTurn): Promise<EngineOutcome> {
-  const { askGeminiSideTurn, isGeminiUsageLimit } = await import('@/modules/providers/index.js');
+  const { askGeminiSideTurn, isGeminiUsageLimit, resolveGeminiModel } = await import('@/modules/providers/index.js');
   try {
     const text = await askGeminiSideTurn({ label: 'delegate', instructions: turn.instructions, prompt: turn.prompt, cwd: turn.cwd, model: turn.model, effort: turn.effort,
       access: turn.access === 'read' ? 'read' : turn.access === 'bypass' ? 'check' : 'edit', timeoutMs: TURN_LIMIT_MS, signal: turn.signal,
       conversation: { resumeId: turn.resumeId, onCreated: (id) => { if (id !== turn.resumeId) turn.onConversation(id); } }, onProgress: turn.onProgress, env: turn.env });
-    return { text, limit: null, error: null };
+    return { text, limit: null, error: null, modelVersion: await resolveGeminiModel(turn.model) };
   } catch (caught) {
     const message = errorText(caught);
     // the side turn already recorded the block for the drawers and the next turn
@@ -395,6 +400,7 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
     void callGateway('PATCH', `/runs/${runId}/outcome`, {
       exit_code: stopped ? 130 : outcome.limit?.kind === 'model' ? 0 : outcome.error || accountLimit ? 1 : 0, verify: false,
       ...(accountLimit ? { usage_limit: { type: accountLimit.type, resets_at: accountLimit.resetsAt } } : {}),
+      ...(outcome.modelVersion ? { model_version: outcome.modelVersion } : {}),
     }).catch((error: unknown) => console.warn(`[aidev-tools] delegate run ${runId} end report failed: ${errorText(error)}`));
   }
   if (stopped) {
