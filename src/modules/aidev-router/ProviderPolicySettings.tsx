@@ -1,11 +1,10 @@
 import type { Engine, ProviderPolicyEntry, ScoreIndex } from '@/modules/aidev-router/api';
 import { EFFORT_LABEL } from '@/modules/aidev-router/hooks/useEffortCap';
-import { MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
+import { useModelLabel } from '@/modules/aidev-router/hooks/useModelFloor';
 import { moveInOrder, SCORE_INDEX_LABEL, stepLabel, useProviderPolicy } from '@/modules/aidev-router/hooks/useProviderPolicy';
 import { ENGINE_LABELS } from '@/shared/constants';
 import { isAidevEngine } from '@/shared/utils';
 
-const modelName = (model: string) => MODEL_LABEL[model] ?? model;
 const selectClass = 'h-8 rounded border border-border bg-background px-2 text-xs';
 const smallButton = 'rounded border border-border px-2 py-0.5 text-xs hover:bg-accent disabled:opacity-40';
 
@@ -39,6 +38,7 @@ function ProviderCard({ engine, entry, disabled, onChange }: { engine: Engine; e
   // A provider with a tier table (Claude, Codex) runs the table until the user sets a range. One without (Gemini)
   // always runs the split — over the model it starts on until the user sets a ladder of its own models.
   const hasTable = entry.tier_table !== false;
+  const modelName = useModelLabel();
   const split = hasTable ? entry.mode === 'split' : Boolean(entry.own_ladder);
   const ladder = entry.ladder ?? (hasTable ? entry.catalog.map((m) => m.model) : []);
   const excluded = entry.catalog.map((m) => m.model).filter((model) => !ladder.includes(model));

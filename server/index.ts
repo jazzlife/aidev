@@ -71,7 +71,7 @@ onNotificationEvent(({ event, sessionName }: { event: { code?: string; sessionId
 // A routed run's end reaches the gateway when the turn ends, whether or not an app has the chat open: its outcome and
 // independent verification no longer wait for the chat to be opened (a `superseded` end is not settled, as in the apps).
 chatRunRegistry.onRunSettled((sessionId, end) => {
-  if (end.aidevRunId) void aidevToolsService.reportRunEnd(end.aidevRunId, { sessionId, exitCode: end.exitCode, aborted: end.aborted, usageLimit: end.usageLimit });
+  if (end.aidevRunId) void aidevToolsService.reportRunEnd(end.aidevRunId, { sessionId, exitCode: end.exitCode, aborted: end.aborted, usageLimit: end.usageLimit, modelVersion: end.modelVersion });
   recordChatStop(sessionId, end);
   // An orchestration chat's turn (docs/aidev/ORCHESTRATION-PLAN.md §6.5, §7.3): its sub-tasks stop with it, and a usage
   // limit (or the named Fable's own share) pauses the chat until it lifts. Every other turn has no conductor.

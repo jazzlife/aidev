@@ -6,7 +6,7 @@ import { Codex } from '@openai/codex-sdk';
 import { callGateway } from '@/modules/aidev-tools/aidev-tools.service.js';
 import { delegatePauseService } from '@/modules/aidev-tools/delegate-pause.service.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, codexCheckSandboxMode, codexCliOptions, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliModel, codexCheckSandboxMode, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import { isModelScopedUsageLimit } from '@/shared/utils.js';
 import type { ConductorTurn } from '@/shared/types.js';
 
@@ -256,7 +256,7 @@ async function runCodex(turn: EngineTurn): Promise<EngineOutcome> {
   const codex = new Codex({ ...codexCliOptions(), config: { ...codexSandboxConfig(), developer_instructions: turn.instructions } as never, env: { ...process.env, ...turn.env } as Record<string, string> });
   // where Landlock stands in for bubblewrap (the server's runtime containers) workspace-write cannot run a command at
   // all; there the user's own container is the isolation, as for the chat's own Codex turns (2026-10-13)
-  const sandboxMode = turn.access === 'read' ? 'read-only' : turn.access === 'bypass' || codexCheckSandboxMode() === 'read-only' ? 'danger-full-access' : 'workspace-write';
+  const sandboxMode = turn.access === 'read' ? codexSandboxMode('read-only') : turn.access === 'bypass' || codexCheckSandboxMode() !== 'workspace-write' ? 'danger-full-access' : 'workspace-write';
   // an ordinary thread (indexed like any rollout, filed under the chat as its child session)
   const threadOptions = { workingDirectory: turn.cwd, skipGitRepoCheck: true, sandboxMode, approvalPolicy: 'never', ...(turn.model ? { model: await resolveCodexModel(turn.model) } : {}), ...(turn.effort ? { modelReasoningEffort: turn.effort as 'high' } : {}) } as const;
   const thread = turn.resumeId ? codex.resumeThread(turn.resumeId, threadOptions) : codex.startThread(threadOptions);

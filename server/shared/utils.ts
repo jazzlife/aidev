@@ -69,17 +69,42 @@ export function codexSandboxConfig(): Record<string, unknown> {
       || read('/proc/sys/user/max_user_namespaces') === '0'
     );
   }
-  return codexUserNamespacesBlocked ? { features: { use_legacy_landlock: true } } : {};
+  return codexUserNamespacesBlocked && !codexCliSandboxless() ? { features: { use_legacy_landlock: true } } : {};
+}
+
+/**
+ * True where the current Codex CLI cannot start its sandbox on this host. Codex 0.177 dropped the Landlock-only
+ * mode codexSandboxConfig relies on ("filesystem-restricted execution requires bubblewrap") and bubblewrap cannot
+ * start in the server's runtime containers, so every read-only or workspace-write command fails there. The smoke
+ * check that switched codex/current found that and wrote `none` to codex/<version>/sandbox
+ * (deploy/aidev/runtime/agents-update.sh). There the runtime container is the isolation (user decisions 2026-10-13
+ * for chats, 2026-12-13 for every Codex turn): see codexSandboxMode. Read on every call, so a switch applies at once.
+ */
+function codexCliSandboxless(): boolean {
+  const cli = codexCliPath();
+  if (!cli) return false;
+  try { return fs.readFileSync(path.join(path.dirname(cli), 'sandbox'), 'utf8').trim() === 'none'; } catch { return false; }
+}
+
+/**
+ * The sandbox a Codex turn that asks for `mode` runs on this host: `mode` itself, or danger-full-access where the
+ * current CLI cannot start a sandbox here (codexCliSandboxless). Used by every read-only side turn (designer, judge,
+ * curator, knowledge check, delegate_task's read access, the app-server judge).
+ */
+export function codexSandboxMode<M extends 'read-only' | 'workspace-write' | 'danger-full-access'>(mode: M): M | 'danger-full-access' {
+  return codexCliSandboxless() ? 'danger-full-access' : mode;
 }
 
 /**
  * The sandbox a Codex side turn that runs checks may use on this host. Codex 0.153's Landlock fallback (see
  * codexSandboxConfig) panics on `workspace-write` — "permission profiles requiring direct runtime enforcement are
  * incompatible with --use-legacy-landlock", exit 101 — so where Landlock stands in, such a turn runs `read-only`
- * (it can still read files and run commands that do not write). Used by the run verifier, and by the Codex runtime
- * provider to tell such a host (its workspace-write chats run without Codex's sandbox there).
+ * (it can still read files and run commands that do not write); danger-full-access where the CLI cannot start a sandbox
+ * at all (codexCliSandboxless). Used by the run verifier, and by the Codex runtime provider and delegate_task to tell
+ * such a host (anything but workspace-write: their workspace-write turns run without Codex's sandbox there).
  */
-export function codexCheckSandboxMode(): 'workspace-write' | 'read-only' {
+export function codexCheckSandboxMode(): 'workspace-write' | 'read-only' | 'danger-full-access' {
+  if (codexCliSandboxless()) return 'danger-full-access';
   return Object.keys(codexSandboxConfig()).length ? 'read-only' : 'workspace-write';
 }
 
@@ -519,6 +544,8 @@ export function createCompleteMessage(opts: {
   usageLimit?: ProviderUsageLimit | null;
   /** an orchestration turn paused on one model's own share (ORCHESTRATION-PLAN §7.4) */
   modelLimit?: ProviderModelLimit | null;
+  /** the concrete model the turn ran, when the provider knows it */
+  modelVersion?: string | null;
 }): NormalizedMessage {
   const exitCode = typeof opts.exitCode === 'number' ? opts.exitCode : 1;
   const aborted = Boolean(opts.aborted);
@@ -534,6 +561,7 @@ export function createCompleteMessage(opts: {
     ...(aborted && opts.superseded ? { superseded: true } : {}),
     ...(opts.usageLimit ? { usageLimit: opts.usageLimit } : {}),
     ...(opts.modelLimit ? { modelLimit: opts.modelLimit } : {}),
+    ...(opts.modelVersion ? { modelVersion: opts.modelVersion } : {}),
   });
 }
 

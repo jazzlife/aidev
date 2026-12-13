@@ -1,13 +1,19 @@
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { type ModelInfo, query } from '@anthropic-ai/claude-agent-sdk';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   ProviderCurrentActiveModel,
   ProviderModelOption,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
-import { buildDefaultProviderCurrentActiveModel, stripAnsiSequences } from '@/shared/utils.js';
+import { buildDefaultProviderCurrentActiveModel, claudeCliModel, stripAnsiSequences } from '@/shared/utils.js';
 
 /**
  * Ultracode is not one of the SDK's reasoning-effort levels. Selecting it runs the turn at
@@ -279,20 +285,139 @@ const readClaudeSessionModelFromJsonl = async (
   return null;
 };
 
+/** The CLI's entry for a model; `resolvedModel` (the concrete id an alias runs) is sent but not in the SDK's type. */
+type ClaudeListedModel = ModelInfo & { resolvedModel?: string };
+/** A concrete Claude version the installed CLI has resolved an alias to, kept so it stays selectable after the next one. */
+export type ClaudeVersion = { model: string; displayName: string };
+
+/** The aliases whose concrete versions the menu offers, strongest first. */
+const VERSIONED_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'] as const;
+const aliasOf = (model: string) => VERSIONED_ALIASES.find((alias) => model.startsWith(`claude-${alias}-`)) ?? null;
+/** Newest first: claude-opus-5-5 before claude-opus-5 before claude-opus-4-8. */
+const byVersionDesc = (a: ClaudeVersion, b: ClaudeVersion) => {
+  const parts = (m: string) => (m.match(/\d+/g) ?? []).map(Number);
+  const [x, y] = [parts(a.model), parts(b.model)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? -1) !== (y[i] ?? -1)) return (y[i] ?? -1) - (x[i] ?? -1);
+  return 0;
+};
+
+/** The concrete versions the CLI lists now (each alias's `resolvedModel`). Exported for the test. */
+export function listedClaudeVersions(listed: ClaudeListedModel[]): ClaudeVersion[] {
+  return listed.filter((m) => m.value !== 'default' && m.resolvedModel && aliasOf(m.resolvedModel))
+    .map((m) => ({ model: m.resolvedModel!, displayName: m.displayName }));
+}
+
+/**
+ * The menu as the installed CLI names it (2026-12-13: every engine is chosen by version, and an alias follows the CLI):
+ * the aliases first, each naming the version it runs today — `Opus (latest: Opus 5.5)`, `Best available (Fable 5.2)`,
+ * `Default (Opus 5.5)` — then each concrete version, today's and those seen before (`Opus 5.5` = claude-opus-5-5,
+ * which stays on 5.5 when a newer Opus comes out), with its alias's efforts. Each option carries its version name as
+ * `version`. An alias the CLI does not list keeps its plain label. Exported for the test.
+ */
+export function withClaudeVersions(listed: ClaudeListedModel[], seen: ClaudeVersion[] = []): ProviderModelsDefinition {
+  const name = new Map(listed.filter((m) => m.value !== 'default').map((m) => [m.value, m.displayName]));
+  const defaultModel = listed.find((m) => m.value === 'default');
+  const defaultName = defaultModel && (listed.find((m) => m.value !== 'default' && m.resolvedModel && m.resolvedModel === defaultModel.resolvedModel)?.displayName
+    ?? defaultModel.description.split(' · ')[0]);
+  const aliases = CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option): ProviderModelOption => {
+    const oneM = option.value.endsWith('[1m]');
+    const base = option.value.replace(/\[1m\]$/, '');
+    if (base === 'default') return defaultName ? { ...option, label: `Default (${defaultName})`, version: defaultName } : option;
+    if (base === 'opusplan') {
+      const [plan, run] = [name.get('opus'), name.get('sonnet')];
+      return plan && run ? { ...option, label: `Opus Plan (${plan} → ${run})`, version: `${plan} → ${run}` } : option;
+    }
+    const version = name.get(claudeCliModel(base));
+    if (!version) return option;
+    const family = option.label.replace(/ \(1M context\)$/, '');
+    return { ...option, label: base === 'best' ? `Best available (${version})` : `${family} (${oneM ? '1M context, ' : ''}latest: ${version})`, version };
+  });
+  const versions = new Map<string, ClaudeVersion>();
+  for (const v of [...listedClaudeVersions(listed), ...seen]) if (!versions.has(v.model)) versions.set(v.model, v);
+  const concrete = VERSIONED_ALIASES.flatMap((alias) => [...versions.values()].filter((v) => aliasOf(v.model) === alias).sort(byVersionDesc)
+    .map((v): ProviderModelOption => {
+      const effort = CLAUDE_PREDEFINED_MODELS.OPTIONS.find((option) => option.value === alias)?.effort;
+      return { value: v.model, label: v.displayName, version: v.displayName, description: `${v.displayName} only — stays on this version when a newer one comes out.`, ...(effort ? { effort } : {}) };
+    }));
+  return { ...CLAUDE_PREDEFINED_MODELS, OPTIONS: [...aliases, ...concrete] };
+}
+
+const MODELS_CACHE_MS = 10 * 60_000;
+/** A failed read is retried sooner: the CLI may be mid-update or signed out a moment. */
+const FAILED_MODELS_CACHE_MS = 60_000;
+const LIST_TIMEOUT_MS = 30_000;
+/** Where the versions the CLI has named are kept (the runtime's persistent home). */
+const SEEN_VERSIONS_FILE = path.join(os.homedir(), '.cloudcli', 'claude-model-versions.json');
+
+/**
+ * The installed CLI's model list. `supportedModels()` is answered at the CLI's start-up, before any prompt: the
+ * prompt stream never yields, so no request is sent, and `persistSession: false` keeps it out of the session list
+ * (the reason this stayed disabled before — every read left an empty session in the workspace).
+ */
+async function listClaudeModels(executable: string | undefined): Promise<ClaudeListedModel[]> {
+  // a prompt stream that never yields a message: the CLI starts and answers control requests, and no turn is sent
+  const idle: AsyncIterable<never> = { [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => undefined) }) };
+  const instance = query({ prompt: idle, options: { persistSession: false, cwd: os.tmpdir(), ...(executable ? { pathToClaudeCodeExecutable: executable } : {}) } });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      instance.supportedModels() as Promise<ClaudeListedModel[]>,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Claude model list timed out')), LIST_TIMEOUT_MS); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    instance.close();
+  }
+}
+
 export class ClaudeProviderModels implements IProviderModels {
+  private cache: { key: string; at: number; ttl: number; models: ProviderModelsDefinition } | null = null;
+  private pending: Promise<ProviderModelsDefinition> | null = null;
+
+  /** `list` reads the CLI's models and `seenFile` keeps the versions it named; the test passes stand-ins. */
+  constructor(
+    private readonly list: (executable: string | undefined) => Promise<ClaudeListedModel[]> = listClaudeModels,
+    private readonly seenFile: string = SEEN_VERSIONS_FILE,
+  ) {}
+
+  /** The versions named before (a newer CLI no longer lists them, but they still run). */
+  private readSeen(): ClaudeVersion[] {
+    try {
+      const saved = JSON.parse(readFileSync(this.seenFile, 'utf8')) as unknown;
+      return Array.isArray(saved) ? saved.filter((v): v is ClaudeVersion => typeof v?.model === 'string' && typeof v?.displayName === 'string' && Boolean(aliasOf(v.model))) : [];
+    } catch { return []; }
+  }
+
+  private remember(listed: ClaudeListedModel[]): ClaudeVersion[] {
+    const seen = this.readSeen();
+    const fresh = listedClaudeVersions(listed).filter((v) => !seen.some((s) => s.model === v.model));
+    if (fresh.length) {
+      try { mkdirSync(path.dirname(this.seenFile), { recursive: true }); writeFileSync(this.seenFile, JSON.stringify([...seen, ...fresh], null, 2)); } catch { /* the menu still lists today's */ }
+    }
+    return [...seen, ...fresh];
+  }
+
+  /**
+   * The menu named by the installed CLI, cached per CLI install: an update (the runtime's PATH starts with
+   * /srv/app/agents/bin, docs/aidev/AGENT-AUTO-UPDATE.md) reads it again at once. The plain menu while it cannot be read.
+   */
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    // claude creates a new jsonl file as a separate session for this request.
-    // As a result, it lists the workspace where this is invoked when it shouldn't.
-    //
-    // Disabled for now:
-    // const queryInstance = query({
-    //   prompt: 'Get supported models',
-    //   options: buildClaudeQueryOptions(),
-    // });
-    // const supportedModels = await queryInstance.supportedModels();
-    // queryInstance.close();
-    // return buildClaudeModelsDefinition(supportedModels);
-    return CLAUDE_PREDEFINED_MODELS;
+    const executable = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
+    let key = executable ?? 'bundled';
+    try { key = executable ? realpathSync(executable) : key; } catch { /* keep the path */ }
+    if (this.cache && this.cache.key === key && Date.now() - this.cache.at < this.cache.ttl) return this.cache.models;
+    this.pending ??= this.list(executable)
+      .then((listed) => {
+        const models = listed.length ? withClaudeVersions(listed, this.remember(listed)) : null;
+        this.cache = { key, at: Date.now(), ttl: models ? MODELS_CACHE_MS : FAILED_MODELS_CACHE_MS, models: models ?? CLAUDE_PREDEFINED_MODELS };
+        return this.cache.models;
+      })
+      .catch(() => {
+        this.cache = { key, at: Date.now(), ttl: FAILED_MODELS_CACHE_MS, models: this.cache?.models ?? CLAUDE_PREDEFINED_MODELS };
+        return this.cache.models;
+      })
+      .finally(() => { this.pending = null; });
+    return this.pending;
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {

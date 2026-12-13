@@ -82,6 +82,12 @@ export type ProviderModelOption = {
   value: string;
   label: string;
   description?: string;
+  /**
+   * The concrete model this option runs today, by its versioned name (`Opus 5.5`, `GPT-6.3-Astra`,
+   * `Gemini 4 Hydrogen`) — what an alias or family resolves to with the CLI installed now. The apps show it wherever a
+   * model is named (router labels, floor and ladder settings). Absent where the CLI has not said.
+   */
+  version?: string;
   /** Stable SQLite row id used only by model-management actions. */
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
@@ -436,6 +442,8 @@ export type NormalizedMessage = {
   usageLimit?: ProviderUsageLimit;
   /** Set on the `complete` of an orchestration turn paused on one model's own share (ORCHESTRATION-PLAN §7.4). */
   modelLimit?: ProviderModelLimit;
+  /** Set on a `complete`: the concrete model the turn ran (`gpt-6.3-astra`, `claude-opus-5-5`), reported with the run's end. */
+  modelVersion?: string;
   text?: string;
   tokens?: number;
   canInterrupt?: boolean;

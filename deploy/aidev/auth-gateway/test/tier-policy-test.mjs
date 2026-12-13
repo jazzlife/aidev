@@ -44,6 +44,19 @@ pass();
 assert.equal(store.tierPolicyRow(db.domain, 2, 'claude').level, null);
 console.log('PASS downgrade needs 👍 on at least half of the runs');
 
+// 0b) a tier names a family or alias, which moves to each new version: only the newest version's runs count
+{
+  const tier = TIER_TABLE[3].codex;
+  const versioned = (version, outcomes) => { for (const outcome of outcomes) { clock += 1000; const id = store.addRun({ userId: uid, agentId: react.id, engine: 'codex', model: tier.model, effort: tier.effort, depth: 3 }); store.db.prepare('UPDATE runs SET started_at=?, finished_at=?, outcome=?, model_version=? WHERE id=?').run(clock, clock + 1000, outcome, version, id); } };
+  versioned('gpt-6-sol', F(6));          // the old version failed: it no longer counts
+  versioned('gpt-6.2-sol', S(3));
+  pass();
+  const cell = store.tierPolicyRow(react.domain, 3, 'codex');
+  assert.equal(cell.level, null, 'the newest version has not failed');
+  assert.deepEqual([cell.success_n, cell.fail_n], [3, 0]);
+  console.log('PASS a cell is judged on its newest model version only');
+}
+
 // 1) frontend D1 claude fails often → up to D2
 runs(react, 'claude', 1, 1, [...S(2), ...F(4)]);
 // 2) database D2 codex is reliable → down to D1

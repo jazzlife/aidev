@@ -1,6 +1,7 @@
 import { CheckCircle2, Loader2, ShieldAlert, ShieldQuestion, X } from 'lucide-react';
 
 import type { RunVerification } from '@/modules/aidev-router/api';
+import { useModelVersion } from '@/modules/aidev-router/hooks/useModelFloor';
 
 type VerificationCardProps = {
   status: 'pending' | 'done';
@@ -23,6 +24,7 @@ const VERDICT = {
  * findings into the retry.
  */
 export function VerificationCard({ status, result, onDismiss, compact }: VerificationCardProps) {
+  const modelVersion = useModelVersion();
   const pad = compact ? 'mx-3 mb-2 rounded-xl border border-border p-3' : 'border-t border-border px-4 py-2.5';
   if (status === 'pending' || !result) {
     return (
@@ -40,7 +42,7 @@ export function VerificationCard({ status, result, onDismiss, compact }: Verific
       <div className="flex items-start gap-2">
         <Icon size={14} className="mt-0.5 shrink-0" />
         <div className="min-w-0 flex-1">
-          <div className="font-medium">{title}{result.model ? <span className="ml-1 font-normal opacity-70">· {result.engine} {result.model}</span> : null}</div>
+          <div className="font-medium">{title}{result.model ? <span className="ml-1 font-normal opacity-70">· {result.engine} {modelVersion(result.model)}</span> : null}</div>
           {result.summary ? <div className="mt-0.5 opacity-90">{result.summary}</div> : null}
           {result.issues.length ? <ul className="mt-1 list-disc space-y-0.5 pl-4">{result.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul> : null}
           {result.verdict !== 'fail' && wrong.length ? <div className="mt-1 opacity-80">확인 못 한 주장 {wrong.length}건: {wrong.map((check) => check.claim).join(' · ')}</div> : null}

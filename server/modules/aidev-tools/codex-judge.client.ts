@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createRequire } from 'node:module';
 import readline from 'node:readline';
 
-import { codexCliPath } from '@/shared/index.js';
+import { codexCliPath, codexSandboxMode } from '@/shared/index.js';
 
 /**
  * The Codex judge on one long-lived `codex app-server` (2026-10-13): the SDK path (`codex exec` per verdict) boots the
@@ -80,7 +80,7 @@ export async function askCodexJudge(input: { instructions: string; prompt: strin
   const s = await current();
   if (s.idle) clearTimeout(s.idle);
   try {
-    const started = await s.call('thread/start', { model, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only', developerInstructions: input.instructions, ephemeral: true, config: input.config, threadSource: 'subagent' }) as { thread?: { id?: string } };
+    const started = await s.call('thread/start', { model, cwd: input.cwd, approvalPolicy: 'never', sandbox: codexSandboxMode('read-only'), developerInstructions: input.instructions, ephemeral: true, config: input.config, threadSource: 'subagent' }) as { thread?: { id?: string } };
     const threadId = started.thread?.id;
     if (!threadId) throw new Error('codex app-server started no thread');
     let text = '';

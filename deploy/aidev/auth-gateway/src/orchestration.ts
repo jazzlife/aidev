@@ -104,6 +104,8 @@ const FIXED_NAMES: Array<{ names: string[]; engine: Engine; model: string }> = [
 ];
 /** A concrete Codex model name (gpt-6.3-astra): one the family names do not cover when the user wants that exact model. */
 const CODEX_MODEL_NAME = /gpt-\d+(?:\.\d+)*-(?:luna|terra|sol|astra)/;
+/** A concrete Claude model name (claude-opus-5-5): that exact version, not the alias that moves to the next one (2026-12-13). */
+const CLAUDE_MODEL_NAME = /claude-(?:haiku|sonnet|opus|fable)-\d+(?:-\d+)*/;
 const ENGINE_NAMES: Array<{ names: string[]; engine: Engine }> = [
   { names: ['claude', '클로드'], engine: 'claude' }, { names: ['codex', '코덱스'], engine: 'codex' }, { names: ['gemini', '제미나이', '제미니'], engine: 'gemini' },
 ];
@@ -124,7 +126,7 @@ export function nameDictionary(store: Store, userId: number): string[] {
  */
 export function namesModels(text: string, dictionary: string[]): boolean {
   const lower = text.toLowerCase();
-  if (CODEX_MODEL_NAME.test(lower)) return true;
+  if (CODEX_MODEL_NAME.test(lower) || CLAUDE_MODEL_NAME.test(lower)) return true;
   return dictionary.some((name) => {
     const escaped = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return /[가-힣]/.test(name) ? new RegExp(`(^|[^가-힣])${escaped}`).test(lower) : new RegExp(`(^|[^a-z0-9.-])${escaped}($|[^a-z0-9.-])`).test(lower);
@@ -142,8 +144,9 @@ export function resolveName(store: Store, userId: number, name: string, engineHi
   if (engineOnly) return { spec: { engine: engineOnly.engine, model: null } };
   const fixed = FIXED_NAMES.find((n) => n.names.includes(raw));
   if (fixed && (!hinted || hinted === fixed.engine)) return { spec: { engine: fixed.engine, model: fixed.model } };
-  // a Codex model named exactly (gpt-6.3-astra) runs that model
+  // a Codex or Claude model named exactly (gpt-6.3-astra, claude-opus-5-5) runs that model
   if (new RegExp(`^${CODEX_MODEL_NAME.source}$`).test(raw) && (!hinted || hinted === 'codex')) return { spec: { engine: 'codex', model: raw } };
+  if (new RegExp(`^${CLAUDE_MODEL_NAME.source}$`).test(raw) && (!hinted || hinted === 'claude')) return { spec: { engine: 'claude', model: raw } };
   if (!hinted || hinted === 'gemini') {
     const models = store.catalog(userId, 'gemini').map((c) => c.model);
     let candidates = models.filter((id) => id.toLowerCase() === raw);

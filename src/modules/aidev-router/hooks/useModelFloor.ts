@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { aidevApi, type Engine } from '@/modules/aidev-router/api';
 import { allowedOnly } from '@/modules/aidev-router/hooks/useEffortCap';
+import { api } from '@/shared/api';
+import { AIDEV_ENGINES } from '@/shared/constants';
+import type { ProviderModelsDefinition } from '@/shared/types';
 
 /**
  * Short Korean names for the tier models (the value itself is what the engines receive). Codex tiers are its model
@@ -15,6 +18,65 @@ export const MODEL_LABEL: Record<string, string> = {
   // Gemini's models come from the account (agy's list); the one it starts on today
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
 };
+
+/** The depth each ladder name stands for, shown after its versioned name. */
+const MODEL_TIER: Record<string, string> = { haiku: 'D0', sonnet: 'D1–D2', opus: 'D3', best: 'D4', luna: 'D0', terra: 'D1–D2', sol: 'D3', astra: 'D4' };
+
+/**
+ * Every model name → the concrete model it runs today (`Opus 5.5`, `GPT-6.3-Astra`, `Gemini 4 Hydrogen`), from the
+ * runtime's model menus (each option's `version`, which follows the CLI installed now). Read once per page; a read
+ * where no menu answered is tried again by the next screen that asks.
+ */
+let modelVersionsLoad: Promise<Record<string, string>> | null = null;
+function loadModelVersions(): Promise<Record<string, string>> {
+  // through a promise, so a menu that cannot be asked at all (no runtime API) is just a menu without versions
+  modelVersionsLoad ??= Promise.all(AIDEV_ENGINES.map((engine) => Promise.resolve().then(() => api.providers.models(engine))
+    .then((response) => response.json() as Promise<{ data?: { models?: ProviderModelsDefinition } }>)
+    .then((body) => body.data?.models?.OPTIONS ?? [])
+    .catch(() => [])))
+    .then((menus) => {
+      const versions = Object.fromEntries(menus.flat().filter((option) => option.version).map((option) => [option.value, option.version!]));
+      if (!Object.keys(versions).length) modelVersionsLoad = null;
+      return versions;
+    });
+  return modelVersionsLoad;
+}
+
+/** The versioned names once the runtime's menus answer; empty until then, so the plain names show first. */
+function useModelVersions(): Record<string, string> {
+  // filled once from the shared page-wide read (loadModelVersions)
+  const [versions, setVersions] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    void loadModelVersions().then((loaded) => { if (alive) setVersions(loaded); });
+    return () => { alive = false; };
+  }, []);
+  return versions;
+}
+
+/**
+ * A model's name with its version (2026-12-13: the user wants the concrete model named, not just the tier):
+ * `Opus 5.5 (D3)`, `GPT-6.3-Astra (D4)`, `최상위 · Fable 5.2 (D4)`; the plain label until the menus are read.
+ * Used by the router bar's chat floor and the provider policy settings.
+ */
+export function useModelLabel(): (model: string) => string {
+  const versions = useModelVersions();
+  return useCallback((model: string) => {
+    const version = versions[model];
+    if (!version) return MODEL_LABEL[model] ?? model;
+    const tier = MODEL_TIER[model];
+    return `${model === 'best' ? '최상위 · ' : ''}${version}${tier ? ` (${tier})` : ''}`;
+  }, [versions]);
+}
+
+/**
+ * The concrete model a routed or recorded name runs today (`astra` → `GPT-6.3-Astra`, `opus` → `Opus 5.5`), else the
+ * name itself. Used by the router bar (last run, last plan), the tier policy table and the verification card.
+ */
+export function useModelVersion(): (model: string) => string {
+  const versions = useModelVersions();
+  return useCallback((model: string) => versions[model] ?? model, [versions]);
+}
 
 /**
  * The user's model floor per engine: routing never runs below it, whatever depth Laya scored

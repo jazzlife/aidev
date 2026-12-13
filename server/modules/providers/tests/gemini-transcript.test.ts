@@ -112,7 +112,7 @@ test('parseGeminiModels groups agy\'s model-and-level ids into one model with ef
     'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)',
   ].join('\n'));
   assert.deepEqual(parsed, {
-    OPTIONS: [{ value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effort: { default: 'high', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] } }],
+    OPTIONS: [{ value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', version: 'Gemini 4 Hydrogen', effort: { default: 'high', values: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] } }],
     DEFAULT: 'gemini-4-hydrogen',
   });
   assert.equal(parseGeminiModels('Error: Please sign in to view available models.'), null);

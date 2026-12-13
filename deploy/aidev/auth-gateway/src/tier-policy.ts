@@ -11,7 +11,8 @@ import { runEngineWeights } from './engine-weights.js';
  *     the table) — only when an administrator turned downgrades on (quality first: off by default)
  *   lowered cell with success < 0.75 and n ≥ 5 → back up (the cheaper tier did not hold)
  * Only runs that actually ran at the cell's current tier count (user-picked models and agent-pinned
- * models are ignored), and counting restarts whenever the cell changes, so a change is judged on its
+ * models are ignored), counting restarts whenever the cell changes, and only the newest model version's runs count
+ * (a family or alias tier moves to each new version), so a change is judged on its
  * own results. Every change is written to tier_policy_log; an administrator can pin a cell (the job
  * then only refreshes its statistics) or reset it. Routing reads the cell's model/effort.
  */
@@ -49,8 +50,12 @@ export function runTierPolicy(store: Store, opts: { windowDays?: number; actor?:
     const level = row?.level ?? cell.depth;
     const tier = tierOf(level, cell.engine);
     const from = Math.max(since, row?.updated_at ?? 0);
-    const counted = runs.filter((run) => run.domain === cell.domain && Math.round(run.depth) === cell.depth && run.engine === cell.engine
+    const atTier = runs.filter((run) => run.domain === cell.domain && Math.round(run.depth) === cell.depth && run.engine === cell.engine
       && run.model === tier.model && (run.effort ?? tier.effort) === tier.effort && run.started_at >= from);
+    // A tier names a model family or alias, which moves to each new version (gpt-6-astra → gpt-6.3-astra): the cell is
+    // judged on its newest version's runs only (user decision 2026-12-13 — the weights are the latest version's).
+    const newest = atTier.reduce<{ at: number; version: string | null }>((best, run) => (run.model_version && run.started_at > best.at ? { at: run.started_at, version: run.model_version } : best), { at: -1, version: null }).version;
+    const counted = newest ? atTier.filter((run) => run.model_version === newest) : atTier;
     const successN = counted.filter((run) => run.outcome === 'success').length;
     const failN = counted.length - successN;
     const durations = counted.filter((run) => run.finished_at).map((run) => run.finished_at! - run.started_at);

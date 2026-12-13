@@ -851,7 +851,7 @@ export const aidevToolsService = {
    * never got an outcome. The gateway counts the first end report and answers later ones with where the run stands.
    * Best effort: no-op outside the platform, errors are logged only.
    */
-  async reportRunEnd(runId: number, end: { sessionId: string; exitCode: number; aborted: boolean; usageLimit: { type: string; resetsAt: number | null } | null }) {
+  async reportRunEnd(runId: number, end: { sessionId: string; exitCode: number; aborted: boolean; usageLimit: { type: string; resetsAt: number | null } | null; modelVersion?: string | null }) {
     if (!runtimeName) return;
     try {
       await callGateway('PATCH', `/runs/${runId}/outcome`, {
@@ -860,6 +860,8 @@ export const aidevToolsService = {
         // a run the user stopped ends with exit 0 too: it is not work to verify
         ...(end.aborted ? { verify: false } : {}),
         ...(end.usageLimit ? { usage_limit: { type: end.usageLimit.type, resets_at: end.usageLimit.resetsAt } } : {}),
+        // the concrete model the turn ran: tier learning judges a family or alias on its newest version (2026-12-13)
+        ...(end.modelVersion ? { model_version: end.modelVersion } : {}),
       });
     } catch (error) {
       console.warn(`[aidev-tools] run ${runId} end report failed:`, error instanceof Error ? error.message : error);

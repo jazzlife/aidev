@@ -1074,6 +1074,9 @@ export function createAidevApi(deps: AidevDeps) {
           console.warn(`[aidev] run ${id}: a report from chat ${claimedSession} refused — the run is chat ${owner.session_id}'s`);
           throw new HttpError(409, 'the run belongs to another chat');
         }
+        // the runtime's end report names the concrete model the turn ran — stored even when an app's report came first
+        const modelVersion = optStr(b.model_version, 100);
+        if (modelVersion) store.setRunModelVersion(uid, id, modelVersion);
         const fb = b.user_feedback; if (fb !== undefined && fb !== null && fb !== 'up' && fb !== 'down') throw new HttpError(400, 'user_feedback must be up|down|null');
         const tr = b.test_result; if (tr !== undefined && tr !== null && tr !== 'pass' && tr !== 'fail') throw new HttpError(400, 'test_result must be pass|fail|null');
         // the engine refused the run on a usage limit: remembered with its reset time (0 = unknown) — see store.engineLimitedUntil

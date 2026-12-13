@@ -45,8 +45,13 @@ export const MODEL_LADDER: Record<Engine, string[]> = { claude: ['haiku', 'sonne
  * gpt-6.3-astra) stands for its family wherever a rung is compared or stored; any other name is unchanged.
  */
 export const codexFamily = (model: string) => /^gpt-[\d.]+-(luna|terra|sol|astra)$/.exec(model)?.[1] ?? model;
-/** The ladder rung a model name is on its engine (codexFamily for Codex). */
-export const ladderName = (engine: Engine, model: string) => (engine === 'codex' ? codexFamily(model) : model);
+/**
+ * A concrete Claude model's alias (claude-opus-5-5 → opus, claude-fable-5-2 → best, the ladder's name for Fable): a
+ * version the user picked (2026-12-13) ranks, and meets floors, as its alias. Any other name is returned unchanged.
+ */
+export const claudeAlias = (model: string) => { const family = /^claude-(haiku|sonnet|opus|fable)-\d/.exec(model)?.[1]; return family ? (family === 'fable' ? 'best' : family) : model; };
+/** The ladder rung a model name is on its engine (codexFamily for Codex, claudeAlias for Claude). */
+export const ladderName = (engine: Engine, model: string) => (engine === 'codex' ? codexFamily(model) : engine === 'claude' ? claudeAlias(model) : model);
 /** Whether a stored model name can be one of the engine's (an engine without a fixed ladder: any name). */
 const onLadder = (engine: Engine, model: unknown): model is string => typeof model === 'string' && model.length > 0 && model.length <= 100 && (!MODEL_LADDER[engine].length || MODEL_LADDER[engine].includes(ladderName(engine, model)));
 const cleanFloor = (floor: Partial<Record<Engine, string>>) => Object.fromEntries(ENGINES.filter((e) => onLadder(e, floor[e])).map((e) => [e, ladderName(e, floor[e]!)])) as Partial<Record<Engine, string>>;
@@ -64,7 +69,7 @@ export type ModelScoreRow = { engine: string; model: string; effort: string; aa_
 export type TierPolicyRow = { domain: string; depth: number; engine: string; model: string | null; effort: string | null; success_n: number; fail_n: number; avg_ms: number | null; level: number | null; pinned: number; updated_at: number | null };
 export type LessonRow = { id: number; agent_id: number; engine: string | null; trigger: string; rule: string; evidence_run_id: number | null; status: string; hits: number; owner_id: number | null; promoted_to_prompt: number; fails: number; verified_by: string | null; promoted_version: number | null; created_at: number };
 export type CreateQueueRow = { id: number; user_id: number; name: string; domain: string; description: string; technologies: string; count: number; commands: string; status: string; created_at: number; updated_at: number };
-export type RunRow = { id: number; user_id: number; session_id: string | null; decision_id: number | null; agent_id: number | null; agent_version: number | null; engine: string | null; model: string | null; effort: string | null; depth: number | null; task_kind: string | null; risk: number | null; target_id: number | null; started_at: number; finished_at: number | null; exit_code: number | null; tool_errors: number; user_feedback: string | null; reverted: number; reasked: number; test_result: string | null; cost_tokens: number | null; escalated_from_run: number | null; outcome: string | null; next_action: string | null; verification: string | null; usage_limit_resets_at: number | null;
+export type RunRow = { id: number; user_id: number; session_id: string | null; decision_id: number | null; agent_id: number | null; agent_version: number | null; engine: string | null; model: string | null; effort: string | null; depth: number | null; task_kind: string | null; risk: number | null; target_id: number | null; started_at: number; finished_at: number | null; exit_code: number | null; tool_errors: number; user_feedback: string | null; reverted: number; reasked: number; test_result: string | null; cost_tokens: number | null; escalated_from_run: number | null; outcome: string | null; next_action: string | null; verification: string | null; usage_limit_resets_at: number | null; model_version?: string | null;
   /** orchestration: the conductor's run this sub-task ran under (null for every chat run) */ parent_run_id?: number | null };
 export type RemoteRunRow = { id: number; run_id: number | null; target_id: number; user_id: number; kind: string; cmd: string | null; cwd: string | null; risk: number | null; approved_by: string | null; started_at: number; finished_at: number | null; exit_code: number | null; artifacts: string | null; target_name?: string | null };
 export type TargetRow = { id: number; user_id: number; name: string; platform: string | null; arch: string | null; tags: string | null; description: string; token_hash: string | null; pairing_code: string | null; pairing_expires: number | null; policy: string; allowed_roots: string | null; capabilities: string | null; status: string; last_seen: number | null; created_at: number; /** the account's default PC for remote work (F-08) */ is_default: number;
@@ -310,6 +315,9 @@ export function migrateAidev(db: Database.Database) {
   // route decision made as an orchestration turn says so, and a chat started with the toggle on has its own row (never in
   // session_settings: that table's clean-up deletes a row once its own four columns are empty).
   addColumn(db, 'runs', 'parent_run_id', 'INTEGER');
+  // the concrete model the run ran (gpt-6.3-astra, claude-opus-5-5) — `model` is the routed alias or family; tier learning
+  // judges a cell on its newest version's runs (tier-policy.ts, 2026-12-13)
+  addColumn(db, 'runs', 'model_version', 'TEXT');
   addColumn(db, 'decision_log', 'orchestration', 'TEXT');
   db.exec(`CREATE TABLE IF NOT EXISTS session_orchestration (user_id INTEGER NOT NULL, session_id TEXT NOT NULL, conductor TEXT, roles TEXT,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, session_id));`);
@@ -810,9 +818,13 @@ export function aidevMethods(db: Database.Database) {
     },
     tierPolicyLog(limit = 50) { return db.prepare('SELECT * FROM tier_policy_log ORDER BY id DESC LIMIT ?').all(limit) as Array<Record<string, unknown>>; },
     /** Finished runs with a clear outcome since `since`, with their agent's domain (policy aggregation input). */
+    /** The concrete model a run ran, from its runtime's end report (kept once known: the first report may be an app's). */
+    setRunModelVersion(userId: number, id: number, version: string) {
+      db.prepare('UPDATE runs SET model_version=? WHERE id=? AND user_id=? AND model_version IS NULL').run(version, id, userId);
+    },
     policyRuns(since: number) {
-      return db.prepare(`SELECT r.depth, r.engine, r.model, r.effort, r.outcome, r.started_at, r.finished_at, r.user_feedback, r.reasked, a.domain FROM runs r JOIN agents a ON a.id=r.agent_id
-        WHERE r.started_at >= ? AND r.outcome IN ('success','fail') AND r.usage_limit_resets_at IS NULL AND r.engine IS NOT NULL AND r.depth IS NOT NULL AND a.domain != 'meta'`).all(since) as Array<{ depth: number; engine: string; model: string | null; effort: string | null; outcome: string; started_at: number; finished_at: number | null; user_feedback: string | null; reasked: number; domain: string }>;
+      return db.prepare(`SELECT r.depth, r.engine, r.model, r.model_version, r.effort, r.outcome, r.started_at, r.finished_at, r.user_feedback, r.reasked, a.domain FROM runs r JOIN agents a ON a.id=r.agent_id
+        WHERE r.started_at >= ? AND r.outcome IN ('success','fail') AND r.usage_limit_resets_at IS NULL AND r.engine IS NOT NULL AND r.depth IS NOT NULL AND a.domain != 'meta'`).all(since) as Array<{ depth: number; engine: string; model: string | null; model_version: string | null; effort: string | null; outcome: string; started_at: number; finished_at: number | null; user_feedback: string | null; reasked: number; domain: string }>;
     },
     tierStats(engine: Engine) {
       return db.prepare('SELECT domain, depth, success_n, fail_n FROM tier_policy WHERE engine=?').all(engine) as Array<{ domain: string; depth: number; success_n: number; fail_n: number }>;

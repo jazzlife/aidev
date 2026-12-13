@@ -11,7 +11,7 @@ import {
   latestCodexFamilyModels,
 } from '@/modules/providers/list/codex/codex-models.provider.js';
 import type { CodexListedModel } from '@/shared/types.js';
-import { codexCliOptions, codexCliPath } from '@/shared/utils.js';
+import { codexCheckSandboxMode, codexCliOptions, codexCliPath, codexSandboxConfig, codexSandboxMode } from '@/shared/utils.js';
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const listed = (model: string, extra: Partial<CodexListedModel> = {}): CodexListedModel => ({
@@ -76,6 +76,16 @@ test('codexCliPath is the managed CLI when one is installed, else nothing (the S
     symlinkSync('0.177.4', path.join(dir, 'codex', 'current'));
     assert.equal(codexCliPath(), path.join(dir, 'codex', 'current', 'cli'));
     assert.deepEqual(codexCliOptions(), { codexPathOverride: path.join(dir, 'codex', 'current', 'cli') });
+    // a CLI whose smoke check found no sandbox it can start here runs every turn with the container as the isolation
+    const sandboxed = codexCheckSandboxMode();
+    assert.equal(codexSandboxMode('read-only'), 'read-only');
+    writeFileSync(path.join(dir, 'codex', '0.177.4', 'sandbox'), 'none\n');
+    assert.equal(codexSandboxMode('read-only'), 'danger-full-access');
+    assert.equal(codexCheckSandboxMode(), 'danger-full-access');
+    assert.deepEqual(codexSandboxConfig(), {});
+    writeFileSync(path.join(dir, 'codex', '0.177.4', 'sandbox'), 'bwrap\n');
+    assert.equal(codexSandboxMode('read-only'), 'read-only');
+    assert.equal(codexCheckSandboxMode(), sandboxed);
   } finally {
     if (before === undefined) delete process.env.AIDEV_AGENTS_DIR; else process.env.AIDEV_AGENTS_DIR = before;
     rmSync(dir, { recursive: true, force: true });

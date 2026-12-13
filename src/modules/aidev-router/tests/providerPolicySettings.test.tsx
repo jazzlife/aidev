@@ -21,6 +21,8 @@ const view = (claude: Record<string, unknown> = {}) => ({
 const sent: Array<{ url: string; body: unknown }> = [];
 let current = view();
 vi.mock('@/shared/api', () => ({
+  // the runtime's model menus: each option names the version it runs today
+  api: { providers: { models: (engine: string) => Promise.resolve(new Response(JSON.stringify({ success: true, data: { models: { OPTIONS: engine === 'claude' ? [{ value: 'haiku', label: 'Haiku (latest: Haiku 5.5)', version: 'Haiku 5.5' }] : [], DEFAULT: 'haiku' } } }))) } },
   authenticatedFetch: (url: string, init?: { method?: string; body?: string }) => {
     if (init?.body) sent.push({ url, body: JSON.parse(init.body) });
     if (url.endsWith('/settings/engine-priority')) return Promise.resolve(new Response(JSON.stringify({ engine_priority: ['codex'] })));
@@ -65,6 +67,8 @@ test('a provider\'s range tab shows the gateway preview and sends its range', as
   render(<ProviderPolicyCard engine="claude" />);
   await waitFor(() => screen.getByTestId('provider-policy-claude'));
   assert.match(screen.getByTestId('provider-preview-claude').textContent ?? '', /D0.*Haiku/);
+  // the model is named by its version once the runtime's menu answers
+  await waitFor(() => assert.match(screen.getByTestId('provider-preview-claude').textContent ?? '', /D0.*Haiku 5\.5 \(D0\)/));
   assert.equal(screen.queryByTestId('provider-policy-codex'), null, 'only the selected provider');
   // "범위 설정" turns the tier table into the split over the catalog ladder
   fireEvent.click(screen.getByText('범위 설정'));

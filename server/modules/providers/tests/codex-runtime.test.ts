@@ -52,7 +52,7 @@ for (const resumed of [false, true]) {
       assert.equal(resume.mock.callCount(), resumed ? 1 : 0);
       assert.equal(capturedPrompt, 'hey there');
       // where Landlock stands in for bubblewrap (the server's containers) workspace-write cannot run, so it is full access
-      const workspaceWrite = codexCheckSandboxMode() === 'read-only' ? 'danger-full-access' : 'workspace-write';
+      const workspaceWrite = codexCheckSandboxMode() !== 'workspace-write' ? 'danger-full-access' : 'workspace-write';
       assert.equal(capturedOptions?.sandboxMode, permissionMode === 'bypassPermissions' ? 'danger-full-access' : workspaceWrite);
       assert.equal(capturedOptions?.approvalPolicy, permissionMode === 'acceptEdits' || permissionMode === 'bypassPermissions' ? 'never' : 'on-request');
       assert.ok(messages.some((message: any) => message.kind === 'complete' && message.exitCode === 0));

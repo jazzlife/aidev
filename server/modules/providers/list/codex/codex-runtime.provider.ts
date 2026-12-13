@@ -257,8 +257,9 @@ function mapPermissionModeToCodexOptions(permissionMode: string): Pick<ThreadOpt
   const options = permissionModeOptions(permissionMode);
   // Where Landlock stands in for bubblewrap (the server's runtime containers) Codex cannot run workspace-write at all:
   // every command panics ("incompatible with --use-legacy-landlock", exit 101). There the user's own runtime container
-  // is the isolation (user decision 2026-10-13), so those turns run without Codex's sandbox; elsewhere nothing changes.
-  if (options.sandboxMode === 'workspace-write' && codexCheckSandboxMode() === 'read-only') {
+  // is the isolation (user decision 2026-10-13), so those turns run without Codex's sandbox; so do they where the CLI
+  // cannot start a sandbox at all (Codex 0.177 there, codexCheckSandboxMode). Elsewhere nothing changes.
+  if (options.sandboxMode === 'workspace-write' && codexCheckSandboxMode() !== 'workspace-write') {
     return { ...options, sandboxMode: 'danger-full-access' };
   }
   return options;
@@ -540,6 +541,7 @@ async function queryCodex(
         actualSessionId: capturedSessionId || thread.id || sessionId || null,
         exitCode: terminalFailure ? 1 : 0,
         usageLimit: blockingUsageLimit,
+        modelVersion: cliModel,
       }));
       if (!terminalFailure) {
         notifyRunStopped({
@@ -584,6 +586,7 @@ async function queryCodex(
         sessionId: capturedSessionId || sessionId || null,
         exitCode: 1,
         usageLimit: blockingUsageLimit,
+        modelVersion: cliModel,
       }));
       if (!terminalFailure) {
         notifyRunFailed({

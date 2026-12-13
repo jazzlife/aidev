@@ -15,6 +15,7 @@ export const GEMINI_FALLBACK_MODELS: ProviderModelsDefinition = {
     {
       value: 'gemini-4-hydrogen',
       label: 'Gemini 4 Hydrogen',
+      version: 'Gemini 4 Hydrogen',
       effort: { default: 'high', values: GEMINI_EFFORTS.map((value) => ({ value })) },
     },
   ],
@@ -54,6 +55,7 @@ export function parseGeminiModels(output: string): ProviderModelsDefinition | nu
     return {
       value,
       label: entry.label,
+      version: entry.label,
       ...(efforts.length
         ? { effort: { default: efforts.includes('high') ? 'high' : efforts[efforts.length - 1], values: efforts.map((effort) => ({ value: effort })) } }
         : {}),

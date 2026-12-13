@@ -957,6 +957,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
   // The client is told the turn is over as soon as `result` lands, even though
   // the process lingers, so the UI never waits out the idle hold.
   let turnCompleteSent = false;
+  // the concrete model the CLI runs this turn (`opus` → claude-opus-5-5, from its init message), reported with the end
+  let ranModel = null;
   // Set when a turn starts background work, cleared when the next `result`
   // arrives — only turns with work still outstanding hold their process open.
   let backgroundWorkPending = false;
@@ -1212,6 +1214,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // Process streaming messages
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const message of queryInstance) {
+      if (message.type === 'system' && message.subtype === 'init' && typeof message.model === 'string') ranModel = message.model;
       // Capture session ID from first message
       if (message.session_id && !capturedSessionId) {
 
@@ -1327,7 +1330,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
           if (usageLimit) {
             ws.send(createNormalizedMessage({ kind: 'error', content: usageLimitMessage(usageLimit), sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
           }
-          ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: usageLimit ? 1 : 0, usageLimit }));
+          ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: usageLimit ? 1 : 0, usageLimit, modelVersion: ranModel }));
           if (usageLimit) {
             notifyRunFailed({
               userId: ws?.userId || null,
@@ -1402,7 +1405,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     if (!turnCompleteSent && !superseded && !retryOnOpus) {
       turnCompleteSent = true;
       if (!wasAborted) {
-        ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }));
+        ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0, modelVersion: ranModel }));
       }
       notifyRunStopped({
         userId: ws?.userId || null,
@@ -1468,7 +1471,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
       // surfaces the error, but must not emit a second terminal complete.
       ws.send(createNormalizedMessage({ kind: 'error', content: errorContent, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       if (!turnCompleteSent) {
-        ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 1, usageLimit: blockingUsageLimit }));
+        ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 1, usageLimit: blockingUsageLimit, modelVersion: ranModel }));
       }
       notifyRunFailed({
         userId: ws?.userId || null,

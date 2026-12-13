@@ -479,6 +479,7 @@ async function queryGemini(
         actualSessionId: capturedSessionId || appSessionId,
         exitCode: failure ? 1 : 0,
         usageLimit: blockingUsageLimit,
+        modelVersion: resolvedModel,
       }));
     }
 

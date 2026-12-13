@@ -3,7 +3,7 @@ import { Codex } from '@openai/codex-sdk';
 
 import { askOpenCodeSideTurn } from '@/modules/aidev-tools/opencode-side-turn.client.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, codexCliOptions, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliModel, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import type { AidevSideEngine } from '@/shared/index.js';
 
 /**
@@ -112,7 +112,7 @@ async function askCodex(prompt: string, cwd: string, model: string): Promise<str
   const { resolveCodexModel } = await import('@/modules/providers/index.js');
   const codex = new Codex({ ...codexCliOptions(), config: { ...codexSandboxConfig(), developer_instructions: CURATOR_PROMPT } as never });
   // a tool-less side turn (the summary is in the prompt): no web search, low effort — as the judge
-  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: 'read-only', approvalPolicy: 'never', model: await resolveCodexModel(model), modelReasoningEffort: 'low', webSearchMode: 'disabled' });
+  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: codexSandboxMode('read-only'), approvalPolicy: 'never', model: await resolveCodexModel(model), modelReasoningEffort: 'low', webSearchMode: 'disabled' });
   const turn = await thread.run(prompt).catch((error: unknown) => { noteCodexTurnError(error); throw error; });
   return turn.finalResponse ?? '';
 }

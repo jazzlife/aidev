@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Gauge, Lock, RefreshCw, RotateCcw } from 'lucide-react';
 
 import { aidevApi, type EngineWeightRow, type TierPolicyCell, type TierPolicyView } from '@/modules/aidev-router/api';
+import { useModelVersion } from '@/modules/aidev-router/hooks/useModelFloor';
 import { AIDEV_ENGINES } from '@/shared/constants';
 
 const when = (at: number | null) => (at ? new Date(at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' }) : '없음');
@@ -12,6 +13,7 @@ const when = (at: number | null) => (at ? new Date(at).toLocaleString('ko-KR', {
  * and pin / reset / run-now controls. Collapsed by default.
  */
 export function TierPolicyPanel() {
+  const modelVersion = useModelVersion();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<TierPolicyView | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -27,7 +29,7 @@ export function TierPolicyPanel() {
     try { await work(); if (done) setNote(done); load(); } catch (error) { setNote(error instanceof Error ? error.message : '실패'); }
   };
   const levelOf = (cell: TierPolicyCell) => cell.level ?? cell.depth;
-  const tierText = (cell: TierPolicyCell, level: number) => { const tier = view?.table[level]?.[cell.engine]; return tier ? `D${level} ${tier.model}/${tier.effort}` : `D${level}`; };
+  const tierText = (cell: TierPolicyCell, level: number) => { const tier = view?.table[level]?.[cell.engine]; return tier ? `D${level} ${modelVersion(tier.model)}/${tier.effort}` : `D${level}`; };
   const cells = [...(view?.cells ?? [])].sort((a, b) => Number(b.level !== null) - Number(a.level !== null) || (b.success_n + b.fail_n) - (a.success_n + a.fail_n));
 
   return (

@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import Database from 'better-sqlite3';
 
-const { codexFamily, ladderName, MODEL_LADDER } = await import('../dist/store-aidev.js');
+const { claudeAlias, codexFamily, ladderName, MODEL_LADDER } = await import('../dist/store-aidev.js');
 const { TIER_TABLE, modelRank } = await import('../dist/routing.js');
 const { openStore } = await import('../dist/store.js');
 const { seedAgents } = await import('../dist/seed-agents.js');
@@ -25,6 +25,13 @@ assert.deepEqual(MODEL_LADDER.codex, ['luna', 'terra', 'sol', 'astra']);
 assert.deepEqual([0, 1, 2, 3, 4].map((d) => TIER_TABLE[d].codex.model), ['luna', 'terra', 'terra', 'sol', 'astra']);
 assert.equal(modelRank('codex', 'gpt-6.3-astra'), 4, 'a concrete model ranks as its family');
 assert.equal(modelRank('codex', 'gpt-5.6-sol'), 3);
+// a Claude version the user picked (2026-12-13) ranks, and meets floors, as its alias
+assert.equal(claudeAlias('claude-opus-5-5'), 'opus');
+assert.equal(claudeAlias('claude-fable-5-2'), 'best');
+assert.equal(claudeAlias('claude-sonnet-4-6'), 'sonnet');
+assert.equal(claudeAlias('opus'), 'opus');
+assert.equal(modelRank('claude', 'claude-opus-5-5'), modelRank('claude', 'opus'));
+assert.equal(modelRank('claude', 'claude-fable-5-2'), 4);
 console.log('PASS the Codex ladder is its families; a concrete name ranks as its family');
 
 // ---- stored names from before move to their family once ------------------------------------------------------------
@@ -76,6 +83,8 @@ assert.deepEqual(resolveName(store, uid, 'gpt-6.3-astra').spec, { engine: 'codex
 assert.ok(resolveName(store, uid, 'gpt-6.3-astra', 'claude').note, 'not a Claude model');
 assert.ok(namesModels('gpt-6.3-astra로 지휘해 줘', nameDictionary(store, uid)));
 assert.ok(namesModels('codex astra 6.3으로 지휘', nameDictionary(store, uid)));
+assert.deepEqual(resolveName(store, uid, 'claude-opus-5-5').spec, { engine: 'claude', model: 'claude-opus-5-5' }, 'an exact Claude version');
+assert.ok(namesModels('claude-opus-5-5로 검증해 줘', nameDictionary(store, uid)));
 console.log('PASS orchestration takes the family names and an exact Codex model');
 
 fs.rmSync(dir, { recursive: true, force: true });

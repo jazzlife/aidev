@@ -110,6 +110,8 @@ type RunEnd = {
   /** orchestration turns only (ORCHESTRATION-PLAN §7.3–7.4): what the turn ran with, and one model's own share refusing it */
   conductor: ConductorTurn | null;
   modelLimit: ProviderModelLimit | null;
+  /** the concrete model the turn ran (the provider's `complete`), for the gateway's per-version tier learning */
+  modelVersion: string | null;
 };
 
 /**
@@ -213,6 +215,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
         usageLimit: message.usageLimit ?? null,
         conductor: run.conductor,
         modelLimit: run.conductor ? message.modelLimit ?? null : null,
+        modelVersion: typeof message.modelVersion === 'string' ? message.modelVersion : null,
       });
     }
   }

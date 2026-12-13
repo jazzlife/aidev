@@ -162,6 +162,7 @@ export function latestCodexFamilyModels(models: Array<Pick<CodexListedModel, 'mo
 const toOption = (m: CodexListedModel): ProviderModelOption => ({
   value: m.model,
   label: m.displayName,
+  version: m.displayName,
   ...(m.description ? { description: m.description } : {}),
   ...(m.efforts.length ? { effort: { default: m.defaultEffort && m.efforts.includes(m.defaultEffort) ? m.defaultEffort : m.efforts[0], values: m.efforts.map((value) => ({ value })) } } : {}),
 });

@@ -19,6 +19,8 @@ export type ProviderModelOption = {
   value: string;
   label: string;
   description?: string;
+  /** The concrete model the option runs today by its versioned name (`Opus 5.5`, `GPT-6.3-Astra`), when the runtime knows it. */
+  version?: string;
   recordId?: number;
   isCustom?: boolean;
   effort?: {

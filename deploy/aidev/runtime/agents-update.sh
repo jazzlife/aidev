@@ -40,7 +40,7 @@ latest() {
 
 # The CLI answers --version with its own version. Codex also runs a command in its sandbox the way the runtimes run it
 # (server/shared/utils.ts codexSandboxConfig: Landlock where unprivileged user namespaces are blocked — bwrap cannot
-# start there), and still speaks the app-server protocol the app uses (initialize + model/list; without a sign-in it
+# start there) and records what it found in <version>/sandbox (bwrap | landlock | none), and still speaks the app-server protocol the app uses (initialize + model/list; without a sign-in it
 # lists the models it ships with).
 smoke() {
   local engine=$1 dir=$2 version=$3 out
@@ -48,11 +48,20 @@ smoke() {
   case "$out" in *"$version"*) ;; *) echo "--version said ${out:0:200}, expected $version"; return 1;; esac
   [ "$engine" = codex ] || return 0
   if [ "$(uname -s)" = Linux ]; then
-    local legacy=()
+    local opts=() blocked=
     { [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null)" = 0 ] \
-      || [ "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null)" = 0 ]; } && legacy=(--enable use_legacy_landlock)
-    out=$(cd /tmp && HOME=/tmp limit 60 "$dir/cli" sandbox "${legacy[@]}" -C /tmp -- /bin/sh -c 'ls / >/dev/null && echo sandboxed' 2>&1)
-    case "$out" in *sandboxed*) ;; *) echo "sandboxed command failed${legacy:+ (legacy Landlock)}: ${out:0:300}"; return 1;; esac
+      || [ "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null)" = 0 ]; } && { blocked=1; opts=(--enable use_legacy_landlock); }
+    # 0.177 names the policy (-P :read-only); 0.153 had a read-only default
+    case "$(cd /tmp && HOME=/tmp limit 30 "$dir/cli" sandbox --help 2>&1)" in *permission-profile*) opts+=(-P :read-only);; esac
+    out=$(cd /tmp && HOME=/tmp limit 60 "$dir/cli" sandbox ${opts[@]+"${opts[@]}"} -C /tmp -- /bin/sh -c 'ls / >/dev/null && echo sandboxed' 2>&1)
+    case "$out" in
+      *sandboxed*) echo "${blocked:+landlock}${blocked:-bwrap}" > "$dir/sandbox";;
+      # Where user namespaces are blocked and this release cannot sandbox without them (0.177 dropped Landlock-only
+      # mode), the runtime container is the isolation (user decision 2026-12-13): the app runs its turns unsandboxed
+      # (server/shared/utils.ts codexCliSandboxless). Anywhere else a failing sandbox is a broken release.
+      *) if [ -n "$blocked" ]; then echo none > "$dir/sandbox"; log "codex $version: no sandbox on this host, turns run with the container as the isolation (${out:0:160})"
+         else echo "sandboxed command failed: ${out:0:300}"; return 1; fi;;
+    esac
   fi
   HOME=/tmp node - "$dir/cli" <<'EOF' || return 1
 const { spawn } = require('node:child_process');

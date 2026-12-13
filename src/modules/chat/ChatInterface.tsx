@@ -497,8 +497,10 @@ function ChatInterface({
       options: providerModelCatalog[engine]!.OPTIONS,
       onSelectModel: (model: string) => routingStore.setOverrides({ model, engine }),
     })) : []), [composerEngine, currentSessionId, effortLadder, providerModelCatalog, routingOn, selectedSession?.id]);
+  // the concrete model a routed or pinned name runs today (`astra` → GPT-6.3-Astra, `opus` → Opus 5.5), else the name
+  const modelVersion = (engine: AidevEngine | null | undefined, model: string) => providerModelCatalog[engine ?? routedEngine]?.OPTIONS?.find((option) => option.value === model)?.version ?? model;
   const modelRouting = routingOn ? {
-    label: pinnedModel || pinnedEffort ? ['고정', pinnedModel, pinnedEffort ? `강도 ${pinnedEffort}` : null].filter(Boolean).join(' · ') : lastPlan?.model ? `자동 · ${lastPlan.model}${lastPlan.effort ? `/${lastPlan.effort}` : ''}` : '자동',
+    label: pinnedModel || pinnedEffort ? ['고정', pinnedModel ? modelVersion(routedEngine, pinnedModel) : null, pinnedEffort ? `강도 ${pinnedEffort}` : null].filter(Boolean).join(' · ') : lastPlan?.model ? `자동 · ${modelVersion(lastPlan.engine, lastPlan.model)}${lastPlan.effort ? `/${lastPlan.effort}` : ''}` : '자동',
     detail: pinnedModel || pinnedEffort ? '선택한 모델·강도로 고정됨 (라우터 바에서 해제 가능)' : '라우터가 명령마다 작업에 맞는 모델·강도를 고릅니다',
     pinned: Boolean(pinnedModel || pinnedEffort),
     onReset: () => { const { model: _model, effort: _effort, ...rest } = routingStore.get().overrides; routingStore.patch({ overrides: rest }); },

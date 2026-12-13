@@ -10,7 +10,7 @@ import { useChatEffortCap } from '@/modules/aidev-router/hooks/useChatEffortCap'
 import { useChatModelFloor } from '@/modules/aidev-router/hooks/useChatModelFloor';
 import { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrchestration';
 import { useChatLastRun } from '@/modules/aidev-router/hooks/useChatLastRun';
-import { MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
+import { useModelLabel, useModelVersion } from '@/modules/aidev-router/hooks/useModelFloor';
 import { ClaudeLoginDialog } from '@/modules/aidev-router/ClaudeLoginPanel';
 import { useTargetChoice } from '@/modules/aidev-router/hooks/useTargetChoice';
 import { policyNote } from '@/modules/aidev-router/hooks/useProviderPolicy';
@@ -46,6 +46,8 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
   const claudeAuthState = useClaudeAuth();
   const chatCap = useChatEffortCap(sessionId);
   const chatFloor = useChatModelFloor(sessionId);
+  const modelName = useModelLabel();
+  const modelVersion = useModelVersion();
   // orchestration: a new chat's toggle, or an orchestration chat's badge (nothing for a plain chat or an account without it)
   const orchestration = useChatOrchestration(sessionId);
   // F-08: which PC this chat's remote work goes to
@@ -105,7 +107,7 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
         <span className={chip} data-testid="router-last-run" title={`이 채팅의 마지막 실행 · ${new Date(lastRun.started_at).toLocaleString()}${lastRun.finished_at ? '' : ' · 실행 중'} — 다음 명령을 보내면 다시 고릅니다`}>
           <span>마지막 실행</span>
           {lastRun.agent ? <span className="font-medium text-foreground">{lastRun.agent}</span> : null}
-          <span className="text-foreground">{engineName(lastRun.engine as Engine | null)}{lastRun.model ? ` · ${lastRun.model}${lastRun.effort ? `/${lastRun.effort}` : ''}` : ''}</span>
+          <span className="text-foreground">{engineName(lastRun.engine as Engine | null)}{lastRun.model ? ` · ${modelVersion(lastRun.model)}${lastRun.effort ? `/${lastRun.effort}` : ''}` : ''}</span>
         </span>
       ) : !last ? <span className="whitespace-nowrap text-muted-foreground" data-testid="router-idle-hint">{idleHint}</span> : (
         <>
@@ -139,7 +141,7 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
           <span className="relative">
             <button type="button" className={`${chip} text-foreground`} onClick={(event) => { event.stopPropagation(); setOpen(open === 'engine' ? null : 'engine', event); }} title={last.plan.reason.join('\n')}>
               <span>{engineName(state.overrides.engine ?? last.plan.engine)}</span>{state.overrides.engine || last.plan.engine_pinned ? <span className="text-muted-foreground">· 고정</span> : null}
-              {last.plan.model ? <span className="text-muted-foreground">· {last.plan.model}/{last.plan.effort}</span> : null}
+              {last.plan.model ? <span className="text-muted-foreground">· {modelVersion(last.plan.model)}/{last.plan.effort}</span> : null}
               <ChevronDown size={11} />
             </button>
             {open === 'engine' ? (
@@ -235,8 +237,8 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
                     <label key={engine} className="mb-1 flex items-center gap-2">
                       <span className="w-16">{engineName(engine)}</span>
                       <select aria-label={`${engine} 이 채팅 최소 모델`} value={chatFloor.floor?.[engine] ?? 'default'} onChange={(event) => { void chatFloor.set(engine, event.target.value); }} className="h-6 flex-1 rounded border border-border bg-background px-1">
-                        <option value="default">기본값 ({chatFloor.defaults![engine] ? MODEL_LABEL[chatFloor.defaults![engine]!] ?? chatFloor.defaults![engine] : '하한 없음'})</option>
-                        {chatFloor.ladder![engine]!.map((model) => <option key={model} value={model}>{MODEL_LABEL[model] ?? model}</option>)}
+                        <option value="default">기본값 ({chatFloor.defaults![engine] ? modelName(chatFloor.defaults![engine]!) : '하한 없음'})</option>
+                        {chatFloor.ladder![engine]!.map((model) => <option key={model} value={model}>{modelName(model)}</option>)}
                       </select>
                     </label>
                   ))}
