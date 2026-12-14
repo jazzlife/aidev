@@ -93,6 +93,14 @@ class HttpError extends Error { constructor(public status: number, message: stri
 const num = (v: unknown, name: string) => { const n = Number(v); if (!Number.isFinite(n)) throw new HttpError(400, `${name} must be a number`); return n; };
 const str = (v: unknown, name: string, max = 20000) => { if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `${name} required`); if (v.length > max) throw new HttpError(400, `${name} too long`); return v; };
 const optStr = (v: unknown, max = 20000) => (typeof v === 'string' && v.length <= max ? v : undefined);
+/**
+ * A command as routing reads it: whole. A first command is often a long brief whose actual asks and role assignments come
+ * last; above 32 000 characters it was refused (400 "text too long") and the app sent it unrouted, on the composer's
+ * provider whatever the user pinned (2026-12-14: a 50 608-character brief pinned to Astra ran on Claude).
+ */
+const ROUTE_TEXT_MAX = 2_000_000;
+const ROUTE_BODY_LIMIT = 8 * 1024 * 1024;
+const routeText = (v: unknown) => str(v, 'text', ROUTE_TEXT_MAX);
 
 async function readJson(req: IncomingMessage, limit = 256 * 1024): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []; let size = 0;
@@ -614,13 +622,13 @@ export function createAidevApi(deps: AidevDeps) {
       }
       // typing-time pre-judge: warm the specialist judge's cache while the user is still typing
       if (rest === '/route/prejudge' && m === 'POST') {
-        const b = await readJson(req);
+        const b = await readJson(req, ROUTE_BODY_LIMIT);
         const engines = await engineAvailability(session);
-        return json(res, 202, prejudge(store, uid, { text: str(b.text, 'text', 32000), projectPath: optStr(b.projectPath, 1000) ?? null, sessionId: optStr(b.sessionId, 200) ?? null }, judgeFor(session, engines))), true;
+        return json(res, 202, prejudge(store, uid, { text: routeText(b.text), projectPath: optStr(b.projectPath, 1000) ?? null, sessionId: optStr(b.sessionId, 200) ?? null }, judgeFor(session, engines))), true;
       }
       if (rest === '/route' && m === 'POST') {
-        const b = await readJson(req);
-        const input: RouteInput = { text: str(b.text, 'text', 32000), sessionId: optStr(b.sessionId, 200), sessionEngine: ENGINES.includes(b.sessionEngine as Engine) ? b.sessionEngine as Engine : null,
+        const b = await readJson(req, ROUTE_BODY_LIMIT);
+        const input: RouteInput = { text: routeText(b.text), sessionId: optStr(b.sessionId, 200), sessionEngine: ENGINES.includes(b.sessionEngine as Engine) ? b.sessionEngine as Engine : null,
           preferEngine: ENGINES.includes(b.preferEngine as Engine) ? b.preferEngine as Engine : null, targetId: b.targetId === undefined || b.targetId === null ? null : num(b.targetId, 'targetId'),
           forceAgent: optStr(b.forceAgent, 41) ?? null, createProposal: b.createProposal === undefined || b.createProposal === null ? null : num(b.createProposal, 'createProposal'), projectHint: optStr(b.projectHint, 400), projectPath: optStr(b.projectPath, 1000) ?? null, recentFiles: Array.isArray(b.recentFiles) ? (b.recentFiles as unknown[]).map(String).slice(0, 10) : null, model: optStr(b.model, 100), effort: optStr(b.effort, 20),
           effortCap: b.effortCap && typeof b.effortCap === 'object' ? perEngine(b.effortCap, 20) as Partial<Record<Engine, string>> : null,

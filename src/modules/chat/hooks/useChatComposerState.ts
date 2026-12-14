@@ -947,7 +947,11 @@ export function useChatComposerState({
         const moved = await onEngineSwitchBack({ sessionId: targetSessionId, engine: aidevDecoration.switchBack.engine, fromEngine: provider, text: messageContent, reason: aidevDecoration.switchBack.reason });
         if (moved) return;
       }
-      const plannedEngine = aidevDecoration?.route.plan.engine;
+      // Not routed (the gateway refused or failed): what the user pinned still holds — a new chat starts on the pinned
+      // engine and the send carries the pinned model, not the composer's provider and its default.
+      const routing = routingStore.get();
+      const unroutedPin = !aidevDecoration && routing.mode !== 'off' && isAidevEngine(provider) ? routing.overrides : null;
+      const plannedEngine = aidevDecoration?.route.plan.engine ?? unroutedPin?.engine;
       const sessionProvider: LLMProvider = !targetSessionId && isAidevEngine(plannedEngine) ? plannedEngine : provider;
       let newSessionPermissionMode: PermissionMode | null = null;
       if (!targetSessionId) {
@@ -1072,7 +1076,14 @@ export function useChatComposerState({
           ...(aidevDecoration.model ? { model: aidevDecoration.model } : {}),
           ...(aidevDecoration.effort ? { effort: aidevDecoration.effort } : {}),
         }
-        : baseSendOptions;
+        // the pinned model only on the engine it was pinned for (an existing chat on another engine keeps its own)
+        : unroutedPin && (unroutedPin.engine ?? provider) === sessionProvider
+          ? {
+            ...baseSendOptions,
+            ...(unroutedPin.model ? { model: unroutedPin.model } : {}),
+            ...(unroutedPin.effort ? { effort: unroutedPin.effort } : {}),
+          }
+          : baseSendOptions;
 
       // One message shape for every provider. The backend resolves the
       // provider, project path, and provider-native resume id from the

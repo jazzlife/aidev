@@ -213,7 +213,9 @@ export function buildJudgePrompt(input: JudgeInput, context: JudgeChatContext | 
     '',
     ...chat,
     context?.stack ? `Project technology (detected from its files): ${context.stack}` : null,
-    `<command>\n${input.command.slice(0, 2000)}\n</command>`,
+    // the whole command: a long first brief puts its actual asks last (2026-12-14: the judge saw a 50 608-character
+    // brief's first 2 000 characters, its title and mood)
+    `<command>\n${input.command}\n</command>`,
     continuing ? (chat.length ? 'This command continues the chat above: "question" is null.' : `This command continues a chat whose transcript is not available${current ? '' : ' (the generalist\'s)'}: "question" is null.`) : 'This command starts a new chat: "continues" is false.',
     !chat.length && current ? `Agent doing the work in this chat: ${current}` : null,
   ].filter((line): line is string => line !== null).join('\n');

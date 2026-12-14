@@ -35,10 +35,10 @@ const laya = { status: {}, predict: async (_s, questions) => {
   }
   return { answers, latency_ms: 1, device: 'mock' };
 } };
-let roleAssignCalls = 0; let roleAssignAnswer = null; let judgeCalls = 0; let curateCalls = 0; let verifyCalls = 0;
+let roleAssignCalls = 0; let roleAssignAnswer = null; let judgeCalls = 0; let judgedCommand = null; let curateCalls = 0; let verifyCalls = 0;
 const runtimeFetch = async (_s, p, init = {}) => {
   if (p.startsWith('/api/providers/') && p.endsWith('/auth/status')) return Response.json({ data: { authenticated: true } });
-  if (p === '/api/aidev-tools/specialist-judge') { judgeCalls += 1; return Response.json({ data: { agent: 'frontend-react', fit: 0.9, reason: 'react ui', new: null, question: null, level: 2, continues: false, current_fit: null, engine: 'claude' } }); }
+  if (p === '/api/aidev-tools/specialist-judge') { judgeCalls += 1; judgedCommand = JSON.parse(init.body).command; return Response.json({ data: { agent: 'frontend-react', fit: 0.9, reason: 'react ui', new: null, question: null, level: 2, continues: false, current_fit: null, engine: 'claude' } }); }
   if (p === '/api/aidev-tools/role-assign') { roleAssignCalls += 1; return Response.json({ success: true, data: roleAssignAnswer }); }
   if (p === '/api/aidev-tools/curate') { curateCalls += 1; return Response.json({ data: { candidate: null } }); }
   if (p === '/api/aidev-tools/verify') { verifyCalls += 1; return Response.json({ data: { verdict: 'pass', summary: 'ok', checked: [], issues: [], engine: 'codex', model: 'x' } }); }
@@ -80,6 +80,13 @@ const plainKeys = Object.keys((await call('POST', '/api/aidev/route', { text: FA
 res = await call('POST', '/api/aidev/route', { text: FABLE_COMMAND, orchestration: true });
 assert.equal(res.status, 200); assert.equal('orchestration' in res.body, false);
 assert.deepEqual(Object.keys(res.body).sort(), plainKeys, 'the same response fields as without the flag');
+// a long first brief (2026-12-14: 50 608 characters got 400 and ran unrouted, off its pin) is routed whole — its asks come
+// last — with the user's pin
+const LONG_BRIEF = `${'장면 묘사. '.repeat(10_000)}\n${FABLE_COMMAND}`;
+res = await call('POST', '/api/aidev/route', { text: LONG_BRIEF, preferEngine: 'codex', model: 'astra' });
+assert.equal(res.status, 200, JSON.stringify(res.body));
+assert.equal(res.body.plan.engine, 'codex'); assert.equal(res.body.plan.model, 'astra');
+assert.equal(judgedCommand, LONG_BRIEF, 'the judge reads the whole brief, its last lines included');
 assert.equal(roleAssignCalls, 0, 'no role-assign turn');
 assert.equal(count('SELECT COUNT(*) AS n FROM decision_log WHERE orchestration IS NOT NULL'), 0);
 // admin mode leaves out a non-admin account
