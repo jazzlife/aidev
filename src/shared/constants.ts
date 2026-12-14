@@ -89,6 +89,16 @@ export const MAX_FILE_UPLOAD_SIZE_BYTES = MAX_FILE_UPLOAD_SIZE_MB * 1024 * 1024;
 /** Human-readable form of the size limit, shown in the file tree header and in upload errors. */
 export const MAX_FILE_UPLOAD_SIZE_LABEL = `${MAX_FILE_UPLOAD_SIZE_MB}MB`;
 
+/**
+ * Largest single chat attachment (`/api/assets/files`), in megabytes, so short screen recordings and videos fit.
+ * Must match the server's `MAX_CHAT_ATTACHMENT_BYTES`. Each file goes in its own request, which keeps every
+ * request under Cloudflare's 100MB request-body limit in front of dev.nado.work. Used by the desktop and mobile composers.
+ */
+export const MAX_CHAT_ATTACHMENT_SIZE_MB = 90;
+
+/** `MAX_CHAT_ATTACHMENT_SIZE_MB` in bytes, for comparing against `File.size` before attaching. */
+export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_MB * 1024 * 1024;
+
 // ---------------------------
 
 //----------------- GIT CHANGE GROUPS ------------

@@ -41,10 +41,15 @@ const upload = multer({
   },
 });
 
+// Largest chat attachment, sized for short videos. Must match the client's
+// MAX_CHAT_ATTACHMENT_SIZE_MB (src/shared/constants.ts). The clients send one
+// file per request so each stays under Cloudflare's 100MB request-body limit.
+const MAX_CHAT_ATTACHMENT_BYTES = 90 * 1024 * 1024;
+
 const attachmentUpload = multer({
   storage,
   limits: {
-    fileSize: 10 * 1024 * 1024,
+    fileSize: MAX_CHAT_ATTACHMENT_BYTES,
     files: 10,
   },
 });
@@ -72,11 +77,15 @@ router.post('/images', (req, res) => {
 /**
  * Stores provider-neutral chat attachments. Files of any MIME type are
  * accepted because providers inspect them as data through their file-reading
- * tools; uploads are capped at 10 files and 10MB per file.
+ * tools; uploads are capped at 10 files and 90MB per file.
  */
 router.post('/files', (req, res) => {
   attachmentUpload.array('files', 10)(req, res, (err: unknown) => {
     if (err) {
+      // A file over the limit is 413 so the composer can name it as too large.
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ error: `File too large (max ${MAX_CHAT_ATTACHMENT_BYTES / 1024 / 1024}MB)` });
+      }
       const message = err instanceof Error ? err.message : 'Upload failed';
       return res.status(400).json({ error: message });
     }

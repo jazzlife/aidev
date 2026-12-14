@@ -9,11 +9,11 @@ import type {
   SetStateAction,
   TouchEvent,
 } from 'react';
-import { useDropzone } from 'react-dropzone';
+import { useDropzone, type FileRejection } from 'react-dropzone';
 
 import { designHoldFor, GENERALIST, routingStore, shouldAskClarify, useAidevRouting, useDesignHolds, usePrejudge, type AidevSendDecoration } from '@/modules/aidev-router';
 import { api } from '@/shared/api';
-import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
+import { MAX_CHAT_ATTACHMENT_SIZE_BYTES, MAX_CHAT_ATTACHMENT_SIZE_MB, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { isAidevEngine } from '@/shared/utils';
 import { readUserPreference } from '@/shared/userSettings';
 import type { AidevEngine, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, SessionEstablishedOptions, QueuedDraft, SessionActivityMap, StatusCommandData,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
@@ -100,7 +100,7 @@ const createFakeSubmitEvent = () => {
 };
 
 const MAX_ATTACHMENT_COUNT = 10;
-const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+const ATTACHMENT_TOO_LARGE = `File too large (max ${MAX_CHAT_ATTACHMENT_SIZE_MB}MB)`;
 
 const isImageAttachment = (attachment: ChatAttachment) => {
   if (attachment.mimeType?.startsWith('image/')) return true;
@@ -115,23 +115,26 @@ const uploadAttachmentFiles = async (files: File[]): Promise<unknown[]> => {
     return [];
   }
 
-  const formData = new FormData();
-  files.forEach((file) => {
+  // One request per file: a few large videos together would pass Cloudflare's 100MB request limit.
+  const attachments: unknown[] = [];
+  for (const file of files) {
+    const formData = new FormData();
     formData.append('files', file);
-  });
 
-  const response = await api.assets.uploadFiles(formData);
+    const response = await api.assets.uploadFiles(formData);
 
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to upload files');
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.error || (response.status === 413 ? `${file.name}: file too large` : 'Failed to upload files'));
+    }
+
+    const result = await response.json();
+    if (!Array.isArray(result.attachments) || result.attachments.length !== 1) {
+      throw new Error('File upload returned an incomplete result');
+    }
+    attachments.push(result.attachments[0]);
   }
-
-  const result = await response.json();
-  if (!Array.isArray(result.attachments) || result.attachments.length !== files.length) {
-    throw new Error('File upload returned an incomplete result');
-  }
-  return result.attachments;
+  return attachments;
 };
 
 
@@ -595,7 +598,12 @@ export function useChatComposerState({
     lastAutosizedInputRef.current = target.value;
   }, []);
 
-  const handleAttachmentFiles = useCallback((files: File[]) => {
+  const handleAttachmentFiles = useCallback((files: File[], rejections: FileRejection[] = []) => {
+    // Files the dropzone refused never reach the list below, so they are named here or they vanish silently.
+    const errors = new Map<string, string>();
+    rejections.forEach(({ file, errors: reasons }) => {
+      errors.set(file.name || 'Unknown file', reasons.some((reason) => reason.code === 'file-too-large') ? ATTACHMENT_TOO_LARGE : reasons[0]?.message || 'File not accepted');
+    });
     const validFiles = files.filter((file) => {
       try {
         if (!file || typeof file !== 'object') {
@@ -603,13 +611,8 @@ export function useChatComposerState({
           return false;
         }
 
-        if (file.size > MAX_ATTACHMENT_SIZE) {
-          const fileName = file.name || 'Unknown file';
-          setFileErrors((previous) => {
-            const next = new Map(previous);
-            next.set(fileName, 'File too large (max 10MB)');
-            return next;
-          });
+        if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+          errors.set(file.name || 'Unknown file', ATTACHMENT_TOO_LARGE);
           return false;
         }
 
@@ -620,6 +623,8 @@ export function useChatComposerState({
       }
     });
 
+    // Each attach replaces the last attach's errors, so a fixed retry clears the message.
+    setFileErrors(errors);
     if (validFiles.length > 0) {
       setAttachedFiles((previous) => [...previous, ...validFiles].slice(0, MAX_ATTACHMENT_COUNT));
     }
@@ -629,8 +634,9 @@ export function useChatComposerState({
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const items = Array.from(event.clipboardData.items);
 
+      // Any pasted file (a video copied in Finder too), not only screenshots.
       items.forEach((item) => {
-        if (!item.type.startsWith('image/')) {
+        if (item.kind !== 'file') {
           return;
         }
         const file = item.getAsFile();
@@ -640,18 +646,14 @@ export function useChatComposerState({
       });
 
       if (items.length === 0 && event.clipboardData.files.length > 0) {
-        const files = Array.from(event.clipboardData.files);
-        const imageFiles = files.filter((file) => file.type.startsWith('image/'));
-        if (imageFiles.length > 0) {
-          handleAttachmentFiles(imageFiles);
-        }
+        handleAttachmentFiles(Array.from(event.clipboardData.files));
       }
     },
     [handleAttachmentFiles],
   );
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
-    maxSize: MAX_ATTACHMENT_SIZE,
+    maxSize: MAX_CHAT_ATTACHMENT_SIZE_BYTES,
     maxFiles: MAX_ATTACHMENT_COUNT,
     onDrop: handleAttachmentFiles,
     noClick: true,

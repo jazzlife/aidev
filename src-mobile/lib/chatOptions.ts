@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { api, readDefaultPermissionMode, readUserPreference, type LLMProvider, type PermissionMode } from '@/modules/chat-core';
-import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
+import { MAX_CHAT_ATTACHMENT_SIZE_BYTES, MAX_CHAT_ATTACHMENT_SIZE_MB, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 
 /**
  * What a chat send carries besides its text (C-12.2), built like the workbench's `buildSendOptions`: the conversation's
@@ -123,25 +123,28 @@ export function buildSendOptions(provider: LLMProvider, permissionMode: string):
 // ---- attachments ---------------------------------------------------------------------------------------
 /** The server's limits (`/api/assets/files`). */
 export const MAX_ATTACHMENTS = 10;
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export type UploadedAttachment = { path?: string; name?: string; mimeType?: string; size?: number };
 
 /** Stores the files on the runtime; the send then names them in `options.attachments`. */
 export async function uploadAttachments(files: File[]): Promise<UploadedAttachment[]> {
-  if (!files.length) return [];
-  const form = new FormData();
-  for (const file of files) form.append('files', file);
-  const response = await api.assets.uploadFiles(form);
-  const body = await response.json().catch(() => null) as { attachments?: UploadedAttachment[]; error?: string } | null;
-  if (!response.ok) throw new Error(body?.error || `첨부를 올리지 못했습니다 (${response.status})`);
-  if (!Array.isArray(body?.attachments) || body.attachments.length !== files.length) throw new Error('첨부 일부를 올리지 못했습니다');
-  return body.attachments;
+  // One request per file: a few large videos together would pass Cloudflare's 100MB request limit.
+  const uploaded: UploadedAttachment[] = [];
+  for (const file of files) {
+    const form = new FormData();
+    form.append('files', file);
+    const response = await api.assets.uploadFiles(form);
+    const body = await response.json().catch(() => null) as { attachments?: UploadedAttachment[]; error?: string } | null;
+    if (!response.ok) throw new Error(body?.error || (response.status === 413 ? `${file.name}: 파일이 너무 큽니다` : `첨부를 올리지 못했습니다 (${response.status})`));
+    if (!Array.isArray(body?.attachments) || body.attachments.length !== 1) throw new Error('첨부 일부를 올리지 못했습니다');
+    uploaded.push(body.attachments[0]);
+  }
+  return uploaded;
 }
 
 /** Why a picked file cannot go (null when it can). */
 export function attachmentProblem(files: File[], adding: File): string | null {
   if (files.length >= MAX_ATTACHMENTS) return `첨부는 ${MAX_ATTACHMENTS}개까지입니다`;
-  if (adding.size > MAX_ATTACHMENT_BYTES) return `${adding.name}: 10MB를 넘습니다`;
+  if (adding.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) return `${adding.name}: ${MAX_CHAT_ATTACHMENT_SIZE_MB}MB를 넘습니다`;
   return null;
 }

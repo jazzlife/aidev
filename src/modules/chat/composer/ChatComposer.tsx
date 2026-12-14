@@ -423,19 +423,26 @@ export default function ChatComposer({
             </div>
           )}
 
-          {attachedFiles.length > 0 && (
+          {(attachedFiles.length > 0 || fileErrors.size > 0) && (
             <PromptInputHeader>
               <div className="rounded-xl bg-muted/40 p-2">
-                <div className="flex flex-wrap gap-2">
-                  {attachedFiles.map((file, index) => (
-                    <ComposerAttachment
-                      key={`${file.name}-${file.lastModified}-${index}`}
-                      file={file}
-                      onRemove={() => onRemoveAttachment(index)}
-                      error={fileErrors.get(file.name)}
-                    />
-                  ))}
-                </div>
+                {attachedFiles.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {attachedFiles.map((file, index) => (
+                      <ComposerAttachment
+                        key={`${file.name}-${file.lastModified}-${index}`}
+                        file={file}
+                        onRemove={() => onRemoveAttachment(index)}
+                      />
+                    ))}
+                  </div>
+                )}
+                {/* Files refused at attach time are not in the list above; say why here. */}
+                {[...fileErrors].map(([name, error]) => (
+                  <p key={name} role="alert" className="px-1 pt-1 text-xs text-destructive">
+                    {name}: {error}
+                  </p>
+                ))}
               </div>
             </PromptInputHeader>
           )}

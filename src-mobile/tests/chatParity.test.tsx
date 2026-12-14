@@ -116,7 +116,7 @@ describe('composer', () => {
     expect(screen.queryByLabelText('지금 개입')).toBeNull();
   });
 
-  it('attaches files (10 at most, 10MB each) and shows the permission-mode pill', () => {
+  it('attaches files (10 at most, 90MB each) and shows the permission-mode pill', () => {
     const onSend = vi.fn(() => true); const onMode = vi.fn();
     // jsdom has no object URLs
     const created = vi.fn(() => 'blob:x');
@@ -124,10 +124,10 @@ describe('composer', () => {
     render(<Composer busy={false} onSend={onSend} onAbort={vi.fn()} mode={{ label: '편집 허용', onOpen: onMode }} />);
     const input = screen.getByTestId('composer-file-input');
     const shot = new File(['png'], 'shot.png', { type: 'image/png' });
-    const huge = new File(['x'], 'huge.zip'); Object.defineProperty(huge, 'size', { value: 11 * 1024 * 1024 });
+    const huge = new File(['x'], 'huge.zip'); Object.defineProperty(huge, 'size', { value: 91 * 1024 * 1024 });
     fireEvent.change(input, { target: { files: [shot, huge] } });
     expect(screen.getByAltText('shot.png')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('huge.zip: 10MB를 넘습니다');
+    expect(screen.getByRole('alert').textContent).toContain('huge.zip: 90MB를 넘습니다');
     expect(created).toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('권한 모드: 편집 허용'));
     expect(onMode).toHaveBeenCalled();
@@ -159,9 +159,11 @@ describe('send options', () => {
     expect(state!.mode).toBe('default');
   });
 
-  it('uploads the files as "files" and returns what the send names', async () => {
-    const attachments = await uploadAttachments([new File(['png'], 'shot.png', { type: 'image/png' })]);
-    expect((api.assets.uploadFiles.mock.calls[0]?.[0] as FormData).getAll('files')).toHaveLength(1);
+  it('uploads each file as "files" in its own request and returns what the send names', async () => {
+    api.assets.uploadFiles.mockClear();
+    const attachments = await uploadAttachments([new File(['png'], 'shot.png', { type: 'image/png' }), new File(['mp4'], 'clip.mp4', { type: 'video/mp4' })]);
+    expect(api.assets.uploadFiles.mock.calls.map(([form]) => (form as FormData).getAll('files').length)).toEqual([1, 1]);
+    expect(attachments).toHaveLength(2);
     expect(attachments[0]?.path).toBe('/a/1.png');
   });
 });
