@@ -148,7 +148,9 @@ export function UsageLimitPanel({ compact = false, frame = (panel) => panel }: {
   // one clock per render: the reset times are relative to it
   const now = Date.now();
   const palette = compact ? MOBILE : WORKBENCH;
-  const Chevron = expanded ? ChevronUp : ChevronDown;
+  // the chevron points where the details open: the workbench docks the panel at the sidebar's bottom, so they grow
+  // upward; the mobile drawer lists it inline, so they grow downward
+  const Chevron = compact === expanded ? ChevronUp : ChevronDown;
   const toggle = (
     <button type="button" aria-label={expanded ? '접기' : '자세히'} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className={`ml-auto shrink-0 rounded ${compact ? 'p-1' : 'p-0.5'} ${palette.muted} hover:opacity-70`}>
       <Chevron size={compact ? 16 : 14} />

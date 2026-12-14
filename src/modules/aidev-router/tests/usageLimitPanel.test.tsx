@@ -81,8 +81,11 @@ test('at rest one summary line: each engine\'s logo, its fullest account window\
   assert.equal(screen.getByTestId('usage-summary-bar-codex').style.width, '75%');
   assert.ok(screen.getByTestId('usage-summary-bar-codex').classList.contains('bg-amber-500'));
   assert.equal(screen.queryByTestId('usage-claude'), null, 'no details at rest');
+  // docked at the sidebar's bottom, the details open upward: the chevron points up, then down to fold them
+  assert.ok(screen.getByRole('button', { name: '자세히' }).querySelector('.lucide-chevron-up'));
   fireEvent.click(screen.getByRole('button', { name: '자세히' }));
   assert.match(screen.getByTestId('usage-claude').textContent ?? '', /주간 · 별도 모델/);
+  assert.ok(screen.getByRole('button', { name: '접기' }).querySelector('.lucide-chevron-down'));
   fireEvent.click(screen.getByRole('button', { name: '접기' }));
   assert.equal(screen.queryByTestId('usage-claude'), null);
 });
