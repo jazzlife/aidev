@@ -349,7 +349,7 @@ async function execute(task: Task, input: DelegateInput & { mode: DelegateMode }
   let routed: SubtaskRoute;
   try {
     routed = await callGateway('POST', '/route', {
-      text: input.task.slice(0, 32000), sessionId: ctx.appSessionId, projectPath: task.cwd,
+      text: input.task, sessionId: ctx.appSessionId, projectPath: task.cwd,
       subtask: { parent_run_id: task.conductorRunId, role: task.base.role ?? null, agent: task.base.agent ?? null, depth: input.depth ?? null },
     }) as unknown as SubtaskRoute;
   } catch (error) {

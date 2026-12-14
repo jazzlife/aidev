@@ -123,7 +123,7 @@ async function resumeSession(sessionId: string, rows: DelegatePauseRow[]): Promi
   const options = JSON.parse(base.resume_options || '{}') as Record<string, unknown>;
   let routed: ResumeRoute;
   try {
-    routed = await callGateway('POST', '/route', { text: content.slice(0, 32000), sessionId, resume: true, projectPath: typeof options.projectPath === 'string' ? options.projectPath : null }) as unknown as ResumeRoute;
+    routed = await callGateway('POST', '/route', { text: content, sessionId, resume: true, projectPath: typeof options.projectPath === 'string' ? options.projectPath : null }) as unknown as ResumeRoute;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // the gateway does not take the chat as an orchestration chat (the switch was turned off, or — 2026-12-11 StepTicker —

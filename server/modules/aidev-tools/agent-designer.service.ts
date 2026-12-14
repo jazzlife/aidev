@@ -110,7 +110,7 @@ export function parseAgentDraft(text: string): AgentDraft | null {
 export function buildDesignRequest(input: Pick<AgentDesignInput, 'command' | 'proposal' | 'catalog'>): string {
   const proposal = input.proposal;
   return [
-    `## 사용자의 명령 (진행 중인 대화의 한 턴 — 범용 agent가 이미 처리 중이다. 설계의 근거로만 쓴다)\n${input.command.slice(0, 4000)}`,
+    `## 사용자의 명령 (진행 중인 대화의 한 턴 — 범용 agent가 이미 처리 중이다. 설계의 근거로만 쓴다)\n${input.command}`,
     `## 현재 카탈로그 (name: routing hint)\n${input.catalog}`,
     proposal ? `## 라우터가 판단한 필요한 전문 분야\n- 이름 제안: ${proposal.name}\n- 분야: ${proposal.domain}\n- 설명: ${proposal.description}\n- 핵심 기술: ${proposal.technologies.join(', ')}\n이 분야를 정확히 전문으로 하는 agent를 설계할 것(기존 agent와 겹치지 않게).` : null,
     '원래 명령은 수행하지 않는다. 설계만 하고 <aidev-agent> 블록 하나를 출력한다.',

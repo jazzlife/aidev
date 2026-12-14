@@ -71,7 +71,8 @@ router.post('/specialist-judge', asyncHandler(async (req: Request, res: Response
 /** Gateway → runtime: which model the user gave the conductor and each role in an orchestration chat's command (ORCHESTRATION-PLAN §4.1). */
 router.post('/role-assign', asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 32000) : '';
+  // the whole command: role assignments are often its last lines (2026-12-14: a 51 000-character brief lost them past 32 000)
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text) { res.status(400).json({ success: false, error: 'text is required.' }); return; }
   const { engines, none } = sideEngines(body.engines, JUDGE_ENGINES);
   if (none) { res.status(409).json({ success: false, error: NO_SIDE_ENGINE }); return; }
