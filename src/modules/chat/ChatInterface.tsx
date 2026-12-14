@@ -31,7 +31,7 @@ import {
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
-import { AidevRouterBar, aidevApi, chatRouteOf, isPolicyProvider, ClarifyPrompt, announceRunComplete, changedFilesSince, DelegatePauseCard, EscalationCard, isOrchestrationChat, routingStore, sessionKey, useAidevRouting, useDelegatePauses, useEffortCap, useEscalation, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard } from '@/modules/aidev-router';
+import { AidevRouterBar, aidevApi, chatRouteOf, isPolicyProvider, ClarifyPrompt, announceRunComplete, changedFilesSince, DelegatePauseCard, EscalationCard, isOrchestrationChat, routingStore, sessionKey, useAidevRouting, useAllowedModels, useDelegatePauses, useEffortCap, useEscalation, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard } from '@/modules/aidev-router';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 
 type ChatInterfaceProps = {
@@ -487,6 +487,16 @@ function ChatInterface({
     setStoredProviderModel(target, model);
     if (routingStore.get().mode !== 'off' && isRoutedProvider(target)) routingStore.setOverrides({ model, engine: target });
   }, [isRoutedProvider, setStoredProviderModel]);
+  // The provider policy's allowed models (Settings → 프로바이더 → 범위): a stored default off them — Claude's `default`,
+  // which runs Sonnet — moves to the strongest allowed model, and the new-chat card lists only those (2026-12-14).
+  const { isAllowed: isModelAllowed, allowedDefault } = useAllowedModels();
+  useEffect(() => {
+    for (const engine of AIDEV_ENGINES) {
+      const options = providerModelCatalog[engine]?.OPTIONS;
+      const next = options?.length ? allowedDefault(engine, providerModels[engine], options) : null;
+      if (next) setStoredProviderModel(engine, next);
+    }
+  }, [allowedDefault, providerModelCatalog, providerModels, setStoredProviderModel]);
   const pinnedModel = routingState.overrides.model;
   const pinnedEffort = routingState.overrides.effort;
   // this chat's own last plan: a chat not routed yet on this page shows "자동"
@@ -577,6 +587,7 @@ function ChatInterface({
             textareaRef={textareaRef}
             providerModels={providerModels}
             setProviderModel={selectNewChatModel}
+            isModelAllowed={isModelAllowed}
             providerModelCatalog={providerModelCatalog}
             providerModelActions={providerModelActions}
             providerModelsLoading={providerModelsLoading}

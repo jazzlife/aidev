@@ -27,7 +27,12 @@ export function useProviderPolicy() {
     finally { setSaving(false); }
   }, []);
   /** One provider's range; the gateway checks it as a whole. */
-  const setProvider = useCallback((patch: ProviderPolicyPatch) => apply(() => aidevApi.setProviderPolicy(patch)), [apply]);
+  const setProvider = useCallback((patch: ProviderPolicyPatch) => apply(async () => {
+    const next = await aidevApi.setProviderPolicy(patch);
+    // the new-chat card (useAllowedModels) follows the range at once
+    window.dispatchEvent(new Event(PROVIDER_MODELS_CHANGED_EVENT));
+    return next;
+  }), [apply]);
   /** The work order; [] = the learned weights decide. */
   const setWorkPriority = useCallback((order: Engine[]) => apply(async () => { await aidevApi.setEnginePriority(order.length ? order : null); return aidevApi.providerPolicy(); }), [apply]);
   /** The verification order; [] = the worker's other provider first. */

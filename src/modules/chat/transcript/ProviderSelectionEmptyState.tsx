@@ -55,6 +55,8 @@ type ProviderSelectionEmptyStateProps = {
   providerModels: Record<LLMProvider, string>;
   /** Records the pick as this provider's default and persists it. */
   setProviderModel: (provider: LLMProvider, model: string) => void;
+  /** Whether the user's provider policy allows a model; the list offers only those. */
+  isModelAllowed: (provider: LLMProvider, model: string) => boolean;
   providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   providerModelActions: ProviderModelActions;
   providerModelsLoading: boolean;
@@ -93,6 +95,7 @@ export default function ProviderSelectionEmptyState({
   textareaRef,
   providerModels,
   setProviderModel,
+  isModelAllowed,
   providerModelCatalog,
   providerModelActions,
   providerModelsLoading,
@@ -127,9 +130,9 @@ export default function ProviderSelectionEmptyState({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
-      models: providerModelCatalog[meta.id]?.OPTIONS ?? [],
+      models: (providerModelCatalog[meta.id]?.OPTIONS ?? []).filter((option) => isModelAllowed(meta.id, option.value)),
     })),
-    [providerModelCatalog],
+    [isModelAllowed, providerModelCatalog],
   );
 
   const nextTaskPrompt = t("tasks.nextTaskPrompt", {

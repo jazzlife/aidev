@@ -54,6 +54,8 @@ export { useChatEffortCap } from '@/modules/aidev-router/hooks/useChatEffortCap'
 // Model floor per engine (workbench settings/router bar + mobile settings/routing sheet) — 2026-10-07.
 export { useModelFloor, MODEL_LABEL } from '@/modules/aidev-router/hooks/useModelFloor';
 export { useChatModelFloor } from '@/modules/aidev-router/hooks/useChatModelFloor';
+// The models the provider policy allows per engine (workbench new-chat provider card) — 2026-12-14.
+export { useAllowedModels } from '@/modules/aidev-router/hooks/useAllowedModels';
 // Orchestration (ORCHESTRATION-PLAN §4.0, §7.3): the new-chat toggle (workbench router bar + mobile router chip) and an
 // orchestration chat's paused turns (both apps; the card is the workbench's, the mobile app draws its own).
 export { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrchestration';

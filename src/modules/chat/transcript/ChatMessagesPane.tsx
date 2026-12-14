@@ -42,6 +42,8 @@ type ChatMessagesPaneProps = {
   textareaRef: RefObject<HTMLTextAreaElement>;
   providerModels: Record<LLMProvider, string>;
   setProviderModel: (provider: LLMProvider, model: string) => void;
+  /** Whether the user's provider policy allows a model (the new-chat card lists only those). */
+  isModelAllowed: (provider: LLMProvider, model: string) => boolean;
   providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   providerModelActions: ProviderModelActions;
   providerModelsLoading: boolean;
@@ -96,6 +98,7 @@ function ChatMessagesPane({
   textareaRef,
   providerModels,
   setProviderModel,
+  isModelAllowed,
   providerModelCatalog,
   providerModelActions,
   providerModelsLoading,
@@ -205,6 +208,7 @@ function ChatMessagesPane({
           textareaRef={textareaRef}
           providerModels={providerModels}
           setProviderModel={setProviderModel}
+          isModelAllowed={isModelAllowed}
           providerModelCatalog={providerModelCatalog}
           providerModelActions={providerModelActions}
           providerModelsLoading={providerModelsLoading}
