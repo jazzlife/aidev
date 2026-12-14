@@ -64,6 +64,8 @@ assert.ok(namesModels('구현은 솔이 해', dictionary));
 assert.ok(asksConducting('opus의 지휘하에 gemini가 Lakmon을 최적화해', dictionary), 'a conductor and a worker named');
 assert.ok(!asksConducting('지휘자 화면을 만들어줘', dictionary), 'no model named');
 assert.ok(!asksConducting('opus로 로그인 화면을 만들어줘', dictionary), 'a model, but no one conducts');
+// 2026-12-14: a long brief's design word and a model name far apart are no ask
+assert.ok(!asksConducting(`Restrained orchestration of light. ${'장면 묘사. '.repeat(40)}Do not add excessive neon strips.`, dictionary), 'the word and the name far apart');
 assert.deepEqual(resolveName(store, uid, 'neon').spec, { engine: 'gemini', model: 'gemini-neon' }, 'neon: the family before its orchestrator variant');
 assert.deepEqual(resolveName(store, uid, 'gemini-4-neon').spec, { engine: 'gemini', model: 'gemini-4-neon' }, 'a version named exactly runs that version');
 assert.deepEqual(resolveName(store, uid, 'opus').spec, { engine: 'claude', model: 'opus' }, 'opus: Claude\'s own');
@@ -173,6 +175,9 @@ await call('PUT', `/api/aidev/runs/${askedRun}/session`, { session_id: 'chat-ask
 assert.ok((await call('GET', '/api/aidev/session-settings/chat-asked')).body.orchestration, 'the chat became an orchestration chat');
 res = await call('POST', '/api/aidev/route', { text: 'opus의 지휘하에 gemini가 Lakmon을 최적화해', sessionId: 'chat-n', sessionEngine: 'claude' });
 assert.equal('orchestration' in res.body, false, 'an ongoing plain chat stays plain');
+res = await call('POST', '/api/aidev/route', { text: 'opus의 지휘하에 gemini가 Lakmon을 최적화해', preferEngine: 'codex', model: 'astra' });
+assert.equal('orchestration' in res.body, false, 'a new chat the user pinned to one model stays a single-model chat');
+assert.deepEqual([res.body.plan.engine, res.body.plan.model], ['codex', 'astra']);
 roleAssignAnswer = READING;
 console.log('PASS OR-41 plain chats stay plain; a new chat asking for a conductor starts as one');
 

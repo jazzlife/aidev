@@ -84,11 +84,13 @@ export function adoptOnSessionAttached(store: Store, userId: number, before: Run
 /**
  * A new chat's first command that asks one model to conduct others ("opus의 지휘하에 gemini가 …") starts it as an
  * orchestration chat even without the toggle (2026-12-12: Lakmon started that way as a plain chat, and its Claude ran agy
- * itself on a model it picked). It must name a model or an engine, so a word alone ("지휘자 화면") is not enough.
+ * itself on a model it picked). It must name a model or an engine near that word, so a word alone ("지휘자 화면") is not enough.
  */
 export function asksConducting(text: string, dictionary: string[]): boolean {
-  return /지휘|오케스트레이션|orchestrat/i.test(text) && namesModels(text, dictionary);
+  // the name must stand next to the word: a long brief's "Restrained orchestration" with "neon strips" far below is no ask
+  return [...text.matchAll(/지휘|오케스트레이션|orchestrat/gi)].some((m) => namesModels(text.slice(Math.max(0, m.index - CONDUCT_REACH), m.index + m[0].length + CONDUCT_REACH), dictionary));
 }
+const CONDUCT_REACH = 60;
 
 // ---- names the user may give (§4.2, §4.3) ----------------------------------------------------------
 const FIXED_NAMES: Array<{ names: string[]; engine: Engine; model: string }> = [

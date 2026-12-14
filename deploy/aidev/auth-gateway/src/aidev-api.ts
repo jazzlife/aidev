@@ -286,8 +286,10 @@ export function createAidevApi(deps: AidevDeps) {
     const uid = session.user.id;
     if (!delegationAllowed(store, uid)) return null;
     const sid = input.sessionId ?? null;
-    // a new chat whose first command asks for a conductor is one, toggle or not (an ongoing plain chat stays plain)
-    if (!sid && !requested && asksConducting(input.text, nameDictionary(store, uid))) requested = true;
+    // a new chat whose first command asks for a conductor is one, toggle or not (an ongoing plain chat stays plain) — not when
+    // the user pinned one model for it: that is a single-model chat (2026-12-14: a pinned Astra brief became orchestration)
+    const pinned = Boolean(input.preferEngine || input.model);
+    if (!sid && !requested && !pinned && asksConducting(input.text, nameDictionary(store, uid))) requested = true;
     let stored: Orchestration | null = sid ? sessionOrchestration(store, uid, sid) : null;
     // the chat's first run had no end report yet (cut in), or this is its first send with an id: written once, guarded, with
     // what its first command decided (the app names that decision)
