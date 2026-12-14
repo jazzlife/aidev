@@ -15,7 +15,7 @@ import type {
   SessionEstablishedOptions,
   SessionNavigationOptions,
 } from '@/shared/types';
-import type { AidevEngine } from '@/shared/types';
+import type { AidevEngine, LLMProvider } from '@/shared/types';
 import { AIDEV_ENGINES, ENGINE_LABELS, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { isAidevEngine, parseProviderUsageLimit } from '@/shared/utils';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
@@ -479,8 +479,14 @@ function ChatInterface({
   // Routing covers chats on the engines the account routes to. A chat on another provider (an old Cursor or OpenCode
   // session) is sent unrouted and keeps its own model picker. Until the engines are known, the offered providers
   // (Claude, Codex, Gemini — on for every account) count as routed.
-  const routedProvider = isPolicyProvider(provider) && (effortLadder ? Boolean(effortLadder[provider]) : provider !== 'opencode');
-  const routingOn = routingState.mode !== 'off' && routedProvider;
+  const isRoutedProvider = useCallback((target: string): target is AidevEngine => isPolicyProvider(target) && (effortLadder ? Boolean(effortLadder[target]) : target !== 'opencode'), [effortLadder]);
+  const routingOn = routingState.mode !== 'off' && isRoutedProvider(provider);
+  // A new chat's provider card (ProviderSelectionEmptyState) stores the provider's default, which routing ignores: while
+  // routing, the pick also pins the router to that engine and model — "Codex · Astra" there ran on Claude by priority.
+  const selectNewChatModel = useCallback((target: LLMProvider, model: string) => {
+    setStoredProviderModel(target, model);
+    if (routingStore.get().mode !== 'off' && isRoutedProvider(target)) routingStore.setOverrides({ model, engine: target });
+  }, [isRoutedProvider, setStoredProviderModel]);
   const pinnedModel = routingState.overrides.model;
   const pinnedEffort = routingState.overrides.effort;
   // this chat's own last plan: a chat not routed yet on this page shows "자동"
@@ -570,7 +576,7 @@ function ChatInterface({
             setProvider={setProvider}
             textareaRef={textareaRef}
             providerModels={providerModels}
-            setProviderModel={setStoredProviderModel}
+            setProviderModel={selectNewChatModel}
             providerModelCatalog={providerModelCatalog}
             providerModelActions={providerModelActions}
             providerModelsLoading={providerModelsLoading}
