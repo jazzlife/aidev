@@ -32,12 +32,16 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
     ("codex", "codex", &["--version"]),
     ("gemini", "gemini", &["--version"]),
     ("opencode", "opencode", &["--version"]),
+    // ego lite's AI browser CLI: agents test web pages on this PC with it instead of clicking the browser window
+    ("ego-browser", "ego-browser", &["--version"]),
 ];
 /// npm-installed commands are .cmd shims on Windows: run them through cmd.exe.
 #[cfg(windows)]
-const NPM_SHIMS: &[&str] = &["npm", "claude", "codex", "gemini", "opencode"];
+const NPM_SHIMS: &[&str] = &["npm", "claude", "codex", "gemini", "opencode", "ego-browser"];
 
-async fn first_line(cmd: &str, args: &[&str]) -> Option<String> {
+/// `path`: the user's shell PATH (exec::user_path) — the PATH remote_exec jobs get, so a tool in ~/.local/bin, nvm or
+/// Homebrew counts here as it does there (a launchd/systemd service starts with a bare PATH).
+async fn first_line(cmd: &str, args: &[&str], path: Option<&str>) -> Option<String> {
     let mut c = Command::new(cmd);
     c.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).no_window();
     #[cfg(windows)]
@@ -47,7 +51,23 @@ async fn first_line(cmd: &str, args: &[&str]) -> Option<String> {
             c.args(["/C", cmd]).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).no_window();
         }
     }
+    if let Some(path) = path {
+        c.env("PATH", path);
+        #[cfg(unix)]
+        {
+            // Command::new looks the program up in the runner's own PATH, not the child's
+            if let Some(found) = std::env::split_paths(path).map(|d| d.join(cmd)).find(|p| p.is_file()) {
+                let mut f = Command::new(found);
+                f.args(args).env("PATH", path).stdin(std::process::Stdio::null()).kill_on_drop(true).no_window();
+                c = f;
+            }
+        }
+    }
     let out = tokio::time::timeout(PROBE_TIMEOUT, c.output()).await.ok()?.ok()?;
+    // a missing command run through cmd /C prints "'x' is not recognized …" and fails: not a version
+    if !out.status.success() {
+        return None;
+    }
     let text = if out.stdout.is_empty() { out.stderr } else { out.stdout };
     let line = String::from_utf8_lossy(&text).lines().map(str::trim).find(|l| !l.is_empty())?.to_string();
     Some(line.chars().take(120).collect())
@@ -119,7 +139,9 @@ pub fn platform() -> &'static str {
 }
 
 pub async fn collect(cfg: &crate::config::Config) -> Value {
-    let probes = TOOLS.iter().map(|(name, cmd, args)| async move { (*name, first_line(cmd, args).await) });
+    let path = tokio::task::spawn_blocking(crate::exec::user_path).await.ok().flatten();
+    let path = path.as_deref();
+    let probes = TOOLS.iter().map(|(name, cmd, args)| async move { (*name, first_line(cmd, args, path).await) });
     let results = futures_util::future::join_all(probes).await;
     let mut tools = serde_json::Map::new();
     for (name, version) in results {
@@ -132,7 +154,7 @@ pub async fn collect(cfg: &crate::config::Config) -> Value {
     let (adb_bin, sdb_bin) = (adb_bin.ok().flatten(), sdb_bin.ok().flatten());
     for (name, bin) in [("adb", &adb_bin), ("sdb", &sdb_bin)] {
         if let (false, Some(bin)) = (tools.contains_key(name), bin) {
-            if let Some(v) = first_line(&bin.display().to_string(), &["version"]).await {
+            if let Some(v) = first_line(&bin.display().to_string(), &["version"], None).await {
                 tools.insert(name.to_string(), json!(v));
             }
         }

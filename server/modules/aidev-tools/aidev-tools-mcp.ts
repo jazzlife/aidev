@@ -315,6 +315,7 @@ const tools: ToolDefinition[] = [
       'Use the mouse and keyboard in one program window on one of the user\'s machines — click buttons, fill fields, press keys, scroll — e.g. to drive a desktop app, an emulator or a dialog while testing.',
       'Take remote_screenshot of the window first; give x, y as pixel positions in that screenshot together with its width/height as imageWidth/imageHeight (or as fractions 0-1 of the window). Look again with remote_screenshot afterwards.',
       'Needs the owner\'s remote-control consent on that PC (`aidev-runner consent control on`). Every call is recorded.',
+      'Not for web pages: drive them through remote_exec — with the `ego-browser` CLI when the PC has it (ego lite; `ego-browser skill` prints how), else a Chromium browser (Chrome/Edge/Brave) started with its own profile over CDP or Playwright. Click a browser window only when neither works.',
     ].join(' '),
     inputSchema: {
       type: 'object',
