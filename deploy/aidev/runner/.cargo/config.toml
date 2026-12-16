@@ -2,3 +2,14 @@
 # Swift runtime they bring. An older Mac is refused with "needs a newer macOS" instead of crashing at launch.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "13.0"
+
+# Windows: the C runtime linked into the exe (2026-12-16) — a freshly installed Windows has no Visual C++ runtime
+# (VCRUNTIME140.dll), and a runner that needed it died at launch without a word, so pairing a new PC did nothing.
+# The runner is one file that runs on any Windows 10/11; C code built through `cc` follows (/MT), and libvpx is
+# built to match (scripts/build-libvpx.ps1, --enable-static-msvcrt). build-windows.ps1 refuses an exe that still
+# imports a Visual C++ runtime DLL.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

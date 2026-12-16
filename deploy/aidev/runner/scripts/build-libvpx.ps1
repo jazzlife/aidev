@@ -4,7 +4,8 @@
   vendor\libvpx\<rust target>\lib\vpx.lib.
 
 .DESCRIPTION
-  libvpx's own Visual Studio 2022 project build (/MD, the C runtime Rust links by default). Needs Git, Visual Studio
+  libvpx's own Visual Studio 2022 project build with the static C runtime (/MT, --enable-static-msvcrt: vpxmt.lib), as
+  the runner links it (.cargo/config.toml crt-static — a fresh Windows has no Visual C++ runtime). Needs Git, Visual Studio
   2022 with C++ (for -Arch arm64 also its ARM64 build tools and the clang-cl toolset) and MSYS2 at C:\msys64 for libvpx's configure script; make,
   diffutils and yasm (the x64 assembly: libvpx's project files call yasm; UCRT64's — MSYS2 no longer builds MINGW64's) are added to MSYS2 here.
   The version is pinned: src\vpx_ffi.rs (bindgen) is generated from its headers. scripts/build-libvpx.sh: Linux, macOS.
@@ -22,7 +23,7 @@ $Out = Join-Path $Root "vendor\libvpx\$Triple"
 # ARM64 with clang-cl (libvpx's arm64-win64-vs17-clangcl): MSVC's ARM64 code generation broke the encoder — its
 # reconstruction drifted from the decoder's (bench --vp9-check on vm-win: PSNR 21-26 dB against 44 with clang or MSVC
 # x64, the same with SIMD off and one thread), which the viewer saw as red and blue streaks that stayed
-$Mark = if ($Arch -eq 'arm64') { "$Version clangcl" } else { $Version }
+$Mark = if ($Arch -eq 'arm64') { "$Version clangcl mt" } else { "$Version mt" }
 if ((Test-Path "$Out\lib\vpx.lib") -and ((Get-Content "$Out\VERSION" -ErrorAction SilentlyContinue) -eq $Mark)) { Write-Host "libvpx $Mark ($Triple): $Out"; exit 0 }
 
 # a native program's stderr (git's "tag is not a commit" note) would be an error record under Stop in Windows
@@ -55,13 +56,14 @@ $workU = (& "$Msys\usr\bin\cygpath.exe" -u $work).Trim()
 $sh = "cd '$workU' && '$srcU/configure' --target=$target " +
   '--disable-examples --disable-tools --disable-docs --disable-unit-tests --disable-webm-io --disable-libyuv ' +
   '--disable-vp8 --enable-vp9 --disable-vp9-decoder --enable-vp9-encoder --enable-realtime-only --enable-runtime-cpu-detect ' +
+  '--enable-static-msvcrt ' +
   '> configure.log 2>&1 || { tail -30 configure.log; exit 1; }; make -j4 > make.log 2>&1 || { tail -60 make.log; exit 1; }'
 $code = Invoke-Native "$Msys\usr\bin\bash.exe" @('--noprofile', '--norc', '-c', $sh)
 if ($code) { throw "libvpx 빌드 실패 ($code) — $work" }
 # the platform's own Release build (MSVC's ARM64 target also builds ARM64EC)
 $plat = if ($Arch -eq 'arm64') { 'ARM64' } else { 'x64' }
-$lib = Get-ChildItem $work -Recurse -Filter 'vpxmd.lib' | Where-Object { $_.FullName -match "\\$plat\\Release\\" } | Select-Object -First 1
-if (-not $lib) { throw "vpxmd.lib 이 만들어지지 않았습니다 — $work\make.log" }
+$lib = Get-ChildItem $work -Recurse -Filter 'vpxmt.lib' | Where-Object { $_.FullName -match "\\$plat\\Release\\" } | Select-Object -First 1
+if (-not $lib) { throw "vpxmt.lib 이 만들어지지 않았습니다 — $work\make.log" }
 New-Item -ItemType Directory -Force "$Out\lib" | Out-Null
 Copy-Item -Force $lib.FullName "$Out\lib\vpx.lib"
 Set-Content "$Out\VERSION" $Mark -NoNewline

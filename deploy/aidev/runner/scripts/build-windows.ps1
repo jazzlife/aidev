@@ -152,6 +152,16 @@ $lines = @(if (Test-Path $sums) { Get-Content $sums | Where-Object { $_ -notmatc
 Set-Content -Path $sums -Value $lines -Encoding ascii
 $machine = Get-PeMachine $out
 if ($machine -ne $Arch) { throw "$out 은 $machine 용입니다 (win-$Arch 이어야 함)" }
+# a freshly installed Windows has no Visual C++ runtime: the exe must need none (crt-static, .cargo/config.toml) — one
+# that imports VCRUNTIME140.dll dies at launch there without a word (2026-12-16: pairing a new PC did nothing)
+$vsDir = Find-Msvc
+$dumpbin = if ($vsDir) { Get-ChildItem "$vsDir\VC\Tools\MSVC\*\bin\Host*\*\dumpbin.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1 }
+if ($dumpbin) {
+  $deps = @(& $dumpbin.FullName /nologo /dependents $out | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() })
+  $vcrt = @($deps | Where-Object { $_ -match '^(vcruntime|msvcp|msvcr|concrt|vccorlib)' })
+  if ($vcrt.Count) { throw "$out 이(가) Visual C++ 런타임을 씁니다 ($($vcrt -join ', ')) — 새로 설치한 Windows에서는 실행되지 않습니다" }
+  Write-Host "의존 DLL (모두 Windows 기본): $($deps -join ', ')"
+} else { Write-Host '! dumpbin을 찾지 못해 DLL 의존성 확인을 건너뜁니다' }
 if ($Arch -eq $HostArch) {
   $v = & $out --version
   if ($LASTEXITCODE -ne 0) { throw "$out --version 실패 ($LASTEXITCODE)" }
