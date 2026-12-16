@@ -32,6 +32,8 @@ const OS_CHOICES: Array<{ id: string; label: string }> = [
   { id: 'linux-arm64-musl', label: '임베디드 Linux' }, { id: 'android', label: 'Android' },
 ];
 const POLL_MS = 5000;
+/** How often the served runner binaries are read again. */
+const FILES_POLL_MS = 60_000;
 
 /** The one-time code and the lines to paste on the PC, with copy and share (send them to the PC). */
 function PairingCard({ target, files, onRefresh }: { target: Target; files: RunnerFile[]; onRefresh: () => void }) {
@@ -88,10 +90,14 @@ export function TargetsScreen() {
     api.targets.list().then((r) => readApiJson<{ targets: Target[] }>(r)).then((body) => setTargets(body.targets)).catch((error: Error) => setNote(error.message));
   }, []);
   useEffect(() => {
-    api.targets.runnerDownloads().then((r) => readApiJson<{ files: RunnerFile[] }>(r)).then((body) => setFiles(body.files)).catch(() => setFiles([]));
+    // the served runner binaries are read again now and then: the pairing card's download line names the file the
+    // gateway serves now, also after a runner release shipped while this screen stayed open (a failed read keeps the last)
+    const loadFiles = () => { api.targets.runnerDownloads().then((r) => readApiJson<{ files: RunnerFile[] }>(r)).then((body) => setFiles(body.files)).catch(() => undefined); };
+    loadFiles();
     reload();
     const timer = window.setInterval(reload, POLL_MS);
-    return () => window.clearInterval(timer);
+    const filesTimer = window.setInterval(loadFiles, FILES_POLL_MS);
+    return () => { window.clearInterval(timer); window.clearInterval(filesTimer); };
   }, [reload]);
 
   const act = async (work: () => Promise<Response>, done?: string) => {

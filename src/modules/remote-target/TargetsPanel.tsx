@@ -38,6 +38,8 @@ type Target = {
 // full: agents never wait (the default) — every command is still recorded, pushed to the user and stoppable
 const POLICY_LABEL: Record<Target['policy'], string> = { full: '전체 권한 (확인 없음)', auto: '위험 명령만 확인', ask: '변경 명령은 확인', deny: '실행 금지' };
 const POLL_MS = 5000;
+/** How often the served runner binaries are read again (a release shipped while the panel is open). */
+const FILES_POLL_MS = 60_000;
 // a PC's name as agents write it (`target`); the gateway checks the same rule and that the owner has no other PC by that name
 const TARGET_NAME = /^[a-z0-9][a-z0-9-]{1,40}$/;
 // below this panel width the header buttons and the row badges keep only their icons (the text moves to the tooltip);
@@ -270,8 +272,13 @@ export function TargetsPanel() {
   const reload = useCallback(() => {
     api.targets.list().then((r) => readApiJson<{ targets: Target[] }>(r)).then((body) => setTargets(body.targets)).catch((error: Error) => setNote(error.message));
   }, []);
+  // refreshed while the panel stays open: a runner release shipped meanwhile shows as "업데이트 가능" and the pairing card
+  // downloads the file the gateway serves now (a failed refresh keeps the last list)
   useEffect(() => {
-    api.targets.runnerDownloads().then((r) => readApiJson<{ files: RunnerFile[] }>(r)).then((body) => setFiles(body.files)).catch(() => setFiles([]));
+    const loadFiles = () => { api.targets.runnerDownloads().then((r) => readApiJson<{ files: RunnerFile[] }>(r)).then((body) => setFiles(body.files)).catch(() => undefined); };
+    loadFiles();
+    const timer = window.setInterval(loadFiles, FILES_POLL_MS);
+    return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
     reload();
