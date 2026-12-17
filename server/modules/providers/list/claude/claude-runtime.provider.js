@@ -32,7 +32,7 @@ import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { aidevToolsService, composeAgentInstructions, sanitizeAidevOptions } from '@/modules/aidev-tools/index.js';
 import { claudeAuthStore, isClaudeAuthFailure, isClaudeUsageLimit } from '@/modules/providers/services/claude-auth-store.service.js';
 import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
-import { claudeCliModel, isModelScopedUsageLimit } from '@/shared/utils.js';
+import { claudeCliEnv, claudeCliModel, isModelScopedUsageLimit } from '@/shared/utils.js';
 import {
   createNotificationEvent,
   notifyBackgroundWorkCompleted,
@@ -292,7 +292,7 @@ function mapCliOptionsToSDK(options = {}) {
 
   // Forward all host env vars (e.g. ANTHROPIC_BASE_URL) to the subprocess.
   // Since SDK 0.2.113, options.env replaces process.env instead of overlaying it.
-  sdkOptions.env = { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS), ...(options.agentCliEnv ?? {}) };
+  sdkOptions.env = claudeCliEnv({ ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS), ...(options.agentCliEnv ?? {}) });
 
   // Resolve the executable eagerly on Windows because the SDK uses raw child_process.spawn,
   // which does not reliably follow npm's shell wrappers like cross-spawn does.

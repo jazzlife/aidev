@@ -749,6 +749,18 @@ export function claudeCliModel<T extends string | null | undefined>(model: T): T
 }
 
 /**
+ * The environment the Claude CLI runs a conversation in: `base` plus the auto-compact window. Claude Code
+ * 2.1.334+ compacts a 1M-context model's conversation at an "auto" window of about 400K (near 367K tokens);
+ * the agent auto-update (2026-12-13) took the runtime past it, and conversations that used to run to ~967K
+ * were compacted at ~368K. The whole window is kept, as before; a model with a smaller one is capped at its
+ * own by the CLI, and a CLAUDE_CODE_AUTO_COMPACT_WINDOW already in `base` wins. Used by the Claude chat
+ * runtime and the delegated Claude workers.
+ */
+export function claudeCliEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000', ...base };
+}
+
+/**
  * True for a Claude transcript row that records an API request rather than the conversation. Claude
  * Code 2.1.322 (2026-11-11) writes `api-request`, `api-request-shape` and `api-request-blob` rows into
  * the session JSONL next to the conversation; a blob carries a full `message` — every tool call again,
