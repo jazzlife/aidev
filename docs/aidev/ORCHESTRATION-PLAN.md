@@ -143,7 +143,7 @@
 - 엔진별 MCP 호출 제한: Codex 45분(`tool_timeout_sec 2700`)·OpenCode 45분(설정값), **agy(Gemini)는 3분**(12-09 실측, "MCP tool call … timed out after 3m0s"; ACP로 넘기는 서버 설정엔 제한 시간 칸이 없다) → Gemini 지휘자는 호출당 최대 150초만 기다리고 `running`을 돌려준다(`MAX_WAIT_SEC_BY_ENGINE`).
 - 출력: `{ status, taskId, role, agent, engine, model, effort, seconds, report, sessionId, runId, message? }`
   - `running` 아직 진행 중(`delegate_result`로 이어서) / `done` 보고 완료 / `paused` 사용량 한도로 일시정지(§7) / `expired` 하위 세션이 사라짐(지휘자 run 종료·런타임 재시작·20분 미사용) — 요약을 담아 새로 보낼 것 / `busy` 수정 잠금 중 / `unavailable` 스위치 꺼짐·오케스트레이션 세션 아님·엔진 로그아웃·지정 모델 없음 / `refused` 권한(§6.3)·상한 초과 / `failed` 실행 오류 / `cancelled` 지휘자 run이 끝나 중단됨.
-- 지휘자 지시문(`composeAgentInstructions`에 오케스트레이션 세션의 턴만 추가): 역할표, 위임 규칙(자기완결 지시·보고 재확인·수정 위임 중 직접 수정 금지), `paused`를 받으면 받은 결과까지 정리하고 사용자에게 일시정지를 알린 뒤 턴을 마칠 것.
+- 지휘자 지시문(`composeAgentInstructions`에 오케스트레이션 세션의 턴만 추가): 역할표, 위임 규칙(자기완결 지시·보고 재확인·수정 위임 중 직접 수정 금지; 12-18부터 지휘자는 작업을 직접 하지 않는다 — 역할표의 역할은 지휘자와 같은 모델이어도 그 역할로, 그 밖의 일은 role 없이 맡기고, 만족할 결과까지 확인·재지시), `paused`를 받으면 받은 결과까지 정리하고 사용자에게 일시정지를 알린 뒤 턴을 마칠 것.
 
 ## 6. 하위 작업 실행 (런타임 `delegate-task.service.ts`)
 ### 6.1 순서

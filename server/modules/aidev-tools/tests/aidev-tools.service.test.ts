@@ -114,5 +114,8 @@ test('an orchestration turn carries the named roles to the conductor\'s instruct
   // the conductor hands each worker only its piece, always in a new sub-conversation
   assert.match(text, /필요한 것만 쓴다.*다른 역할의 작업과 보고 원문·로그·너의 추론은 넣지 않는다/);
   assert.match(text, /맡길 때마다 새 하위 대화로 시작한다/);
+  // the conductor only conducts: a named role's work goes to that role even on the conductor's own model
+  assert.match(text, /직접 작업하지 않고 지휘에만 집중한다/);
+  assert.match(text, /그 역할의 모델이 너와 같아도 직접 하지 않는다/);
   assert.doesNotMatch(text, /sessionId/);
 });

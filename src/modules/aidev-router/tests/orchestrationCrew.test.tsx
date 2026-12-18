@@ -3,7 +3,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CREW_LEAVE_MS, crewFromStatus, reconcileCrew } from '@/modules/aidev-router/hooks/useOrchestrationCrew';
-import { roleCharacter } from '@/modules/aidev-router/utils/minimiSprites';
+import { MINIMI_SPRITES, roleCharacter } from '@/modules/aidev-router/utils/minimiSprites';
 import type { SessionListStatus, SessionWorker } from '@/shared/types';
 
 /**
@@ -34,6 +34,14 @@ describe('role looks', () => {
   });
   it('does not take a short word inside another one (build is not UI)', () => {
     expect(roleCharacter('build')).toBe('programmer');
+  });
+  it('has a sheet for every character in both themes: one conductor, three people per worker role', () => {
+    for (const theme of ['human', 'cat'] as const) {
+      for (const [character, sheets] of Object.entries(MINIMI_SPRITES[theme])) {
+        expect(sheets.length, `${theme} ${character}`).toBe(character === 'conductor' ? 1 : 3);
+        for (const sheet of sheets) expect(sheet.src && sheet.idleHeight > 0 && sheet.ground <= sheet.h).toBeTruthy();
+      }
+    }
   });
   it('gives the handy worker to a role it cannot place, or none', () => {
     expect(roleCharacter('잡무')).toBe('worker');
@@ -73,6 +81,20 @@ describe('stable keys', () => {
     const next = reconcileCrew(first, crewFromStatus(running([worker('구현', NOW - 4990, { sessionId: 'child-1' })]), true, NOW));
     expect(next.crew[1].key).toBe(first[1].key);
     expect(next.gone.map((member) => member.key)).toEqual([first[2].key]);
+  });
+});
+
+describe('a person per sub-agent', () => {
+  it('draws sub-agents with the same look as different people, and keeps each one\'s person across polls', () => {
+    // 기획 and 설계 both look like the architect; 디자인 and 디자인다듬기 both like the designer
+    const roles = [worker('기획', NOW - 4000), worker('설계', NOW - 3000), worker('디자인', NOW - 2000), worker('디자인다듬기', NOW - 1000)];
+    const first = reconcileCrew([], crewFromStatus(running(roles), true, NOW)).crew;
+    expect(first.slice(1).map((member) => [member.character, member.variant])).toEqual([['architect', 0], ['architect', 1], ['designer', 0], ['designer', 1]]);
+    // the planner finishes and cheers; a new planning agent must not borrow the person still on the strip
+    const second = reconcileCrew(first, crewFromStatus(running(roles.slice(1)), true, NOW));
+    expect(second.crew.slice(1).map((member) => member.variant)).toEqual([1, 0, 1]);
+    const third = reconcileCrew(second.crew, crewFromStatus(running([...roles.slice(1), worker('기획', NOW)]), true, NOW), second.gone);
+    expect(third.crew[4]).toMatchObject({ character: 'architect', variant: 2 });
   });
 });
 

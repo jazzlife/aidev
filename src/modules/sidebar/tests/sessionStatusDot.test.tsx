@@ -74,6 +74,12 @@ test('an approval or a quiet turn is amber, ahead of unseen news', () => {
   assert.deepEqual(dotOf(), { tone: 'waiting', label: 'sessionStatus.quiet {"who":"Claude opus","minutes":12}' });
 });
 
+test('an orchestration chat whose sub-agent works quietly stays blue, not amber', () => {
+  const worker = { role: '디자인', engine: 'gemini', model: 'gemini-4-neon', sessionId: 'c1', startedAt: NOW - 14 * 60_000, lastProgressAt: NOW - 13 * 60_000 };
+  status = running({ startedAt: NOW - 20 * 60_000, lastProgressAt: NOW - 13 * 60_000, workers: [worker] });
+  assert.equal(dotOf()?.tone, 'working');
+});
+
 test('a stopped chat is red; a paused one amber; one resuming after a restart blue', () => {
   status = { running: null, stop: { kind: 'cut', detail: null, until: null } };
   assert.deepEqual(dotOf({ needsAttention: true }), { tone: 'stopped', label: 'sessionStatus.cut' });

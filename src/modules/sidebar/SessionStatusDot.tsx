@@ -41,7 +41,9 @@ function describeStatus(status: SessionListStatus | null, isProcessing: boolean,
       // work the turn left running in the background (worker CLIs, agents) reports only when it ends: never "quiet"
       return { tone: 'working', text: t('sessionStatus.background', { who, minutes: minutesSince(running.startedAt, now), defaultValue: '{{who}} · background work running · {{minutes}} min' }) };
     }
-    if (running && now - running.lastProgressAt >= QUIET_AFTER_MS) {
+    // sub-agents at work keep an orchestration chat blue: one can run a long command without a word, and a stuck one is
+    // stopped by the runtime's own watchdog (30 min) and reported — amber would read as the work being neglected
+    if (running && workers.length === 0 && now - running.lastProgressAt >= QUIET_AFTER_MS) {
       return { tone: 'waiting', text: t('sessionStatus.quiet', { who, minutes: minutesSince(running.lastProgressAt, now), defaultValue: '{{who}} · no response for {{minutes}} min' }) };
     }
     const minutes = running ? minutesSince(running.startedAt, now) : 0;

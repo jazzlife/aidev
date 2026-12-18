@@ -4,8 +4,9 @@ import { Cat, Smile } from 'lucide-react';
 
 import { useOrchestrationCrew } from '@/modules/aidev-router/hooks/useOrchestrationCrew';
 import type { CrewMember, CrewPose } from '@/modules/aidev-router/hooks/useOrchestrationCrew';
-import { MINIMI_SPRITES } from '@/modules/aidev-router/utils/minimiSprites';
+import { minimiSprite } from '@/modules/aidev-router/utils/minimiSprites';
 import type { MinimiCharacter, MinimiTheme } from '@/modules/aidev-router/utils/minimiSprites';
+import { LLMProviderLogo } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
 /** Every character's standing pose is drawn this tall (CSS px), whatever its sheet's own pixel size. */
@@ -14,7 +15,6 @@ const STANDING_PX = 40;
 const MAX_WORKERS = 7;
 const THEME_STORAGE_KEY = 'aidev.minimiTheme';
 const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode', cursor: 'Cursor' };
-const ENGINE_COLORS: Record<string, string> = { claude: '#d97757', codex: '#10a37f', gemini: '#4f7cf7', opencode: '#8b8b8b', cursor: '#6b6b6b' };
 /** One loop of each character's work frames (ms): busy hands loop faster. */
 const WORK_LOOP_MS: Record<MinimiCharacter, number> = {
   conductor: 1000, programmer: 520, reviewer: 1400, tester: 900, architect: 1300, researcher: 1500, designer: 1000, worker: 640,
@@ -82,13 +82,15 @@ type CrewSpriteProps = {
 };
 
 function CrewSprite({ member, theme, now, onOpenSession }: CrewSpriteProps) {
-  const sprite = MINIMI_SPRITES[theme][member.character];
+  const sprite = minimiSprite(theme, member.character, member.variant);
   const scale = STANDING_PX / sprite.idleHeight;
   const cellWidth = sprite.w * scale;
   const motion = poseMotion(member.pose, member);
   const spriteStyle = {
     width: cellWidth,
     height: sprite.h * scale,
+    // rows under the feet (a jump's room) hang below the line, so every character stands on the same ground
+    marginBottom: -(sprite.h - sprite.ground) * scale,
     backgroundImage: `url(${sprite.src})`,
     backgroundSize: `${cellWidth * 8}px ${sprite.h * scale}px`,
     backgroundRepeat: 'no-repeat',
@@ -112,6 +114,7 @@ function CrewSprite({ member, theme, now, onOpenSession }: CrewSpriteProps) {
       data-testid="crew-member"
       data-pose={member.pose}
       data-character={member.character}
+      data-variant={member.variant}
       className={cn('flex min-w-0 flex-shrink-0 flex-col items-center disabled:cursor-default', openable && 'cursor-pointer')}
       style={{ animation: member.leaving ? undefined : 'minimi-enter 420ms ease-out both' }}
     >
@@ -119,7 +122,8 @@ function CrewSprite({ member, theme, now, onOpenSession }: CrewSpriteProps) {
         <span className="block" style={spriteStyle} />
       </span>
       <span className="flex max-w-[5.5rem] items-center gap-1 text-[10px] leading-3 text-muted-foreground">
-        {member.engine && <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ backgroundColor: ENGINE_COLORS[member.engine] ?? '#8b8b8b' }} />}
+        {/* the engine's mark in grey: a coloured dot read as a status light (Claude's orange as a warning) */}
+        {member.engine && <LLMProviderLogo provider={member.engine} className="h-2.5 w-2.5 flex-shrink-0 opacity-70 grayscale" />}
         <span className="truncate">{label}</span>
       </span>
     </button>

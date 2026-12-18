@@ -14,6 +14,8 @@ export type CrewMember = {
   key: string;
   conductor: boolean;
   character: MinimiCharacter;
+  /** Which of the character's people draws it: sub-agents on the strip with the same look get different ones. */
+  variant: number;
   role: string | null;
   engine: string | null;
   model: string | null;
@@ -23,6 +25,9 @@ export type CrewMember = {
   pose: CrewPose;
   leaving: boolean;
 };
+
+/** A crew member as read from one poll, before it gets its key and person on the strip. */
+type CrewDraft = Omit<CrewMember, 'key' | 'variant'>;
 
 /** No event from a sub-agent (or the whole turn, for the conductor) for this long: it stands idle instead of working. */
 const QUIET_MS = 2 * 60_000;
@@ -35,7 +40,7 @@ const SAME_START_MS = 3000;
  * The crew of one chat from the chat list's 5-second poll, without keys: the conductor while an orchestration chat runs
  * or is paused (asleep), then its running sub-agents by start time. Empty when there is nothing to show.
  */
-export function crewFromStatus(status: SessionListStatus | null, orchestration: boolean, now: number): Omit<CrewMember, 'key'>[] {
+export function crewFromStatus(status: SessionListStatus | null, orchestration: boolean, now: number): CrewDraft[] {
   const running = status?.running ?? null;
   const stop = status?.stop ?? null;
   const asleep = stop?.kind === 'paused' || stop?.kind === 'limit';
@@ -45,32 +50,42 @@ export function crewFromStatus(status: SessionListStatus | null, orchestration: 
   const conductorPose: CrewPose = asleep ? 'sleep'
     : running && running.approvals > 0 ? 'alert'
       : running && now - running.lastProgressAt < QUIET_MS ? 'work' : 'idle';
-  const conductor: Omit<CrewMember, 'key'> = {
+  const conductor: CrewDraft = {
     conductor: true, character: 'conductor', role: null, engine: running?.provider || null, model: running?.model ?? null,
     sessionId: null, startedAt: running?.startedAt ?? 0, pose: conductorPose, leaving: false,
   };
-  const workers = [...(running?.workers ?? [])].sort((a, b) => a.startedAt - b.startedAt).map((worker): Omit<CrewMember, 'key'> => ({
+  const workers = [...(running?.workers ?? [])].sort((a, b) => a.startedAt - b.startedAt).map((worker): CrewDraft => ({
     conductor: false, character: roleCharacter(worker.role), role: worker.role, engine: worker.engine, model: worker.model,
     sessionId: worker.sessionId, startedAt: worker.startedAt, pose: now - worker.lastProgressAt < QUIET_MS ? 'work' : 'idle', leaving: false,
   }));
   return [conductor, ...workers];
 }
 
-const sameWorker = (a: Omit<CrewMember, 'key'>, b: Omit<CrewMember, 'key'>) => (a.sessionId && b.sessionId
+const sameWorker = (a: CrewDraft, b: CrewDraft) => (a.sessionId && b.sessionId
   ? a.sessionId === b.sessionId
   : a.role === b.role && Math.abs(a.startedAt - b.startedAt) < SAME_START_MS);
 
 /**
- * Gives the next crew stable keys from the previous one (a sub-agent keeps its key when its sub-conversation id or engine
- * arrives) and returns the previous sub-agents that are gone. A newcomer's key comes from its start time and role.
+ * Gives the next crew stable keys and people from the previous one (a sub-agent keeps both when its sub-conversation id
+ * or engine arrives) and returns the previous sub-agents that are gone. A newcomer's key comes from its start time and
+ * role; its person is the first of its look no one on the strip has — the previous crew and `leaving` (still cheering).
  */
-export function reconcileCrew(previous: CrewMember[], next: Omit<CrewMember, 'key'>[]): { crew: CrewMember[]; gone: CrewMember[] } {
+export function reconcileCrew(previous: CrewMember[], next: CrewDraft[], leaving: CrewMember[] = []): { crew: CrewMember[]; gone: CrewMember[] } {
   const unmatched = previous.filter((member) => !member.conductor);
-  const crew = next.map((member) => {
-    if (member.conductor) return { ...member, key: 'conductor' };
+  const kept = next.map((member) => {
+    if (member.conductor) return { ...member, key: 'conductor', variant: 0 };
     const index = unmatched.findIndex((before) => sameWorker(before, member));
-    const key = index >= 0 ? unmatched.splice(index, 1)[0].key : `w${Math.round(member.startedAt)}-${member.role ?? ''}`;
-    return { ...member, key };
+    return index >= 0 ? { ...member, key: unmatched[index].key, variant: unmatched.splice(index, 1)[0].variant } : null;
+  });
+  const onStrip: CrewMember[] = [...previous, ...leaving];
+  const crew = next.map((member, index) => {
+    const found = kept[index];
+    if (found) return found;
+    let variant = 0;
+    while (onStrip.some((other) => other.character === member.character && other.variant === variant)) variant += 1;
+    const placed = { ...member, key: `w${Math.round(member.startedAt)}-${member.role ?? ''}`, variant };
+    onStrip.push(placed);
+    return placed;
   });
   return { crew, gone: unmatched };
 }
@@ -111,7 +126,7 @@ export function useOrchestrationCrew(sessionId: string | null): CrewView {
   let current = track;
   if (track.sessionId !== sessionId || track.status !== status || track.orchestration !== orchestration || track.now !== now) {
     const sameChat = track.sessionId === sessionId;
-    const result = reconcileCrew(sameChat ? track.crew : [], crewFromStatus(status, orchestration, now));
+    const result = reconcileCrew(sameChat ? track.crew : [], crewFromStatus(status, orchestration, now), sameChat ? track.leavers : []);
     const gone = sameChat && running ? result.gone.map((member): CrewMember => ({ ...member, pose: 'cheer', leaving: true })) : [];
     const leavers = sameChat ? [...track.leavers.filter((left) => !gone.some((member) => member.key === left.key)), ...gone] : [];
     current = { sessionId, status, orchestration, now, crew: result.crew, leavers };
