@@ -1,0 +1,143 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { isOrchestrationChat, useRoutingState } from '@/modules/aidev-router/store';
+import { roleCharacter } from '@/modules/aidev-router/utils/minimiSprites';
+import type { MinimiCharacter } from '@/modules/aidev-router/utils/minimiSprites';
+import { useSessionListStatus } from '@/shared/context/SessionProtectionContext';
+import type { SessionListStatus } from '@/shared/types';
+
+/** What a crew member is doing; told by motion only (no bubbles — they would be cut off by the composer). */
+export type CrewPose = 'work' | 'idle' | 'alert' | 'cheer' | 'sleep';
+
+/** One character in the crew strip: the conductor, a running sub-agent, or one that just finished (`leaving`). */
+export type CrewMember = {
+  key: string;
+  conductor: boolean;
+  character: MinimiCharacter;
+  role: string | null;
+  engine: string | null;
+  model: string | null;
+  /** The sub-agent's sub-conversation (child session), once its engine named one. */
+  sessionId: string | null;
+  startedAt: number;
+  pose: CrewPose;
+  leaving: boolean;
+};
+
+/** No event from a sub-agent (or the whole turn, for the conductor) for this long: it stands idle instead of working. */
+const QUIET_MS = 2 * 60_000;
+/** How long a finished sub-agent stays to cheer before it leaves the strip. */
+export const CREW_LEAVE_MS = 1600;
+/** The same sub-agent across polls: start times move a little with the client-clock shift of each poll. */
+const SAME_START_MS = 3000;
+
+/**
+ * The crew of one chat from the chat list's 5-second poll, without keys: the conductor while an orchestration chat runs
+ * or is paused (asleep), then its running sub-agents by start time. Empty when there is nothing to show.
+ */
+export function crewFromStatus(status: SessionListStatus | null, orchestration: boolean, now: number): Omit<CrewMember, 'key'>[] {
+  const running = status?.running ?? null;
+  const stop = status?.stop ?? null;
+  const asleep = stop?.kind === 'paused' || stop?.kind === 'limit';
+  const shown = running ? orchestration || running.workers.length > 0 : orchestration && (asleep || stop?.kind === 'resuming');
+  if (!shown) return [];
+
+  const conductorPose: CrewPose = asleep ? 'sleep'
+    : running && running.approvals > 0 ? 'alert'
+      : running && now - running.lastProgressAt < QUIET_MS ? 'work' : 'idle';
+  const conductor: Omit<CrewMember, 'key'> = {
+    conductor: true, character: 'conductor', role: null, engine: running?.provider || null, model: running?.model ?? null,
+    sessionId: null, startedAt: running?.startedAt ?? 0, pose: conductorPose, leaving: false,
+  };
+  const workers = [...(running?.workers ?? [])].sort((a, b) => a.startedAt - b.startedAt).map((worker): Omit<CrewMember, 'key'> => ({
+    conductor: false, character: roleCharacter(worker.role), role: worker.role, engine: worker.engine, model: worker.model,
+    sessionId: worker.sessionId, startedAt: worker.startedAt, pose: now - worker.lastProgressAt < QUIET_MS ? 'work' : 'idle', leaving: false,
+  }));
+  return [conductor, ...workers];
+}
+
+const sameWorker = (a: Omit<CrewMember, 'key'>, b: Omit<CrewMember, 'key'>) => (a.sessionId && b.sessionId
+  ? a.sessionId === b.sessionId
+  : a.role === b.role && Math.abs(a.startedAt - b.startedAt) < SAME_START_MS);
+
+/**
+ * Gives the next crew stable keys from the previous one (a sub-agent keeps its key when its sub-conversation id or engine
+ * arrives) and returns the previous sub-agents that are gone. A newcomer's key comes from its start time and role.
+ */
+export function reconcileCrew(previous: CrewMember[], next: Omit<CrewMember, 'key'>[]): { crew: CrewMember[]; gone: CrewMember[] } {
+  const unmatched = previous.filter((member) => !member.conductor);
+  const crew = next.map((member) => {
+    if (member.conductor) return { ...member, key: 'conductor' };
+    const index = unmatched.findIndex((before) => sameWorker(before, member));
+    const key = index >= 0 ? unmatched.splice(index, 1)[0].key : `w${Math.round(member.startedAt)}-${member.role ?? ''}`;
+    return { ...member, key };
+  });
+  return { crew, gone: unmatched };
+}
+
+/** What the crew strip draws: the members in order, and the clock their minutes and quiet checks were read at. */
+type CrewView = { crew: CrewMember[]; now: number };
+
+/** The crew as last drawn, kept to give the next poll stable keys and to tell who finished. */
+type CrewTrack = {
+  sessionId: string | null;
+  status: SessionListStatus | null;
+  orchestration: boolean;
+  now: number;
+  crew: CrewMember[];
+  leavers: CrewMember[];
+};
+
+/**
+ * Used by OrchestrationCrew: the open chat's crew, with each sub-agent that finished while the chat still runs kept for
+ * CREW_LEAVE_MS to cheer. A chat that stops takes its sub-agents along without a cheer.
+ */
+export function useOrchestrationCrew(sessionId: string | null): CrewView {
+  const status = useSessionListStatus(sessionId ?? '');
+  const orchestration = isOrchestrationChat(useRoutingState(), sessionId);
+  // the clock the quiet checks read; ticks only while the chat runs, the poll itself changes status every 5 s at most
+  const [now, setNow] = useState(() => Date.now());
+  const running = Boolean(status?.running);
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  // the previous drawing, compared during render (React's "information from previous renders" pattern)
+  const [track, setTrack] = useState<CrewTrack>(() => ({
+    sessionId, status, orchestration, now, crew: reconcileCrew([], crewFromStatus(status, orchestration, now)).crew, leavers: [],
+  }));
+  let current = track;
+  if (track.sessionId !== sessionId || track.status !== status || track.orchestration !== orchestration || track.now !== now) {
+    const sameChat = track.sessionId === sessionId;
+    const result = reconcileCrew(sameChat ? track.crew : [], crewFromStatus(status, orchestration, now));
+    const gone = sameChat && running ? result.gone.map((member): CrewMember => ({ ...member, pose: 'cheer', leaving: true })) : [];
+    const leavers = sameChat ? [...track.leavers.filter((left) => !gone.some((member) => member.key === left.key)), ...gone] : [];
+    current = { sessionId, status, orchestration, now, crew: result.crew, leavers };
+    setTrack(current);
+  }
+
+  // each leaver goes after its cheer; a timer per leaver, so a newer finish does not hold an older one on the strip
+  const leaveTimers = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const leaver of track.leavers) {
+      if (leaveTimers.current.has(leaver.key)) continue;
+      leaveTimers.current.set(leaver.key, window.setTimeout(() => {
+        leaveTimers.current.delete(leaver.key);
+        setTrack((latest) => ({ ...latest, leavers: latest.leavers.filter((left) => left.key !== leaver.key) }));
+      }, CREW_LEAVE_MS));
+    }
+  }, [track.leavers]);
+  useEffect(() => {
+    const timers = leaveTimers.current;
+    return () => { timers.forEach((timer) => window.clearTimeout(timer)); timers.clear(); };
+  }, []);
+
+  // a leaver whose key came back (the same sub-agent listed again) is shown once, as the running one
+  const crew = useMemo(
+    () => [...current.crew, ...current.leavers.filter((left) => !current.crew.some((member) => member.key === left.key))],
+    [current.crew, current.leavers],
+  );
+  return { crew, now: current.now };
+}

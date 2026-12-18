@@ -31,7 +31,7 @@ import {
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
-import { AidevRouterBar, aidevApi, chatRouteOf, isPolicyProvider, ClarifyPrompt, announceRunComplete, changedFilesSince, DelegatePauseCard, EscalationCard, isOrchestrationChat, routingStore, sessionKey, useAidevRouting, useAllowedModels, useDelegatePauses, useEffortCap, useEscalation, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard } from '@/modules/aidev-router';
+import { AidevRouterBar, aidevApi, chatRouteOf, isPolicyProvider, ClarifyPrompt, announceRunComplete, changedFilesSince, DelegatePauseCard, EscalationCard, isOrchestrationChat, OrchestrationCrew, routingStore, sessionKey, useAidevRouting, useAllowedModels, useDelegatePauses, useEffortCap, useEscalation, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard } from '@/modules/aidev-router';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 
 type ChatInterfaceProps = {
@@ -468,6 +468,8 @@ function ChatInterface({
   const routingState = useRoutingState();
   // this chat's own verdict; a verification of a run in another chat waits there
   const openChatId = currentSessionId || selectedSession?.id || null;
+  // a sub-agent in the composer's minimi crew opens its sub-conversation (resolved by id like any deep link)
+  const openChildSession = useCallback((childSessionId: string) => onNavigateToSession?.(childSessionId), [onNavigateToSession]);
   const openVerification = routingState.verifications[sessionKey(openChatId)] ?? null;
   // OR-32: an orchestration chat's turns paused on a usage limit; any other chat reads nothing
   const delegatePauses = useDelegatePauses(isOrchestrationChat(routingState, openChatId) ? openChatId : null, pausesCheck);
@@ -715,6 +717,7 @@ function ChatInterface({
           placeholder={t('input.placeholder', { provider: selectedProviderLabel })}
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
+          crew={<OrchestrationCrew sessionId={openChatId} onOpenSession={openChildSession} />}
         />
           {sending ? (
             <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm" role="status" data-testid="chat-sending">

@@ -129,6 +129,8 @@ type ChatComposerProps = {
   placeholder: string;
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
+  /** Drawn between the input and its tool row: an orchestration chat's minimi crew (aidev-router OrchestrationCrew). */
+  crew?: ReactNode;
 };
 
 /**
@@ -209,6 +211,7 @@ export default function ChatComposer({
   placeholder,
   isTextareaExpanded,
   sendByCtrlEnter,
+  crew,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -471,6 +474,8 @@ export default function ChatComposer({
               placeholder={placeholder}
             />
         </PromptInputBody>
+
+        {crew}
 
         <PromptInputFooter className="flex-wrap gap-y-1">
           <PromptInputTools className="min-w-0">

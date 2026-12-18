@@ -63,6 +63,8 @@ export { useChatOrchestration } from '@/modules/aidev-router/hooks/useChatOrches
 export { useChatLastRun } from '@/modules/aidev-router/hooks/useChatLastRun';
 export { useDelegatePauses } from '@/modules/aidev-router/hooks/useDelegatePauses';
 export { DelegatePauseCard } from '@/modules/aidev-router/DelegatePauseCard';
+// An orchestration chat's conductor and sub-agents as pixel minimi in the workbench composer (2026-12-18).
+export { OrchestrationCrew } from '@/modules/aidev-router/OrchestrationCrew';
 // Independent verification of a finished run (worker ≠ verifier): the verdict card, both apps.
 export { VerificationCard } from '@/modules/aidev-router/VerificationCard';
 export type { RunVerification } from '@/modules/aidev-router/api';
