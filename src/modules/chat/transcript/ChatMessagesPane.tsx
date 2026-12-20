@@ -34,6 +34,8 @@ type ChatMessagesPaneProps = {
   isProcessing?: boolean;
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
   hasActivityIndicator?: boolean;
+  /** An orchestration chat's minimi crew stands on the composer's top edge: the last lines stay clear of it. */
+  hasCrew?: boolean;
   chatMessages: ChatMessage[];
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
@@ -90,6 +92,7 @@ function ChatMessagesPane({
   isLoadingSessionMessages,
   isProcessing = false,
   hasActivityIndicator = false,
+  hasCrew = false,
   chatMessages,
   selectedSession,
   currentSessionId,
@@ -174,7 +177,7 @@ function ChatMessagesPane({
       onWheel={onWheel}
       onTouchMove={onTouchMove}
       className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
-        hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
+        hasCrew ? 'pb-16 sm:pb-[4.5rem]' : hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
       }`}
     >
       {chatMessages.length > 0 && (

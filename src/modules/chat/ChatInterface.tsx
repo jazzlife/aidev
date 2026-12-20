@@ -470,6 +470,8 @@ function ChatInterface({
   const openChatId = currentSessionId || selectedSession?.id || null;
   // a sub-agent in the composer's minimi crew opens its sub-conversation (resolved by id like any deep link)
   const openChildSession = useCallback((childSessionId: string) => onNavigateToSession?.(childSessionId), [onNavigateToSession]);
+  // whether the minimi crew stands on the composer: the transcript keeps room under its last message for it
+  const [crewShown, setCrewShown] = useState(false);
   const openVerification = routingState.verifications[sessionKey(openChatId)] ?? null;
   // OR-32: an orchestration chat's turns paused on a usage limit; any other chat reads nothing
   const delegatePauses = useDelegatePauses(isOrchestrationChat(routingState, openChatId) ? openChatId : null, pausesCheck);
@@ -581,6 +583,7 @@ function ChatInterface({
             isLoadingSessionMessages={isLoadingSessionMessages}
             isProcessing={isProcessing}
             hasActivityIndicator={hasActivityIndicator}
+            hasCrew={crewShown}
             chatMessages={chatMessages}
             selectedSession={selectedSession}
             currentSessionId={currentSessionId}
@@ -627,7 +630,9 @@ function ChatInterface({
 
         <div className="relative flex-shrink-0">
           {isUserScrolledUp && chatMessages.length > 0 && (
-            <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
+            // at the input's right edge, above the activity tabs: the middle belongs to an orchestration chat's crew
+            <div className="pointer-events-none absolute -top-[4.75rem] left-0 right-0 z-20 px-2 sm:px-4">
+              <div className="mx-auto flex max-w-[54.25rem] justify-end">
               <button
                 type="button"
                 onClick={scrollToBottomAndReset}
@@ -637,6 +642,7 @@ function ChatInterface({
               >
                 <ArrowDownIcon className="h-4 w-4" aria-hidden />
               </button>
+              </div>
             </div>
           )}
 
@@ -717,7 +723,7 @@ function ChatInterface({
           placeholder={t('input.placeholder', { provider: selectedProviderLabel })}
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
-          crew={<OrchestrationCrew sessionId={openChatId} onOpenSession={openChildSession} />}
+          crew={<OrchestrationCrew sessionId={openChatId} onOpenSession={openChildSession} onShownChange={setCrewShown} />}
         />
           {sending ? (
             <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm" role="status" data-testid="chat-sending">

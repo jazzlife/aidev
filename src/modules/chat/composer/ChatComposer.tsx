@@ -129,7 +129,7 @@ type ChatComposerProps = {
   placeholder: string;
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
-  /** Drawn between the input and its tool row: an orchestration chat's minimi crew (aidev-router OrchestrationCrew). */
+  /** Standing on the input's top edge, centred, outside the box: an orchestration chat's minimi crew (aidev-router OrchestrationCrew). */
   crew?: ReactNode;
 };
 
@@ -391,6 +391,8 @@ export default function ChatComposer({
           </div>
         )}
 
+        {crew}
+
         <CommandMenu
           commands={filteredCommands}
           selectedIndex={selectedCommandIndex}
@@ -474,8 +476,6 @@ export default function ChatComposer({
               placeholder={placeholder}
             />
         </PromptInputBody>
-
-        {crew}
 
         <PromptInputFooter className="flex-wrap gap-y-1">
           <PromptInputTools className="min-w-0">

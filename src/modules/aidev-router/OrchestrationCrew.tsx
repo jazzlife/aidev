@@ -13,6 +13,8 @@ import { cn } from '@/shared/utils';
 const STANDING_PX = 40;
 /** Sub-agents drawn at most; the rest are counted. */
 const MAX_WORKERS = 7;
+/** Members drawn on a phone-width composer (the conductor first). */
+const NARROW_MEMBERS = 4;
 const THEME_STORAGE_KEY = 'aidev.minimiTheme';
 const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode', cursor: 'Cursor' };
 /** How long an off-duty member keeps one pastime before it picks another (each on its own beat). */
@@ -136,10 +138,12 @@ type CrewSpriteProps = {
   /** An off-duty member's pastime, and whether its chat partner stands on its left. */
   activity: OffActivity;
   faceLeft: boolean;
+  /** Left out on a phone-width composer, where only the first few fit between the activity tabs. */
+  narrowHidden: boolean;
   onOpenSession: (sessionId: string) => void;
 };
 
-function CrewSprite({ member, theme, now, activity, faceLeft, onOpenSession }: CrewSpriteProps) {
+function CrewSprite({ member, theme, now, activity, faceLeft, narrowHidden, onOpenSession }: CrewSpriteProps) {
   const sprite = minimiSprite(theme, member.character, member.variant);
   const scale = STANDING_PX / sprite.idleHeight;
   const cellWidth = sprite.w * scale;
@@ -176,13 +180,14 @@ function CrewSprite({ member, theme, now, activity, faceLeft, onOpenSession }: C
       data-variant={member.variant}
       data-crew-key={member.key}
       data-activity={member.pose === 'off' ? activity : undefined}
-      className={cn('flex min-w-0 flex-shrink-0 flex-col items-center disabled:cursor-default', openable && 'cursor-pointer')}
+      className={cn('group pointer-events-auto relative flex min-w-0 flex-shrink-0 flex-col items-center disabled:cursor-default', narrowHidden && 'max-sm:hidden', openable && 'cursor-pointer')}
       style={{ animation: member.leaving ? undefined : 'minimi-enter 420ms ease-out both' }}
     >
       <span key={`${member.pose}-${activity}`} className="block origin-bottom" style={{ animation: motion.body }}>
         <span className="block" style={spriteStyle} />
       </span>
-      <span className="flex max-w-[5.5rem] items-center gap-1 text-[10px] leading-3 text-muted-foreground">
+      {/* the name tag floats over the head on hover only: the feet stand on the input's edge, nothing hangs below */}
+      <span className="pointer-events-none absolute bottom-full mb-0.5 flex max-w-24 items-center gap-1 whitespace-nowrap rounded bg-card/90 px-1 text-[10px] leading-4 text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
         {/* the engine's mark in grey: a coloured dot read as a status light (Claude's orange as a warning) */}
         {member.engine && <LLMProviderLogo provider={member.engine} className="h-2.5 w-2.5 flex-shrink-0 opacity-70 grayscale" />}
         <span className="truncate">{label}</span>
@@ -249,21 +254,26 @@ function useOffClock(anyOff: boolean): number {
 type OrchestrationCrewProps = {
   sessionId: string | null;
   onOpenSession: (sessionId: string) => void;
+  /** Told whether the crew is drawn, so the transcript above can keep its last lines clear of it. */
+  onShownChange?: (shown: boolean) => void;
 };
 
 /**
- * Used by the chat module's composer (between the input and its tool row): an orchestration chat's conductor and running
- * sub-agents as pixel minimi working at their roles — kids or cats, the user's pick — from the chat list's poll. Shown
- * only while there is a crew; a sub-agent opens its sub-conversation when clicked.
+ * Used by the chat module's composer: an orchestration chat's conductor and its roles as pixel minimi standing on the
+ * input's top edge, centred, outside the box — kids or cats, the user's pick — from the chat list's poll. Shown only
+ * while there is a crew; a sub-agent at work opens its sub-conversation when clicked.
  */
-export function OrchestrationCrew({ sessionId, onOpenSession }: OrchestrationCrewProps) {
+export function OrchestrationCrew({ sessionId, onOpenSession, onShownChange }: OrchestrationCrewProps) {
   const { crew, now } = useOrchestrationCrew(sessionId);
   // the look the user picked for the crew, kept per browser
   const [theme, setTheme] = useState<MinimiTheme>(readTheme);
   const strip = useRef<HTMLDivElement>(null);
   useCrewPapers(strip, sessionId, crew);
   const clock = useOffClock(crew.some((member) => member.pose === 'off'));
-  if (crew.length === 0) return null;
+  const shown = crew.length > 0;
+  useEffect(() => { onShownChange?.(shown); }, [onShownChange, shown]);
+  useEffect(() => () => onShownChange?.(false), [onShownChange]);
+  if (!shown) return null;
 
   const conductor = crew.filter((member) => member.conductor);
   const workers = crew.filter((member) => !member.conductor);
@@ -285,19 +295,19 @@ export function OrchestrationCrew({ sessionId, onOpenSession }: OrchestrationCre
   };
 
   return (
-    <div ref={strip} className="minimi-crew relative flex items-end gap-3 overflow-hidden border-t border-dashed border-border/50 px-3 pb-0.5 pt-1.5" data-testid="orchestration-crew">
+    <div ref={strip} className="minimi-crew pointer-events-none absolute bottom-full left-1/2 z-10 flex max-w-full -translate-x-1/2 translate-y-px items-end gap-3" data-testid="orchestration-crew">
       <style>{CREW_STYLE}</style>
       {drawn.map((member, index) => (
-        <CrewSprite key={member.key} member={member} theme={theme} now={now} activity={activities[index]} faceLeft={facesLeft(index)} onOpenSession={onOpenSession} />
+        <CrewSprite key={member.key} member={member} theme={theme} now={now} activity={activities[index]} faceLeft={facesLeft(index)} narrowHidden={index >= NARROW_MEMBERS} onOpenSession={onOpenSession} />
       ))}
-      {hidden > 0 && <span className="mb-4 flex-shrink-0 text-[11px] tabular-nums text-muted-foreground">+{hidden}</span>}
+      {hidden > 0 && <span className="mb-1 flex-shrink-0 text-[11px] tabular-nums text-muted-foreground">+{hidden}</span>}
       <button
         type="button"
         onClick={switchTheme}
         title={nextTheme === 'cat' ? '고양이 일꾼으로 바꾸기' : '사람 일꾼으로 바꾸기'}
         aria-label={nextTheme === 'cat' ? '고양이 일꾼으로 바꾸기' : '사람 일꾼으로 바꾸기'}
         data-testid="crew-theme-toggle"
-        className="mb-3 ml-auto flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
+        className="pointer-events-auto mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground/50 transition-colors hover:bg-accent hover:text-foreground"
       >
         {nextTheme === 'cat' ? <Cat className="h-3.5 w-3.5" /> : <Smile className="h-3.5 w-3.5" />}
       </button>
