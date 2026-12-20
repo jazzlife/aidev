@@ -117,5 +117,11 @@ test('an orchestration turn carries the named roles to the conductor\'s instruct
   // the conductor only conducts: a named role's work goes to that role even on the conductor's own model
   assert.match(text, /직접 작업하지 않고 지휘에만 집중한다/);
   assert.match(text, /그 역할의 모델이 너와 같아도 직접 하지 않는다/);
+  // the conductor decides and commands: exact commands, investigation and verification are delegated, requests decided one by one
+  assert.match(text, /task는 정확한 명령으로 쓴다: 목표, 대상 파일·경로, 할 일.*하지 말 것, 완료 기준/);
+  assert.match(text, /네가 직접 하는 일은 결정·명령·사용자와의 소통뿐이다.*결과 검증도 모두 맡긴다/);
+  assert.match(text, /그 일을 하지 않은 하위 에이전트에게 검증을 맡긴다/);
+  assert.match(text, /"지휘자에게 요청"은 하나씩 결정한다.*승인받은 그 명령만 네가 실행한다/);
+  assert.doesNotMatch(text, /직접 고치지 않는다|결과 확인\(파일 읽기/);
   assert.doesNotMatch(text, /sessionId/);
 });

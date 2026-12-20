@@ -70,6 +70,9 @@ test('the sub-agent\'s rules come before the specialist\'s prompt; its child ses
   // §18.2 · L6: no other engine's CLI, no folders outside the project, no guessed credentials
   assert.match(read, /다른 엔진의 CLI\(agy·codex·claude·opencode 등\)를 직접 실행하지 않고, 작업 폴더 밖에 새 폴더를 만들지 않는다/);
   assert.match(read, /비밀번호·토큰·API 키를 추측하거나 대화·파일에서 찾은 값으로 로그인을 시도하지 않는다/);
+  // out-of-scope work is not done but raised to the conductor, who decides
+  assert.match(read, /맡은 범위 밖인 일.*하지 말고 보고의 "지휘자에게 요청"에 적는다/);
+  assert.match(read, /지휘자에게 요청\(없으면 "없음"\)/);
   assert.equal(childSessionName('디자인', '## 목표\n시안 3개를 만든다'), '디자인 · 목표');
   assert.equal(childSessionName('generalist', `${'가'.repeat(70)}\n둘째 줄`), `generalist · ${'가'.repeat(60)}…`);
   assert.equal(childSessionName('x', '   \n'), 'x · 하위 작업');

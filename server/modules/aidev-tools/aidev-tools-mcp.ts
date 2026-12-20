@@ -600,7 +600,7 @@ const delegateTools: ToolDefinition[] = [
     description: [
       'Hand one self-contained piece of the work to a specialist sub-agent and get its report back (this chat is an orchestration chat; you are the conductor).',
       '`role`: a role the user named a model for (see your instructions) — it then runs on that engine and model; omit it for other work (your own engine, at the model `depth` calls for).',
-      'Write only what this role needs for this piece: goal, files/paths, constraints, done criteria, what to report — the sub-agent cannot see this conversation, but leave out its history, other roles\' work and reports, logs and your reasoning.',
+      'Write it as an exact command with only what this role needs for this piece: goal, files/paths, the steps, what not to do, done criteria (how to check), what to report — the sub-agent cannot see this conversation, but leave out its history, other roles\' work and reports, logs and your reasoning. Its report ends with its requests to you (지휘자에게 요청): you decide each.',
       'mode "read" (default) = reads and analyses only; "edit" = may change files and run commands in the project (only when the user\'s permission mode auto-accepts edits; one edit task at a time).',
       'Waits up to waitSec (default 240, max 600). status "running" → delegate_result{taskId}. "done" → check its report against the files before relying on it. Every call starts a new sub-conversation: the sub-agent remembers nothing of earlier tasks, so a follow-up fix names what to change and where.',
       '"paused" = a usage limit stopped it: wrap up what you have, tell the user, end your turn — the chat resumes by itself when the limit lifts; never hand that work to another engine or model.',

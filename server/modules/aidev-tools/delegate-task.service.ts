@@ -131,16 +131,17 @@ export function editAccess(conductor: Pick<ConductorTurn, 'permissionMode' | 'sk
 export function subAgentInstructions(input: { role: string | null; mode: DelegateMode; agent: { name: string; prompt: string }; lessons: string[]; knowledgeDigest: string | null }): string {
   const parts = [
     `# 하위 에이전트${input.role ? ` — 역할: ${input.role}` : ''} (전문가 ${input.agent.name})`,
-    '너는 지휘자 에이전트가 맡긴 작업 하나를 수행하는 하위 에이전트다. 사용자와 직접 대화하지 않는다. 지휘자의 작업 지시만 보고 수행하고, 끝나면 지휘자에게 보고한다.',
+    '너는 지휘자 에이전트가 맡긴 작업 하나를 수행하는 하위 에이전트다. 사용자와 직접 대화하지 않는다. 지휘자의 명령만 보고 그대로 수행하고, 끝나면 지휘자에게 보고한다. 결정은 지휘자가 한다.',
     [
       '## 규칙',
       '- 맡은 작업 범위 밖의 일은 하지 않는다. 지시가 모호하면 가장 보수적으로 해석하고 그 가정을 보고에 적는다.',
       input.mode === 'read'
         ? '- 파일을 수정·생성·삭제하지 않는다. 읽고 분석만 한다.'
-        : '- 이 프로젝트 안에서만 수정한다. 파일 삭제·git push·reset·배포·패키지 설치·시스템 설정 변경은 하지 않는다 — 필요하면 보고에 적어 지휘자에게 맡긴다. 승인이 필요한 도구가 거부되면 반복하지 말고 보고한다.',
+        : '- 이 프로젝트 안에서만 수정한다. 파일 삭제·git push·reset·배포·패키지 설치·시스템 설정 변경은 하지 않는다 — 필요하면 보고의 "지휘자에게 요청"에 적는다. 승인이 필요한 도구가 거부되면 반복하지 말고 보고한다.',
+      '- 목표에 필요하지만 맡은 범위 밖인 일(다른 파일·다른 역할의 일, 명령에서 하지 말라고 한 일, 이 규칙이 막는 일)은 하지 말고 보고의 "지휘자에게 요청"에 적는다: 무엇을, 어디에(파일·경로), 왜 — 지휘자가 그대로 명령으로 쓸 수 있게.',
       '- 다른 엔진의 CLI(agy·codex·claude·opencode 등)를 직접 실행하지 않고, 작업 폴더 밖에 새 폴더를 만들지 않는다.',
       '- 비밀번호·토큰·API 키를 추측하거나 대화·파일에서 찾은 값으로 로그인을 시도하지 않는다. 인증이 필요하면 멈추고 보고한다.',
-      '- 마지막 메시지가 보고다: 한 일, 바꾼 파일(경로), 확인한 것(실행한 명령과 결과), 확인하지 못한 것과 남은 문제를 사실대로 적는다. 하지 않은 일을 했다고 쓰지 않는다.',
+      '- 마지막 메시지가 보고다: 한 일, 바꾼 파일(경로), 확인한 것(실행한 명령과 결과), 확인하지 못한 것과 남은 문제, 지휘자에게 요청(없으면 "없음")을 사실대로 적는다. 하지 않은 일을 했다고 쓰지 않는다.',
       '- 보고는 지휘자가 다음 판단에 쓸 사실만 간결하게 적는다 — 로그·출력 원문이나 전체 diff를 붙이지 않고, 필요한 줄과 파일 경로만 인용한다.',
     ].join('\n'),
     `## 전문가 지침\n${input.agent.prompt.trim()}`,
@@ -187,7 +188,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
     : turn.access === 'bypass'
       ? { permissionMode: 'bypassPermissions' }
       // edits as the conductor's mode accepts them; anything that would ask the user is refused (nobody can answer)
-      : { permissionMode: turn.permissionMode ?? 'acceptEdits', canUseTool: async () => ({ behavior: 'deny' as const, message: '하위 작업에서는 사용자 승인이 필요한 도구를 쓸 수 없습니다 — 필요하면 보고에 적어 지휘자에게 맡기세요.' }) };
+      : { permissionMode: turn.permissionMode ?? 'acceptEdits', canUseTool: async () => ({ behavior: 'deny' as const, message: '하위 작업에서는 사용자 승인이 필요한 도구를 쓸 수 없습니다 — 필요하면 보고의 "지휘자에게 요청"에 적으세요.' }) };
   // a new conversation's id is chosen here, so its child session exists before the transcript does
   let conversationId = turn.resumeId ?? randomUUID();
   if (!turn.resumeId) turn.onConversation(conversationId);
@@ -461,7 +462,7 @@ export const delegateTaskService = {
     if (!conductor.cwd) return { status: 'unavailable', message: '이 채팅의 작업 폴더를 알 수 없습니다' };
     const mode: DelegateMode = input.mode === 'edit' ? 'edit' : 'read';
     const access = mode === 'read' ? 'read' : editAccess(conductor);
-    if (!access) return { status: 'refused', message: '수정 위임은 권한 모드가 수정을 자동 허용할 때만(편집 자동 승인·자동·권한 우회) 됩니다 — 읽기로 맡기거나 직접 수정하세요' };
+    if (!access) return { status: 'refused', message: '수정 위임은 권한 모드가 수정을 자동 허용할 때만(편집 자동 승인·자동·권한 우회) 됩니다 — 읽기로 맡기거나, 수정이 필요하면 사용자에게 권한 모드를 편집 자동 승인으로 바꿔 달라고 하세요' };
     const running = [...tasks.values()].filter((task) => !task.result);
     if (running.length >= MAX_RUNNING) return { status: 'busy', message: `하위 작업은 동시에 ${MAX_RUNNING}개까지입니다 — delegate_result로 진행 중인 것을 먼저 받으세요` };
     if (mode === 'edit' && running.some((task) => task.mode === 'edit' && task.cwd === conductor.cwd)) return { status: 'busy', message: '이 프로젝트에서 다른 수정 작업이 진행 중입니다 — 끝난 뒤 맡기세요' };
