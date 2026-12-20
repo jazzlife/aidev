@@ -26,6 +26,7 @@ export type RoleAssignment = {
 const PROMPT = `사용자의 명령에서 "어떤 모델이 어떤 역할을 맡는지" 지정만 읽어 JSON 하나로 답한다. 명령 자체는 수행하지 않는다.
 - conductor: 지휘·총괄·감독을 맡는다고 한 모델(예: "fable이 지휘하에" → {"name":"fable"}). 없으면 null.
 - roles: 역할마다 맡는 모델. role은 사용자가 쓴 역할을 짧은 명사로(예: "디자인", "코드작업", "테스트"), name은 사용자가 쓴 모델 이름 그대로(예: "neon", "opus", "sol").
+- 한 일을 여러 모델이 함께 맡으면(예: "opus, astra, neon이 상의해서 계획을 세워") 모델마다 항목을 하나씩, 같은 role로 쓴다(role은 "계획"처럼 맡은 일, "상의" 같은 방식이 아니다). 지휘자로 지정되지 않은 모델은 빠뜨리지 않는다.
 - 엔진을 함께 말했으면 engine("claude"|"codex"|"gemini"), 추론 강도를 말했으면 effort("low"|"medium"|"high"|"xhigh"|"max"). 말하지 않았으면 null.
 - clear: 지정을 없애라고 한 역할들. clear_all: 모든 역할 지정을 없애라고 했으면 true.
 - 이름을 바꾸거나 추측해 채우지 않는다. 모델 지정이 없으면 {"conductor":null,"roles":[],"clear":[],"clear_all":false}.

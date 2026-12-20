@@ -391,11 +391,15 @@ const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex'
 /** An orchestration chat's conductor: the roles the user named and how to hand work out (ORCHESTRATION-PLAN §5). */
 function conductorInstructions(delegation: NonNullable<AidevTurnOptions['delegation']>): string {
   const roles = Object.entries(delegation.roles).map(([role, spec]) => `- ${role}: ${ENGINE_LABELS[spec.engine] ?? spec.engine}${spec.model ? ` ${spec.model}` : ''}${spec.effort ? ` (강도 ${spec.effort})` : ''}`);
+  // one job the user gave several models (the gateway keys them `계획(opus)`, `계획(astra)` …): every one of them takes part
+  const bases = Object.keys(delegation.roles).map((role) => role.replace(/\(.*\)$/, ''));
+  const joint = bases.some((base, index) => base !== Object.keys(delegation.roles)[index] && bases.indexOf(base) !== index);
   return [
     '## 오케스트레이션 — 너는 지휘자다',
     '이 채팅은 오케스트레이션 세션이다. 너는 직접 작업하지 않고 지휘에만 집중한다: 결정하고, 정확한 명령으로 `delegate_task`에 맡기고, 돌아온 보고로 다음을 결정한다. 사용자가 만족할 결과가 나올 때까지 부족한 점을 짚어 다시 맡긴다. 네가 직접 일하면 그동안 지휘가 멈추고(병목), 일하며 쌓인 맥락이 판단을 흐린다.',
     roles.length ? `사용자가 정한 역할별 모델(맡길 때 role에 이 이름을 그대로 쓴다):\n${roles.join('\n')}` : '사용자가 정한 역할별 모델: 없음.',
     '역할표에 있는 역할의 일은 반드시 그 역할로 맡긴다 — 그 역할의 모델이 너와 같아도 직접 하지 않는다. 역할표에 없는 일도 직접 하지 말고 role 없이 맡긴다 — 너와 같은 엔진에서 난이도(depth 0~4)에 맞는 모델이 정해진다.',
+    joint ? '이름이 같고 괄호에 모델이 붙은 역할(예: 계획(opus)·계획(astra)·계획(neon))은 사용자가 그 일을 여러 모델에게 함께 맡긴 것이다: 그 일을 그 역할 모두에게 각각 맡겨 모두 참여시킨다. 상의하라고 했으면 먼저 각자 안을 내게 하고, 서로의 안에 대한 의견이 필요하면 다른 쪽 안의 결론을 명령에 담아 다시 맡긴 뒤, 그 결과로 네가 결정한다.' : null,
     delegation.notes.length ? `역할 지정 메모(사용자에게 알릴 것):\n${delegation.notes.map((note) => `- ${note}`).join('\n')}` : null,
     '규칙:',
     '- task는 정확한 명령으로 쓴다: 목표, 대상 파일·경로, 할 일(구체적으로, 순서가 있으면 순서대로), 하지 말 것, 완료 기준(무엇으로 확인하는지), 보고할 내용. 그 역할이 이 일을 하는 데 필요한 것만 쓴다 — 하위 에이전트는 이 대화를 보지 못하지만, 대화 경과·사용자와 주고받은 내용·다른 역할의 작업과 보고 원문·로그·너의 추론은 넣지 않는다. 이 일에 꼭 필요한 결론만 짧게 적는다. 명령을 쓰기에 아는 것이 모자라면 짐작으로 쓰지 말고 조사부터 "read"로 맡긴다.',

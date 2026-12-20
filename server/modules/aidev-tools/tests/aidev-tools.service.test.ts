@@ -123,5 +123,10 @@ test('an orchestration turn carries the named roles to the conductor\'s instruct
   assert.match(text, /그 일을 하지 않은 하위 에이전트에게 검증을 맡긴다/);
   assert.match(text, /"지휘자에게 요청"은 하나씩 결정한다.*승인받은 그 명령만 네가 실행한다/);
   assert.doesNotMatch(text, /직접 고치지 않는다|결과 확인\(파일 읽기/);
+  assert.doesNotMatch(text, /여러 모델에게 함께 맡긴 것이다/);
+  // one job given to several models: every one of them takes part
+  const joint = composeAgentInstructions(sanitizeAidevOptions({ ...validTurn, delegation: true, roles: { '계획(opus)': { engine: 'claude', model: 'opus' }, '계획(astra)': { engine: 'codex', model: 'astra' }, 디자인: { engine: 'gemini' } } })!);
+  assert.match(joint, /- 계획\(astra\): Codex astra/);
+  assert.match(joint, /여러 모델에게 함께 맡긴 것이다: 그 일을 그 역할 모두에게 각각 맡겨 모두 참여시킨다/);
   assert.doesNotMatch(text, /sessionId/);
 });

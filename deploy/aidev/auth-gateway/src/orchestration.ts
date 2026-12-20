@@ -177,11 +177,22 @@ const effortOf = (engine: Engine, effort: string | null | undefined) => (effort 
 /**
  * Stage 3 (§4.1): the role-assign turn's reading → the chat's conductor and roles. Roles accumulate within the chat (a role
  * named again is replaced, `clear` drops it); a conductor on another engine than an ongoing chat's is left out (§4.0).
+ * One role several models were named for ("opus, astra, neon이 상의해서 계획") is one role per model — `계획(opus)`,
+ * `계획(astra)`, `계획(neon)` — so every named model works on it (12-21: one key per role kept only the last, neon).
  */
 export function applyAssignment(store: Store, userId: number, engines: EngineAvailability, before: Orchestration | null, assignment: RoleAssignment | null, chatEngine: Engine | null): Orchestration & { notes: string[] } {
   const notes: string[] = [];
   const roles: Record<string, RoleSpec> = assignment?.clear_all ? {} : { ...(before?.roles ?? {}) };
-  for (const role of assignment?.clear ?? []) delete roles[role.trim()];
+  // a role and its per-model entries go together: named again or cleared, all of them. A per-model key stays within the
+  // 40 characters the runtime keeps of a role name: 22 for the role, 16 for the model.
+  const dropRole = (role: string) => { for (const key of Object.keys(roles)) if (key === role || key.startsWith(`${role.slice(0, 22)}(`)) delete roles[key]; };
+  for (const role of assignment?.clear ?? []) dropRole(role.trim());
+  const models = new Map<string, number>();
+  for (const item of assignment?.roles ?? []) {
+    const role = item.role.trim().slice(0, 40);
+    if (role && item.name) models.set(role, (models.get(role) ?? 0) + 1);
+  }
+  for (const role of models.keys()) dropRole(role);
   let conductor = before?.conductor ?? null;
   if (assignment?.conductor?.name) {
     const resolved = resolveName(store, userId, assignment.conductor.name, assignment.conductor.engine);
@@ -193,8 +204,9 @@ export function applyAssignment(store: Store, userId: number, engines: EngineAva
     }
   }
   for (const item of assignment?.roles ?? []) {
-    const role = item.role.trim().slice(0, 40);
-    if (!role || !item.name) continue;
+    const base = item.role.trim().slice(0, 40);
+    if (!base || !item.name) continue;
+    const role = (models.get(base) ?? 0) > 1 ? `${base.slice(0, 22)}(${item.name.trim().slice(0, 16)})` : base;
     const resolved = resolveName(store, userId, item.name, item.engine);
     if ('note' in resolved) { notes.push(`${role}: ${resolved.note}`); continue; }
     const spec = usable(engines, resolved.spec, role, notes);

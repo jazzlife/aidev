@@ -130,6 +130,15 @@ res = await call('POST', '/api/aidev/route', { text: '디자인은 carbon이 하
 assert.equal(res.body.orchestration.roles.디자인.model, 'gemini-carbon');
 assert.equal(res.body.orchestration.conductor.model, 'best', 'the chat keeps its engine');
 assert.ok(res.body.orchestration.notes.some((note) => note.includes('새 채팅')), res.body.orchestration.notes.join(' | '));
+// several models named for one role ("opus, astra, neon이 상의해서 계획"): one role per model, every one of them kept;
+// the role named again with one model replaces all of them
+roleAssignAnswer = { conductor: null, roles: [{ role: '계획', name: 'opus' }, { role: '계획', name: 'astra' }, { role: '계획', name: 'neon' }] };
+res = await call('POST', '/api/aidev/route', { text: 'opus, astra, neon이 상의해서 계획을 세워', sessionId: 'chat-o', sessionEngine: 'claude' });
+assert.deepEqual(['계획(opus)', '계획(astra)', '계획(neon)'].map((role) => res.body.orchestration.roles[role]?.model), ['opus', 'astra', 'gemini-neon'], JSON.stringify(res.body.orchestration.roles));
+assert.equal('계획' in res.body.orchestration.roles, false);
+roleAssignAnswer = { conductor: null, roles: [{ role: '계획', name: 'neon' }] };
+res = await call('POST', '/api/aidev/route', { text: '계획은 neon이 해', sessionId: 'chat-o', sessionEngine: 'claude' });
+assert.deepEqual(Object.keys(res.body.orchestration.roles).filter((role) => role.startsWith('계획')), ['계획']);
 roleAssignAnswer = READING;
 // clearing another chat setting never removes the orchestration (its own table)
 await call('PUT', '/api/aidev/session-settings/chat-o', { claude: 'high' });
