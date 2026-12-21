@@ -6,6 +6,7 @@ import path from 'node:path';
 import { type ModelInfo, query } from '@anthropic-ai/claude-agent-sdk';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { findExecutable } from '@/modules/providers/services/agent-cli-launches.service.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
@@ -301,24 +302,34 @@ const byVersionDesc = (a: ClaudeVersion, b: ClaudeVersion) => {
   return 0;
 };
 
-/** The concrete versions the CLI lists now (each alias's `resolvedModel`). Exported for the test. */
+/**
+ * A concrete model's versioned name, read from its id: claude-opus-5-6 → `Opus 5.6`, claude-haiku-4-5-20251001 →
+ * `Haiku 4.5`. The CLI's own displayName is not enough: the same release answers `Opus 5.6` or just `Opus` (2026-12-22),
+ * and then 5.6 and 5.5 looked the same in the menu. null for an id of another shape.
+ */
+const versionName = (model: string | undefined): string | null => {
+  const match = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/.exec(model ?? '');
+  return match ? `${match[1][0].toUpperCase()}${match[1].slice(1)} ${match[2]}${match[3] ? `.${match[3]}` : ''}` : null;
+};
+const nameOf = (m: ClaudeListedModel) => versionName(m.resolvedModel) ?? m.displayName;
+
+/** The concrete versions the CLI lists now (each entry's `resolvedModel`). Exported for the test. */
 export function listedClaudeVersions(listed: ClaudeListedModel[]): ClaudeVersion[] {
   return listed.filter((m) => m.value !== 'default' && m.resolvedModel && aliasOf(m.resolvedModel))
-    .map((m) => ({ model: m.resolvedModel!, displayName: m.displayName }));
+    .map((m) => ({ model: m.resolvedModel!.replace(/\[1m\]$/, ''), displayName: nameOf(m) }));
 }
 
 /**
  * The menu as the installed CLI names it (2026-12-13: every engine is chosen by version, and an alias follows the CLI):
  * the aliases first, each naming the version it runs today — `Opus (latest: Opus 5.5)`, `Best available (Fable 5.2)`,
- * `Default (Opus 5.5)` — then each concrete version, today's and those seen before (`Opus 5.5` = claude-opus-5-5,
+ * `Default (Opus 5.5)` — then each concrete version, today's and those kept from before (`Opus 5.5` = claude-opus-5-5,
  * which stays on 5.5 when a newer Opus comes out), with its alias's efforts. Each option carries its version name as
  * `version`. An alias the CLI does not list keeps its plain label. Exported for the test.
  */
 export function withClaudeVersions(listed: ClaudeListedModel[], seen: ClaudeVersion[] = []): ProviderModelsDefinition {
-  const name = new Map(listed.filter((m) => m.value !== 'default').map((m) => [m.value, m.displayName]));
+  const name = new Map(listed.filter((m) => m.value !== 'default').map((m) => [m.value, nameOf(m)]));
   const defaultModel = listed.find((m) => m.value === 'default');
-  const defaultName = defaultModel && (listed.find((m) => m.value !== 'default' && m.resolvedModel && m.resolvedModel === defaultModel.resolvedModel)?.displayName
-    ?? defaultModel.description.split(' · ')[0]);
+  const defaultName = defaultModel && (versionName(defaultModel.resolvedModel) ?? defaultModel.description.split(' · ')[0]);
   const aliases = CLAUDE_PREDEFINED_MODELS.OPTIONS.map((option): ProviderModelOption => {
     const oneM = option.value.endsWith('[1m]');
     const base = option.value.replace(/\[1m\]$/, '');
@@ -380,21 +391,27 @@ export class ClaudeProviderModels implements IProviderModels {
     private readonly seenFile: string = SEEN_VERSIONS_FILE,
   ) {}
 
-  /** The versions named before (a newer CLI no longer lists them, but they still run). */
+  /** The versions kept from earlier reads, named by their ids (files written before 2026-12-22 hold a bare `Opus`). */
   private readSeen(): ClaudeVersion[] {
     try {
       const saved = JSON.parse(readFileSync(this.seenFile, 'utf8')) as unknown;
-      return Array.isArray(saved) ? saved.filter((v): v is ClaudeVersion => typeof v?.model === 'string' && typeof v?.displayName === 'string' && Boolean(aliasOf(v.model))) : [];
+      return Array.isArray(saved) ? saved.filter((v): v is ClaudeVersion => typeof v?.model === 'string' && typeof v?.displayName === 'string' && Boolean(aliasOf(v.model)))
+        .map((v) => ({ model: v.model, displayName: versionName(v.model) ?? v.displayName })) : [];
     } catch { return []; }
   }
 
+  /**
+   * The versions to offer after this read, saved for the next. The CLI answers in one of two shapes: the full list,
+   * with older versions as entries of their own (`claude-opus-5-5`) — then that list is the truth, and a version it
+   * dropped leaves the menu — or the aliases alone, which say nothing about older versions, so the kept ones stay.
+   */
   private remember(listed: ClaudeListedModel[]): ClaudeVersion[] {
     const seen = this.readSeen();
-    const fresh = listedClaudeVersions(listed).filter((v) => !seen.some((s) => s.model === v.model));
-    if (fresh.length) {
-      try { mkdirSync(path.dirname(this.seenFile), { recursive: true }); writeFileSync(this.seenFile, JSON.stringify([...seen, ...fresh], null, 2)); } catch { /* the menu still lists today's */ }
-    }
-    return [...seen, ...fresh];
+    const now = listedClaudeVersions(listed);
+    const full = listed.some((m) => aliasOf(m.value));
+    const versions = full ? now : [...seen, ...now.filter((v) => !seen.some((s) => s.model === v.model))];
+    try { mkdirSync(path.dirname(this.seenFile), { recursive: true }); writeFileSync(this.seenFile, JSON.stringify(versions, null, 2)); } catch { /* the menu still lists today's */ }
+    return versions;
   }
 
   /**
@@ -403,8 +420,9 @@ export class ClaudeProviderModels implements IProviderModels {
    */
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
     const executable = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
+    // the versioned file behind `claude` on the PATH: a bare command name never changes when the CLI does
     let key = executable ?? 'bundled';
-    try { key = executable ? realpathSync(executable) : key; } catch { /* keep the path */ }
+    try { key = executable ? realpathSync(path.basename(executable) === executable ? findExecutable(executable) ?? executable : executable) : key; } catch { /* keep the path */ }
     if (this.cache && this.cache.key === key && Date.now() - this.cache.at < this.cache.ttl) return this.cache.models;
     this.pending ??= this.list(executable)
       .then((listed) => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -137,9 +137,66 @@ test('the menu is read once per CLI install, keeps every version it named, and a
     const newer = LISTED.map((m) => (m.value === 'opus' ? { ...m, resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' } : m));
     const after = await new ClaudeProviderModels(async () => newer, seenFile).getSupportedModels();
     assert.deepEqual(after.OPTIONS.filter((o) => o.value.startsWith('claude-opus-')).map((o) => o.value), ['claude-opus-5-6', 'claude-opus-5-5']);
+    // the full list (older versions as entries of their own) is the truth: a version it dropped leaves the menu
+    const opusVersions = async (list: typeof LISTED) => (await new ClaudeProviderModels(async () => list, seenFile).getSupportedModels())
+      .OPTIONS.filter((o) => o.value.startsWith('claude-opus-')).map((o) => o.value);
+    const older = (model: string) => ({ value: model, resolvedModel: model, displayName: model, description: '' });
+    assert.deepEqual(await opusVersions([...newer, older('claude-opus-5-5'), older('claude-opus-5')]), ['claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5']);
+    assert.deepEqual(await opusVersions([...newer, older('claude-opus-5-5')]), ['claude-opus-5-6', 'claude-opus-5-5']);
+    // the aliases alone say nothing about older versions: the kept ones stay
+    assert.deepEqual(await opusVersions(newer), ['claude-opus-5-6', 'claude-opus-5-5']);
     const failing = new ClaudeProviderModels(async () => { throw new Error('not installed'); }, seenFile);
     assert.equal(await failing.getSupportedModels(), CLAUDE_PREDEFINED_MODELS);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Claude Code 2.1.354 also answers with bare names, the version only in the id and the description (2026-12-22): the menu
+// then read `Opus (latest: Opus)` with 5.6 and 5.5 both listed as `Opus`.
+test('versions are named from the model id when the CLI names only the family', async () => {
+  const bare = [
+    { value: 'default', resolvedModel: 'claude-sonnet-5-6', displayName: 'Default (recommended)', description: 'Sonnet 5.6 · Most efficient for simpler tasks' },
+    { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus', description: 'Opus 5.6 · For complex work and everyday tasks' },
+    { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet', description: 'Sonnet 5.6 · Most efficient for simpler tasks' },
+  ];
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'claude-bare-'));
+  try {
+    const seenFile = path.join(dir, 'versions.json');
+    writeFileSync(seenFile, JSON.stringify([{ model: 'claude-opus-5-5', displayName: 'Opus' }, { model: 'claude-haiku-4-5-20251001', displayName: 'Haiku' }]));
+    const label = Object.fromEntries((await new ClaudeProviderModels(async () => bare, seenFile).getSupportedModels()).OPTIONS.map((o) => [o.value, o.label]));
+    assert.equal(label.default, 'Default (Sonnet 5.6)');
+    assert.equal(label.opus, 'Opus (latest: Opus 5.6)');
+    assert.equal(label.opusplan, 'Opus Plan (Opus 5.6 → Sonnet 5.6)');
+    assert.equal(label['claude-opus-5-6'], 'Opus 5.6');
+    assert.equal(label['claude-opus-5-5'], 'Opus 5.5');
+    assert.equal(label['claude-haiku-4-5-20251001'], 'Haiku 4.5');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('switching the installed CLI reads the menu again at once', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'claude-switch-'));
+  const [savedPath, savedCli] = [process.env.PATH, process.env.CLAUDE_CLI_PATH];
+  try {
+    for (const version of ['1', '2']) { mkdirSync(path.join(dir, version)); writeFileSync(path.join(dir, version, 'claude'), '#!/bin/sh\n', { mode: 0o755 }); }
+    const current = path.join(dir, 'current');
+    symlinkSync(path.join(dir, '1'), current);
+    delete process.env.CLAUDE_CLI_PATH;
+    process.env.PATH = `${current}${path.delimiter}${savedPath ?? ''}`;
+    let calls = 0;
+    const models = new ClaudeProviderModels(async () => { calls += 1; return LISTED; }, path.join(dir, 'versions.json'));
+    await models.getSupportedModels();
+    await models.getSupportedModels();
+    assert.equal(calls, 1);
+    rmSync(current);
+    symlinkSync(path.join(dir, '2'), current);
+    await models.getSupportedModels();
+    assert.equal(calls, 2);
+  } finally {
+    process.env.PATH = savedPath;
+    if (savedCli !== undefined) process.env.CLAUDE_CLI_PATH = savedCli;
     rmSync(dir, { recursive: true, force: true });
   }
 });

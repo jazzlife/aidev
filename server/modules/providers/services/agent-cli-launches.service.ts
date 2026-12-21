@@ -38,8 +38,11 @@ let cache: { mtimeMs: number; size: number; launches: Launch[] } | null = null;
 
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
-/** The real CLI on this server's PATH (never a wrapper), or null when it is not installed. */
-function findExecutable(command: string): string | null {
+/**
+ * The real CLI on this server's PATH (never a wrapper), or null when it is not installed. Used by the wrappers below
+ * and by claude-models.provider, whose cached menu belongs to the installed CLI version.
+ */
+export function findExecutable(command: string): string | null {
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (!dir || path.resolve(dir) === SHIM_DIR) continue;
     const candidate = path.join(dir, command);

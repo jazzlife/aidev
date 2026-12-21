@@ -15,6 +15,12 @@
 
 - (추가 결정) **설정은 버전 없이 최신.** Claude(별칭)·Codex(계열)처럼 Gemini도 계열로 저장한다: `gemini-4-hydrogen` → `gemini-hydrogen`, agy의 `claude-opus-5-5` → `claude-opus`(게이트웨이 geminiFamily, 런타임 gemini-models.provider). 런타임 메뉴는 계열을 먼저(`Gemini Hydrogen (latest: Gemini 4 Hydrogen)`) 내고, 실행 직전 계열이 가장 새 버전으로 바뀐다(resolveGeminiModel). 저장된 Gemini 하한·사다리·상한·채팅 하한·측정 등급·점수·에이전트 고정은 1회 이전(app_kv `gemini.family-names`). 설정 화면은 따라가는 이름에 `· 최신`을 붙인다(`Gemini 4 Hydrogen · 최신`). 구체 버전 고정은 채팅 입력창 선택과 오케스트레이션의 정확한 이름(`gemini-4-hydrogen`)에서만.
 
+- (2026-12-22) **CLI 업데이트로 모델이 추가·삭제되면 모델 목록에도 바로 반영한다.** Opus 5.6이 돌고 있는데 메뉴에 5.6이 안 보인 건에서 나온 결정과 수정:
+  - Claude 버전 이름은 모델 ID(`claude-opus-5-6` → `Opus 5.6`)에서 만든다. CLI의 `displayName`은 같은 릴리스에서도 `Opus 5.6`일 때와 `Opus`일 때가 있다(축약 목록 5개 / 전체 목록 15개, 실측 2.1.354).
+  - 전체 목록이 오면 그 목록이 기준이라 거기서 빠진 버전은 메뉴와 `claude-model-versions.json`에서 지운다. 별칭만 온 축약 목록으로는 삭제를 알 수 없으므로 기억해 둔 버전을 유지한다.
+  - Claude 메뉴 캐시 키는 PATH의 `claude`가 가리키는 실제 버전 파일이다. 전에는 명령 이름 그대로라 CLI가 바뀌어도 최대 10분 옛 목록을 냈다.
+  - 열어 둔 화면도 10분마다(보이는 동안, 또는 다시 볼 때) 목록을 다시 읽는다(`src/shared/hooks/useModelMenuRefresh.ts`).
+
 ## 1. 왜 (실측 2026-12-13)
 - `gpt-6.3-astra`는 `minimal_client_version 0.177.0`이다. 앱에 고정된 `@openai/codex` 0.153.4의 `model/list`에는 나오지 않는다(0.153: gpt-6-astra·gpt-5.6-*; 0.177.4: gpt-6.3-astra·gpt-6.2-sol/astra·gpt-6.1-terra/sol·gpt-6-luna/sol/astra …).
 - 사다리는 `gpt-5.6-luna/terra/sol`, `gpt-6-astra`로 코드에 박혀 있었다. 그래서 D0~D3는 legacy 5.6 세대로 돌았다.

@@ -4,6 +4,7 @@ import { aidevApi, type Engine } from '@/modules/aidev-router/api';
 import { allowedOnly } from '@/modules/aidev-router/hooks/useEffortCap';
 import { api } from '@/shared/api';
 import { AIDEV_ENGINES } from '@/shared/constants';
+import { useModelMenuRefresh } from '@/shared/hooks/useModelMenuRefresh';
 import type { ProviderModelsDefinition } from '@/shared/types';
 
 /**
@@ -24,11 +25,14 @@ const MODEL_TIER: Record<string, string> = { haiku: 'D0', sonnet: 'D1–D2', opu
 
 /**
  * Every model name → the concrete model it runs today (`Opus 5.5`, `GPT-6.3-Astra`, `Gemini 4 Hydrogen`), from the
- * runtime's model menus (each option's `version`, which follows the CLI installed now). Read once per page; a read
- * where no menu answered is tried again by the next screen that asks.
+ * runtime's model menus (each option's `version`, which follows the CLI installed now). One read shared by the page,
+ * made again when it is older than `maxAge` ms; a read where no menu answered is tried again by the next screen that asks.
  */
 let modelVersionsLoad: Promise<Record<string, string>> | null = null;
-function loadModelVersions(): Promise<Record<string, string>> {
+let modelVersionsAt = 0;
+function loadModelVersions(maxAge = Infinity): Promise<Record<string, string>> {
+  if (Date.now() - modelVersionsAt > maxAge) modelVersionsLoad = null;
+  if (!modelVersionsLoad) modelVersionsAt = Date.now();
   // through a promise, so a menu that cannot be asked at all (no runtime API) is just a menu without versions
   modelVersionsLoad ??= Promise.all(AIDEV_ENGINES.map((engine) => Promise.resolve().then(() => api.providers.models(engine))
     .then((response) => response.json() as Promise<{ data?: { models?: ProviderModelsDefinition } }>)
@@ -44,13 +48,11 @@ function loadModelVersions(): Promise<Record<string, string>> {
 
 /** The versioned names once the runtime's menus answer; empty until then, so the plain names show first. */
 function useModelVersions(): Record<string, string> {
-  // filled once from the shared page-wide read (loadModelVersions)
+  // filled from the shared page-wide read (loadModelVersions); a menu that did not answer keeps the names it had
   const [versions, setVersions] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let alive = true;
-    void loadModelVersions().then((loaded) => { if (alive) setVersions(loaded); });
-    return () => { alive = false; };
-  }, []);
+  const load = useCallback((maxAge?: number) => { void loadModelVersions(maxAge).then((loaded) => setVersions((known) => ({ ...known, ...loaded }))); }, []);
+  useEffect(() => { load(); }, [load]);
+  useModelMenuRefresh(load);
   return versions;
 }
 

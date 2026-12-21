@@ -10,7 +10,8 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelOption,
   ProviderModelsDefinition } from '@/shared/types';
 import { readDefaultPermissionMode } from '@/shared/userSettings';
-import { DEFAULT_EFFORT_VALUE, PROVIDER_MODELS_CHANGED_EVENT } from '@/shared/constants';
+import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { useModelMenuRefresh } from '@/shared/hooks/useModelMenuRefresh';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
@@ -225,7 +226,8 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
         nextCatalog[p] = entry;
       });
 
-      setProviderModelCatalog(nextCatalog);
+      // a provider that did not answer this time keeps the list it had
+      setProviderModelCatalog((previous) => ({ ...previous, ...nextCatalog }));
     } catch (error) {
       console.error('Error loading provider models:', error);
     } finally {
@@ -235,13 +237,9 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     }
   }, []);
 
-  useEffect(() => {
-    void loadProviderModels();
-    // a new sign-in or a provider switched on brings models the first load did not have
-    const reload = () => { void loadProviderModels(); };
-    window.addEventListener(PROVIDER_MODELS_CHANGED_EVENT, reload);
-    return () => window.removeEventListener(PROVIDER_MODELS_CHANGED_EVENT, reload);
-  }, [loadProviderModels]);
+  useEffect(() => { void loadProviderModels(); }, [loadProviderModels]);
+  // a new sign-in, a provider switched on or a CLI the server updated brings models the first load did not have
+  useModelMenuRefresh(loadProviderModels);
 
   useEffect(() => {
     let cancelled = false;
