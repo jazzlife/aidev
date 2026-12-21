@@ -64,7 +64,7 @@ export function minimiSprite(theme: MinimiTheme, character: MinimiCharacter, var
 const ROLE_LOOKS: ReadonlyArray<[MinimiCharacter, RegExp]> = [
   ['reviewer', /리뷰|검토|감수|review|audit|critic/i],
   ['tester', /테스트|검증|\bqa\b|test|verif/i],
-  ['architect', /설계|아키텍|기획|plan|architect|design doc|\bspecs?\b/i],
+  ['architect', /설계|아키텍|기획|계획|plan|architect|design doc|\bspecs?\b/i],
   ['researcher', /조사|리서치|분석|탐색|research|investigat|analy|explor|search/i],
   ['designer', /디자인|퍼블리|\bui\b|\bux\b|design|style|\bcss\b/i],
   ['programmer', /구현|개발|코드|코딩|프론트|백엔드|엔지니어|implement|develop|code|coding|engineer|frontend|backend|build|fix/i],

@@ -32,6 +32,8 @@ describe('role looks', () => {
     expect(roleCharacter('리뷰어')).toBe('reviewer');
     expect(roleCharacter('QA')).toBe('tester');
     expect(roleCharacter('설계')).toBe('architect');
+    // one job named for several models is one role per model (the gateway's keys)
+    for (const role of ['계획(opus)', '계획(astra)', '계획(neon)']) expect(roleCharacter(role)).toBe('architect');
     expect(roleCharacter('자료 조사')).toBe('researcher');
     expect(roleCharacter('UI 디자인')).toBe('designer');
   });
