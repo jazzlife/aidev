@@ -97,7 +97,9 @@ const loadRehypeKatex = () => {
 /** The KaTeX rehype plugin once it has loaded (null before, or when the text has no math). */
 function useRehypeKatex(enabled: boolean) {
   // The loaded plugin, so a message with math renders again once KaTeX arrives.
-  const [plugin, setPlugin] = useState<RehypeKatexPlugin | null>(loadedRehypeKatex);
+  // Through a function: the plugin is one itself, and useState would call it instead of keeping it — the result crashed
+  // every chat with math opened after KaTeX had loaded ("Cannot use 'in' operator to search for 'children'").
+  const [plugin, setPlugin] = useState<RehypeKatexPlugin | null>(() => loadedRehypeKatex);
   useEffect(() => {
     if (!enabled || plugin) return;
     let active = true;

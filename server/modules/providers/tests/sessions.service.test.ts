@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionDraftsDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
-import { chatRunRegistry } from '@/modules/websocket/index.js';
+import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -238,6 +239,58 @@ test('a chat\'s sub-conversations are listed under it and go with it: archived, 
       await assert.rejects(() => import('node:fs/promises').then((fs) => fs.access(transcript)), 'the child\'s transcript is deleted too');
     });
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('deleting a chat stops its run first, and the lines the stopped CLI still writes do not bring the transcript back', { concurrency: false }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sessions-delete-running-'));
+  const runtime = providerRegistry.resolveProvider('claude').runtime;
+  const realAbort = runtime.abort;
+  try {
+    await withIsolatedDatabase(async () => {
+      const transcript = path.join(dir, 'waiting.jsonl');
+      await writeFile(transcript, '{}\n');
+      sessionsDb.createAppSession('waiting', 'claude', '/workspace/main', 'Waits for an answer');
+      sessionsDb.createSession('waiting', 'claude', '/workspace/main', 'ignored', undefined, undefined, transcript);
+      const userId = Number(userDb.createUser('owner', 'hash').id);
+      sessionDraftsDb.saveDraft(userId, 'waiting', { text: '', queuedMessage: [{ id: 'q1', content: 'next' }] });
+
+      // a turn waiting for a plan approval: it ends only when aborted, and writes once more on its way out
+      let stop = () => {};
+      let started = () => {};
+      const running = new Promise<void>((resolve) => { started = resolve; });
+      const aborted: string[] = [];
+      runtime.abort = async (sessionId: string) => { aborted.push(sessionId); stop(); return true; };
+      const turn = runDetachedChatTurn({ sessionId: 'waiting', userId, content: 'plan it' }, {
+        runtime: {
+          hasRuntime: () => true,
+          run: async () => {
+            await new Promise<void>((resolve) => { stop = resolve; started(); });
+            await new Promise((resolve) => { setTimeout(resolve, 50); });
+            await appendFile(transcript, '{"last":true}\n');
+            throw new Error('aborted');
+          },
+          abort: async () => false,
+          resolveToolApproval: () => {},
+          getPendingApprovalsForSession: () => [],
+        },
+      });
+      await running;
+      assert.equal(sessionsService.listRunningSessions().length, 1);
+
+      await sessionsService.deleteOrArchiveSessionById('waiting', { force: true, deletedFromDisk: true });
+      await turn;
+
+      assert.deepEqual(aborted, ['waiting']);
+      assert.deepEqual(sessionsService.listRunningSessions(), [], 'nothing left to keep a deploy waiting');
+      assert.equal(sessionsDb.getSessionById('waiting'), null);
+      assert.deepEqual(sessionDraftsDb.listQueuedMessages(), []);
+      await assert.rejects(() => access(transcript));
+    });
+  } finally {
+    runtime.abort = realAbort;
+    chatRunRegistry.clearAll();
     await rm(dir, { recursive: true, force: true });
   }
 });

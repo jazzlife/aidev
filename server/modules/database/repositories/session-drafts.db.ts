@@ -285,4 +285,9 @@ export const sessionDraftsDb = {
     db.prepare('DELETE FROM session_drafts WHERE user_id = ? AND draft_scope = ?')
       .run(userId, scope);
   },
+
+  /** Removes everything unsent in a chat that is being deleted, so its queue cannot start another turn in it. */
+  deleteSessionDrafts(sessionId: string): void {
+    getConnection().prepare('DELETE FROM session_drafts WHERE draft_scope = ?').run(sessionId);
+  },
 };

@@ -3,6 +3,7 @@ import { access } from 'node:fs/promises';
 
 import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
 
 type SessionSynchronizeResult = {
@@ -31,14 +32,15 @@ const pathExists = async (target: string): Promise<boolean> => {
  *
  * A row is only dropped when its *containing directory* still exists. That
  * keeps an unmounted or not-yet-created home from being read as "every
- * transcript was deleted" and wiping the whole index.
+ * transcript was deleted" and wiping the whole index. A chat that is running
+ * keeps its row too: without it nobody could answer or stop that run.
  */
 const pruneOrphanedSessions = async (): Promise<number> => {
   const knownDirectoryExists = new Map<string, boolean>();
   let pruned = 0;
 
   for (const { session_id: sessionId, jsonl_path: jsonlPath } of sessionsDb.getSessionsWithTranscriptPath()) {
-    if (await pathExists(jsonlPath)) {
+    if (chatRunRegistry.isProcessing(sessionId) || await pathExists(jsonlPath)) {
       continue;
     }
 

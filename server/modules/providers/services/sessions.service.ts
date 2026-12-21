@@ -5,8 +5,8 @@ import path from 'node:path';
 
 import { delegatePauseService, delegateTaskService } from '@/modules/aidev-tools/index.js';
 import type { SubTaskWorker } from '@/modules/aidev-tools/index.js';
-import { chatStopsDb, projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { chatStopsDb, projectsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
+import { broadcastSessionUpserted, chatRunRegistry, stopRunForDeletion } from '@/modules/websocket/index.js';
 import { runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -660,6 +660,17 @@ export const sessionsService = {
   },
 
   /**
+   * Ends what a chat still runs (and drops its queued turns, which would follow the stopped one) before its transcript
+   * and row are deleted. Also used by the projects module, which deletes a project's chats in bulk.
+   */
+  async stopSessionForDeletion(sessionId: string): Promise<void> {
+    sessionDraftsDb.deleteSessionDrafts(sessionId);
+    await stopRunForDeletion(sessionId, {
+      abort: async (provider, id) => Boolean(await providerRegistry.resolveProvider(provider).runtime.abort(id)),
+    });
+  },
+
+  /**
    * Archives or permanently deletes one persisted session row by id.
    *
    * Soft-delete mirrors the project behavior by toggling `isArchived` so the
@@ -692,6 +703,9 @@ export const sessionsService = {
         deletedFromDisk: false,
       };
     }
+
+    // the chat first: an orchestration chat's sub-tasks stop with it
+    await sessionsService.stopSessionForDeletion(sessionId);
 
     for (const child of children) {
       await sessionsService.deleteOrArchiveSessionById(child.session_id, options).catch(() => undefined);

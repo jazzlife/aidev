@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { sessionsService } from '@/modules/providers/index.js';
 import { AppError, normalizeProjectPath, PROJECTS_HOME, validateWorkspacePath, WORKSPACES_ROOT } from '@/shared/utils.js';
 
 function uniqueJsonlPathsFromSessions(
@@ -114,7 +115,7 @@ async function removeProjectFolder(projectId: string, projectPath: string): Prom
 
 /**
  * - **Soft delete** (`force` false): set `isArchived` on the `projects` row (hide from the active list; DB only).
- * - **Force** (`force` true): for each session row for that `project_path`, delete the file at `jsonl_path`
+ * - **Force** (`force` true): for each session row for that `project_path`, stop its run, delete the file at `jsonl_path`
  *   (when set), then remove session rows and the `projects` row. The project folder stays on disk.
  * - **Folder** (`force` and `deleteFolder` true): the folder is deleted first, so a refused or failed folder
  *   deletion leaves the project listed as it was.
@@ -137,6 +138,8 @@ export async function deleteOrArchiveProject(projectId: string, force: boolean, 
     await removeProjectFolder(projectId, row.project_path);
   }
 
+  await Promise.all(sessionsDb.getSessionsByProjectPathIncludingArchived(row.project_path)
+    .map((session) => sessionsService.stopSessionForDeletion(session.session_id)));
   await deleteSessionJsonlFilesForProjectPath(row.project_path);
   sessionsDb.deleteSessionsByProjectPath(row.project_path);
   projectsDb.deleteProjectById(projectId);

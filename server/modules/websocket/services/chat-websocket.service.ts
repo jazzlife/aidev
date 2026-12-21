@@ -151,7 +151,7 @@ function readRequiredSessionId(data: AnyRecord): string | null {
  */
 async function abortActiveRun(
   sessionId: string,
-  dependencies: ChatWebSocketDependencies,
+  dependencies: { runtime: Pick<ProviderRuntimeGateway, 'abort'> },
   opts: { superseded?: boolean } = {},
 ): Promise<boolean> {
   const run = chatRunRegistry.getRun(sessionId);
@@ -185,6 +185,45 @@ async function abortActiveRun(
     throw error;
   }
   return true;
+}
+
+/** How long a deletion waits for the provider process: past the grace a stopped Claude background run gets (10s). */
+const STOP_FOR_DELETION_TIMEOUT_MS = 15_000;
+
+/**
+ * Ends whatever a chat that is being deleted still runs, and waits until its provider process is gone.
+ *
+ * Used by the providers module's session deletion. Without it the run outlived its chat: one waiting for an answer
+ * waited forever, with no screen left to answer it on, and kept its runtime "busy" for every deploy (2026-12-16, 5
+ * days). The wait matters as much as the abort: a stopped CLI still writes its last lines, which would bring a
+ * transcript deleted before that back. Never throws, and bounded, so an engine that does not answer cannot keep a chat
+ * from being deleted.
+ */
+export async function stopRunForDeletion(sessionId: string, runtime: Pick<ProviderRuntimeGateway, 'abort'>): Promise<void> {
+  const run = chatRunRegistry.getRun(sessionId);
+  if (!run) {
+    return;
+  }
+
+  const stop = async () => {
+    if (await abortActiveRun(sessionId, { runtime })) {
+      await run.processEnded;
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the provider did not stop in time')), STOP_FOR_DELETION_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([stop(), timeout]);
+  } catch (error) {
+    // also where a stopped run's own rejection lands, which is how some providers end an aborted turn
+    console.warn('[Chat] Run of a deleted chat', { sessionId, error: error instanceof Error ? error.message : String(error) });
+  } finally {
+    clearTimeout(timer);
+  }
+  chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1, aborted: true });
+  run.writer.setBackgroundWork(false);
 }
 
 /**
@@ -388,7 +427,8 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
-    await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    run.processEnded = dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    await run.processEnded;
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });

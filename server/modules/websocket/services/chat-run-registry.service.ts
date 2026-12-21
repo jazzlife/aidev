@@ -57,6 +57,11 @@ type ChatRun = {
    * running, reported processing on subscribe, and a stop ends that work.
    */
   background: boolean;
+  /**
+   * Settles once the provider process is gone, which can be after the run's `complete` (an abort reports it at once).
+   * Until then the CLI may still write the transcript. Unset while the run has not reached its runtime yet.
+   */
+  processEnded?: Promise<unknown>;
 };
 
 /**

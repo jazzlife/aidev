@@ -18,6 +18,7 @@ process.env.USERPROFILE = fixtureHome;
 const { sessionSynchronizerService } = await import(
   '@/modules/providers/services/session-synchronizer.service.js'
 );
+const { chatRunRegistry } = await import('@/modules/websocket/index.js');
 
 process.on('exit', () => {
   if (previousHome === undefined) {
@@ -73,6 +74,19 @@ test('synchronizeSessions drops indexed sessions whose transcript file was delet
     assert.equal(result.prunedOrphans, 1);
     assert.equal(sessionsDb.getSessionById('orphan-session'), null);
     assert.ok(sessionsDb.getSessionById('live-session'), 'a session whose transcript still exists must survive');
+  });
+});
+
+test('synchronizeSessions keeps a running session whose transcript was deleted until its run ends', async () => {
+  await withIsolatedDatabase(async (workspace) => {
+    sessionsDb.createSession('running-orphan', 'claude', PROJECT_PATH, 'Running', undefined, undefined, path.join(workspace, 'gone.jsonl'));
+    assert.ok(chatRunRegistry.startRun({ appSessionId: 'running-orphan', provider: 'claude', providerSessionId: null, connection: null, userId: null }));
+
+    assert.equal((await sessionSynchronizerService.synchronizeSessions()).prunedOrphans, 0);
+    assert.ok(sessionsDb.getSessionById('running-orphan'), 'still there to be answered or stopped');
+
+    chatRunRegistry.completeRun('running-orphan', { exitCode: 0 });
+    assert.equal((await sessionSynchronizerService.synchronizeSessions()).prunedOrphans, 1);
   });
 });
 
