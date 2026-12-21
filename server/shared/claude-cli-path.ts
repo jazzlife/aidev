@@ -155,3 +155,15 @@ export function resolveClaudeCodeExecutablePath(
 
   return resolveWindowsClaudeExecutablePath(normalizedPath, configuredExplicitly, deps);
 }
+
+/**
+ * The `query({ options })` entries that start the installed Claude CLI, or none (the SDK's own binary, where no CLI
+ * resolves). Spread into every Claude side turn of aidev-tools (verifier, judge, delegate_task, designer, knowledge
+ * check, curator, role assignment), as codexCliOptions is into the Codex ones. Without it the SDK runs the CLI it was
+ * published with, which the server's agent update never touches: 2.1.165 ran `opus` as Opus 4.8 and refused `fable`
+ * while the chats were on Opus 5.6 (2026-12-22).
+ */
+export function claudeCliOptions(): { pathToClaudeCodeExecutable?: string } {
+  const executable = resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
+  return executable ? { pathToClaudeCodeExecutable: executable } : {};
+}

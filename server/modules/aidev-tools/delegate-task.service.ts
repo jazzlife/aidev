@@ -6,7 +6,7 @@ import { Codex } from '@openai/codex-sdk';
 import { callGateway } from '@/modules/aidev-tools/aidev-tools.service.js';
 import { delegatePauseService } from '@/modules/aidev-tools/delegate-pause.service.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliEnv, claudeCliModel, codexCheckSandboxMode, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliEnv, claudeCliModel, claudeCliOptions, codexCheckSandboxMode, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import { isModelScopedUsageLimit } from '@/shared/utils.js';
 import type { ConductorTurn } from '@/shared/types.js';
 
@@ -200,7 +200,7 @@ async function runClaude(turn: EngineTurn): Promise<EngineOutcome> {
         systemPrompt: { type: 'preset', preset: 'claude_code', append: turn.instructions },
         ...access,
         // the transcript is kept (the chat's child session); no user or project settings
-        settingSources: [], persistSession: true, abortController,
+        settingSources: [], persistSession: true, abortController, ...claudeCliOptions(),
         ...(turn.resumeId ? { resume: turn.resumeId } : { sessionId: conversationId }),
         // options.env replaces the environment: the server's own, plus the chat's CLI wrappers
         env: claudeCliEnv({ ...process.env, ...turn.env }),

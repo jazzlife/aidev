@@ -3,7 +3,7 @@ import { Codex } from '@openai/codex-sdk';
 
 import { askOpenCodeSideTurn } from '@/modules/aidev-tools/opencode-side-turn.client.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliModel, claudeCliOptions, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import type { AidevSideEngine } from '@/shared/index.js';
 
 /**
@@ -91,7 +91,7 @@ async function askClaude(prompt: string, cwd: string, model: string): Promise<st
     prompt,
     options: { cwd, maxTurns: 1, model: claudeCliModel(model), allowedTools: [], tools: [], permissionMode: 'bypassPermissions', systemPrompt: CURATOR_PROMPT, settingSources: [],
       // an internal one-shot call: no transcript, so it never shows up as a conversation in the user's project
-      persistSession: false },
+      persistSession: false, ...claudeCliOptions() },
   });
   for await (const message of stream) {
     const record = message as { type?: string; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string };

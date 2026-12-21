@@ -6,7 +6,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { askCodexJudge } from '@/modules/aidev-tools/codex-judge.client.js';
 import { firstCompleteJson } from '@/modules/aidev-tools/specialist-judge.service.js';
-import { codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliOptions, codexSandboxConfig, noteCodexTurnError } from '@/shared/index.js';
 
 /**
  * Role assignment (docs/aidev/ORCHESTRATION-PLAN.md §4.1 stage 2): reads which model the user gave the conductor and
@@ -72,7 +72,7 @@ async function askClaude(text: string): Promise<string> {
       prompt: text,
       options: {
         cwd: os.homedir(), maxTurns: 1, model: CLAUDE_MODEL, allowedTools: [], tools: [], permissionMode: 'bypassPermissions', systemPrompt: PROMPT,
-        settingSources: [], persistSession: false, thinking: { type: 'disabled' }, abortController,
+        settingSources: [], persistSession: false, thinking: { type: 'disabled' }, abortController, ...claudeCliOptions(),
       },
     });
     for await (const message of stream) {

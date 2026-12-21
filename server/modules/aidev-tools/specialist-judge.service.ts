@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliOptions, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import { askCodexJudge, CodexJudgeTurnError } from '@/modules/aidev-tools/codex-judge.client.js';
@@ -355,7 +355,7 @@ function startJudgeProcess(fixedPrompt?: string): JudgeProcess {
     prompt: fixedPrompt ?? input(),
     options: {
       cwd: os.homedir(), maxTurns: 1, model: JUDGE_CLAUDE_MODEL, allowedTools: [], tools: [], permissionMode: 'bypassPermissions', systemPrompt: JUDGE_PROMPT,
-      settingSources: [], persistSession: false, thinking: { type: 'disabled' }, includePartialMessages: true, abortController,
+      settingSources: [], persistSession: false, thinking: { type: 'disabled' }, includePartialMessages: true, abortController, ...claudeCliOptions(),
     },
   });
   const judgeProcess: JudgeProcess = { messages: stream[Symbol.asyncIterator](), send, abortController,

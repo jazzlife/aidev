@@ -5,7 +5,7 @@ import { Codex } from '@openai/codex-sdk';
 
 import { askOpenCodeSideTurn } from '@/modules/aidev-tools/opencode-side-turn.client.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
+import { claudeCliModel, claudeCliOptions, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import type { AidevSideEngine } from '@/shared/index.js';
 
 /**
@@ -127,7 +127,7 @@ async function askClaude(input: AgentDesignInput, prompt: string, cwd: string): 
       options: {
         // `tools` is what limits the turn; `allowedTools` alone only skips the permission prompt
         cwd, maxTurns: input.maxTurns, model: claudeCliModel(input.model ?? 'opus'), allowedTools: input.tools, tools: input.tools, permissionMode: 'bypassPermissions',
-        systemPrompt: input.prompt, settingSources: [], persistSession: false, abortController,
+        systemPrompt: input.prompt, settingSources: [], persistSession: false, abortController, ...claudeCliOptions(),
       },
     });
     for await (const message of stream) {

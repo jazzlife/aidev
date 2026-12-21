@@ -21,6 +21,8 @@
   - Claude 메뉴 캐시 키는 PATH의 `claude`가 가리키는 실제 버전 파일이다. 전에는 명령 이름 그대로라 CLI가 바뀌어도 최대 10분 옛 목록을 냈다.
   - 열어 둔 화면도 10분마다(보이는 동안, 또는 다시 볼 때) 목록을 다시 읽는다(`src/shared/hooks/useModelMenuRefresh.ts`).
 
+- (2026-12-22, 추가 결정) **검증과 보조 작업도 설치된 최신 CLI로 돈다.** aidev-tools의 Claude 보조 턴 7종(run-verifier, specialist-judge, delegate-task, agent-designer, knowledge-check, lesson-curator, role-assign)은 CLI 경로를 주지 않아 SDK에 들어 있는 2.1.165로 돌고 있었다. 실측: `opus`→Opus 4.8, `sonnet`→Sonnet 4.6, `fable`(D4 `best`)은 오류. 이제 `claudeCliOptions()`(server/shared/claude-cli-path.ts)로 채팅과 같은 `claude`를 쓴다. 새 보조 턴도 이것을 펼쳐 넣어야 하며, `claude-side-turn-cli.test.ts`가 빠진 곳을 잡는다. 설정의 모델 상한은 계속 최신을 따라간다(버전 고정 없음, 같은 날 재확인).
+
 ## 1. 왜 (실측 2026-12-13)
 - `gpt-6.3-astra`는 `minimal_client_version 0.177.0`이다. 앱에 고정된 `@openai/codex` 0.153.4의 `model/list`에는 나오지 않는다(0.153: gpt-6-astra·gpt-5.6-*; 0.177.4: gpt-6.3-astra·gpt-6.2-sol/astra·gpt-6.1-terra/sol·gpt-6-luna/sol/astra …).
 - 사다리는 `gpt-5.6-luna/terra/sol`, `gpt-6-astra`로 코드에 박혀 있었다. 그래서 D0~D3는 legacy 5.6 세대로 돌았다.
