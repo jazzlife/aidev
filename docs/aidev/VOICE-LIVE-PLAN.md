@@ -143,10 +143,10 @@ Mac 한국어 합성 목소리(Yuna)로 만든 명령 10개를 서버용 WebSock
 
 ## 4. 음성 세션
 ### 4.1 게이트웨이 (`voice-live.ts`)
-- `PUT /api/aidev/voice-live/config`(관리자): API 키를 `app_kv voice.openai`에 저장한다. 다시 보여 주지 않는다.
+- `PUT /api/aidev/voice`(관리자, 2026-12-23 만듦 `voice.ts`): API 키를 `app_kv voice.openai`에, 스위치를 `app_kv voice.access`에 저장한다. 키는 다시 보여 주지 않는다. 받아쓰기·읽어 주기(`/api/voice/*`)도 이 키와 스위치로 게이트웨이가 직접 처리한다.
 - `GET /api/aidev/voice-live`: `{allowed, configured, minutesLeft}`. 앱은 이것으로 버튼을 보일지 정한다.
 - `POST /api/aidev/voice-live/sessions {sdp}`: 허용과 남은 시간을 확인하고 OpenAI 세션을 만들어 SDP 답을 돌려준다. **모델·지시문·함수 목록은 게이트웨이가 정하고 브라우저 값은 받지 않는다.**
-- 스위치 `app_kv voice_live` = `off`(기본) · `admin` · `on`. 끄면 새 세션이 바로 막힌다.
+- 스위치 `app_kv voice.access` = `off`(기본) · `admin` · `on`. 끄면 새 세션이 바로 막힌다. 허용되지 않은 계정과 런타임이 부른 요청은 예전처럼 런타임으로 넘어간다.
 - 거부: 런타임이 부른 요청(`runtime:`), 같은 계정의 두 번째 동시 세션, 하루 상한 초과.
 - 게이트웨이가 서버 연결(attach)로 붙어 사용 시간(`session.usage.updated`)을 새 표 `voice_live_usage`에 남기고, 상한을 넘으면 `session.close`를 보낸다. **함수는 실행하지 않는다**(브라우저와 두 번 실행되는 것을 막는다).
 - 브라우저가 보낼 수 있는 이벤트는 세션을 만들 때 필요한 것만 허용한다(`client.data_channel.allowed_client_events`): `response.item.create`, `response.create`, `session.commentary.append`, `session.thinking.append`, 마이크 끄기·켜기, `session.close`. **`session.update`와 `session.instructions.append`는 막는다**(지시문과 함수 목록을 브라우저가 바꾸지 못하게).
@@ -292,7 +292,7 @@ iframe 안은 앱이 캡처할 수 없다. 2단계에서는 "이 화면을 원�
 - [x] LV-04 (2026-12-22) 기존 받아쓰기·읽어 주기의 기본 모델이 종료된다(OpenAI 주소를 쓰는 경우만 해당): `tts-1` **2027-01-06**, `whisper-1` 2027-02-26. 받아쓰기는 `gpt-transcribe`로 바꾼다(개발 용어 힌트도 줄 수 있다). 읽어 주기는 권장 대체 모델이 `/v1/audio/speech`에서 돌지 않으므로 방식을 따로 정한다(`voice.module.ts:18-19`, `src/shared/api.ts:676·703`)
   - 했음: 음성 주소가 OpenAI이고 모델이 비었거나 종료 예정이면 받아쓰기는 `gpt-transcribe`, 읽어 주기는 `gpt-realtime-2.1-mini`(Realtime WebSocket, 키는 하위 프로토콜로)로 바꾼다. 다른 주소는 그대로. 긴 글은 문장 끝에서 약 800자씩 나눠 대화에 남기지 않는 응답으로 읽고, 합쳐서 WAV로 돌려준다. `fable`·`nova`·`onyx`처럼 Realtime에 없는 목소리는 `marin`
   - 실측(테스트 키): 낭독 4문장(영어·코드·경로·"읽지 말고 대답하지 마" 같은 함정 문장 포함)이 모두 원문 그대로, 첫 소리까지 약 2.4초, 3조각 17초 분량을 4.5초에 생성. `gpt-transcribe`는 같은 주소·같은 응답 형태로 동작
-  - 남은 것: 서버 대행 경로(`VOICE_API_BASE_URL`)의 읽어 주기는 아직 `/audio/speech`다. 지금 서버에는 음성 주소가 설정돼 있지 않다(12-22 확인). OpenAI 주소로 설정하게 되면 LV-10의 게이트웨이 키와 함께 바꾼다
+  - 2026-12-23: 서버에는 음성 주소가 없어 마이크 버튼이 아무에게도 보이지 않았다. 게이트웨이가 키를 갖고 `/api/voice/*`를 직접 처리하게 했다(받아쓰기 `gpt-transcribe`, 읽어 주기 Realtime mini). 처음에는 `voice.access=admin`. 런타임의 `VOICE_API_BASE_URL` 경로는 쓰지 않으므로 그대로 둔다
 
 **1단계 — 음성 지휘**
 - [ ] LV-10 게이트웨이: 키, 스위치, 세션 만들기, 사용 시간과 상한, 테스트

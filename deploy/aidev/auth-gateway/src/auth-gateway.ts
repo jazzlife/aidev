@@ -20,6 +20,7 @@ import { startScoreSync } from './model-scores.js';
 import { seedAgents } from './seed-agents.js';
 import { createPlatformShip } from './platform-ship.js';
 import { createGithubOauth } from './github-oauth.js';
+import { createVoice } from './voice.js';
 import { createAdmin, INITIAL_PASSWORD } from './admin.js';
 import { allows as apiKeyAllows, isApiKey, rateOk, MAX_BODY_BYTES } from './api-keys.js';
 import { createAiAnalyze, isAiAnalyzePath } from './ai-analyze.js';
@@ -205,6 +206,8 @@ const githubOauth = createGithubOauth({
     return fetch(`${runtime.target}${path}`, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), authorization: `Bearer ${runtime.token}` }, signal: AbortSignal.timeout(20_000) });
   },
 });
+// Dictation and read-aloud with the gateway's OpenAI key, for the accounts app_kv `voice.access` lets in (voice.ts).
+const voice = createVoice({ store, isAdmin: (userId) => store.accountEngines(userId).role === 'admin' });
 /**
  * fetch (undici) gives up on a response whose headers take longer than 300 s — whatever the abort signal allows —
  * with a bare "fetch failed". The runtime answers a verification (up to 12 min) or an agent design (up to 10 min)
@@ -553,6 +556,7 @@ const server = http.createServer(async (req, res) => {
       const ticket = realtimeOrigin ? jwt.sign({ sid: session.sid, userId: session.user.id, username: session.user.username }, secret, { expiresIn: 120, issuer: 'aidev', audience: origin, algorithm: 'HS256' }) : null;
       return json(res, 200, { origin: realtimeOrigin, ticket });
     }
+    if (session && await voice.handle(req, res, url, session)) return;
     if (await aidev.handle(req, res, url, session)) return;
     // Runtime → gateway calls (aidev-tools MCP inside a user's CloudCLI container). The runtime signs a
     // JWT with its own key; the runtime-manager verifies it; the account is derived from the runtime name.
