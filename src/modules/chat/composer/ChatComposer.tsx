@@ -292,7 +292,7 @@ export default function ChatComposer({
       : sendByCtrlEnter
         ? t('input.hintText.ctrlEnter')
         : t('input.hintText.enter');
-  const submitAriaLabel = canQueueDraft
+  const submitAriaLabel = canQueueDraft || (isLoading && isRecording)
     ? t('input.queue.sendNext', { defaultValue: 'Queue next message' })
     : isLoading
       ? t('input.stop')
@@ -561,18 +561,19 @@ export default function ChatComposer({
 
             <PromptInputSubmit
               onClick={
-                canQueueDraft
+                // Recording comes first: during a turn the transcript is queued, not the turn stopped.
+                isRecording
                   ? (e: MouseEvent<HTMLButtonElement>) => {
                       e.preventDefault();
-                      onSubmit(e);
+                      voiceStop({ send: true });
                     }
-                  : isLoading
-                    ? onAbortSession
-                    : isRecording
-                      ? (e: MouseEvent<HTMLButtonElement>) => {
-                          e.preventDefault();
-                          voiceStop({ send: true });
-                        }
+                  : canQueueDraft
+                    ? (e: MouseEvent<HTMLButtonElement>) => {
+                        e.preventDefault();
+                        onSubmit(e);
+                      }
+                    : isLoading
+                      ? onAbortSession
                       : undefined
               }
               disabled={
@@ -590,7 +591,7 @@ export default function ChatComposer({
             >
               {isTranscribing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : canQueueDraft ? (
+              ) : canQueueDraft || (isLoading && isRecording) ? (
                 <ListPlusIcon className="h-4 w-4" />
               ) : undefined}
             </PromptInputSubmit>

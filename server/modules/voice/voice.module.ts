@@ -9,13 +9,16 @@ const voiceTimeoutMs = Number.isFinite(parsedTimeoutMs) && parsedTimeoutMs > 0
   ? parsedTimeoutMs
   : DEFAULT_VOICE_TIMEOUT_MS;
 
+const voiceBaseUrl = (process.env.VOICE_API_BASE_URL || '').replace(/\/$/, '');
+
 const voiceService = createVoiceService({
   defaults: {
     // The server-controlled URL is intentional: frontend-configured custom
     // backends are called directly by the browser and never become SSRF input.
-    baseUrl: (process.env.VOICE_API_BASE_URL || '').replace(/\/$/, ''),
+    baseUrl: voiceBaseUrl,
     apiKey: process.env.VOICE_API_KEY || '',
-    sttModel: process.env.VOICE_STT_MODEL || 'whisper-1',
+    // OpenAI shuts whisper-1 down on 2027-02-26; its own URL defaults to the replacement.
+    sttModel: process.env.VOICE_STT_MODEL || (voiceBaseUrl.includes('://api.openai.com') ? 'gpt-transcribe' : 'whisper-1'),
     ttsModel: process.env.VOICE_TTS_MODEL || 'tts-1',
     ttsVoice: process.env.VOICE_TTS_VOICE || 'alloy',
   },

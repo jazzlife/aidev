@@ -62,19 +62,19 @@ export default function VoiceSettingsTab() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
               <Field
                 label={t('voiceSettings.sttModel')}
-                placeholder="whisper-1"
+                placeholder="gpt-transcribe"
                 value={config.sttModel}
                 onChange={(e) => update({ sttModel: e.target.value })}
               />
               <Field
                 label={t('voiceSettings.ttsModel')}
-                placeholder="tts-1"
+                placeholder="gpt-realtime-2.1-mini"
                 value={config.ttsModel}
                 onChange={(e) => update({ ttsModel: e.target.value })}
               />
               <Field
                 label={t('voiceSettings.voice')}
-                placeholder="alloy"
+                placeholder="marin"
                 value={config.ttsVoice}
                 onChange={(e) => update({ ttsVoice: e.target.value })}
               />
