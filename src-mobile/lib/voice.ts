@@ -21,13 +21,16 @@ export function writeVoiceEnabled(enabled: boolean) {
 }
 
 let healthRequest: Promise<boolean> | null = null;
-/** Whether the runtime's voice proxy has a backend (asked once per page; a failure is asked again next time). */
+/**
+ * Whether the server's voice (the gateway's key, or the runtime's proxy) answers. Only the request in flight is shared:
+ * a "no" is not kept, since an app left open in the background would otherwise miss voice being switched on later.
+ */
 export function checkVoiceHealth(): Promise<boolean> {
   healthRequest ??= api.voice.health().then(async (response) => {
     if (!response.ok) throw new Error(`voice health ${response.status}`);
     const body = await response.json() as { configured?: boolean };
     return body.configured === true;
-  }).catch(() => { healthRequest = null; return false; });
+  }).catch(() => false).finally(() => { healthRequest = null; });
   return healthRequest;
 }
 
@@ -47,9 +50,12 @@ export function useVoiceStatus(): VoiceStatus {
       // a re-check (a voice setting changed) keeps showing the last answer until the new one arrives
       void checkVoiceHealth().then((ok) => { if (alive) setBackend(ok ? 'server' : 'none'); });
     };
+    // coming back to the app asks again, so voice switched on meanwhile shows without a restart
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
     check();
     window.addEventListener(VOICE_CONFIG_SYNC_EVENT, check);
-    return () => { alive = false; window.removeEventListener(VOICE_CONFIG_SYNC_EVENT, check); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { alive = false; window.removeEventListener(VOICE_CONFIG_SYNC_EVENT, check); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
   return { enabled, backend };
 }

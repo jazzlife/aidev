@@ -83,8 +83,9 @@ export function DefaultPermissionSection() {
   );
 }
 
-const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
-const BACKEND_LABEL = { own: '내 엔드포인트(이 기기)', server: '서버 음성 연결됨', none: '음성 백엔드 없음 — 작업대 설정에서 연결하세요', checking: '확인 중…' } as const;
+// the voices the server's read-aloud (OpenAI Realtime) has; marin is its default
+const VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
+const BACKEND_LABEL = { own: '내 엔드포인트(이 기기)', server: '서버 음성 연결됨', none: '이 계정에는 서버 음성이 열려 있지 않습니다 — 관리자에게 요청하세요', checking: '확인 중…' } as const;
 
 /** Used by the settings screen (C-12.9): voice on or off (shared with the workbench), what answers, and the read-aloud voice. */
 export function VoiceSection() {

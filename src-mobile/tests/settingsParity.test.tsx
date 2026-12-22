@@ -56,8 +56,8 @@ describe('voice', () => {
     expect(writeUserPreference).toHaveBeenCalledWith('uiPreferences', { voiceEnabled: true, theme: 'x' });
     await settle();
     expect(screen.getByRole('switch', { name: '음성' }).getAttribute('aria-checked')).toBe('true');
-    fireEvent.change(screen.getByLabelText('읽어 주기 목소리'), { target: { value: 'nova' } });
-    expect(JSON.parse(localStorage.getItem('voiceConfig') ?? '{}').ttsVoice).toBe('nova');
+    fireEvent.change(screen.getByLabelText('읽어 주기 목소리'), { target: { value: 'cedar' } });
+    expect(JSON.parse(localStorage.getItem('voiceConfig') ?? '{}').ttsVoice).toBe('cedar');
     fireEvent.click(screen.getByText('들어 보기'));
     expect(toggle).toHaveBeenCalled();
   });

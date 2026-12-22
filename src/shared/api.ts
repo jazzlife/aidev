@@ -223,6 +223,11 @@ export const api = {
     save: (body: { clientId: string; clientSecret: string }) => put('/api/aidev/github/oauth', body),
     startUrl: (returnTo: string) => `/api/aidev/github/oauth/start${query({ return: returnTo })}`,
   },
+  // Voice with the gateway's OpenAI key: whether this account may use it; administrators also see and set the key and switch
+  serverVoice: {
+    status: () => get('/api/aidev/voice'),
+    save: (body: { apiKey?: string; access?: 'off' | 'admin' | 'on' }) => put('/api/aidev/voice', body),
+  },
   // the connected GitHub account and one page of its repositories (to pick one to clone)
   githubRepos: ({ tokenId, page }: { tokenId?: number | null; page?: number } = {}) =>
     get(`/api/projects/github/repos${query({ tokenId, page })}`),
