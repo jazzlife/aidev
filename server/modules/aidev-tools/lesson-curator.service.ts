@@ -1,9 +1,6 @@
-import { query } from '@anthropic-ai/claude-agent-sdk';
-import { Codex } from '@openai/codex-sdk';
-
 import { askOpenCodeSideTurn } from '@/modules/aidev-tools/opencode-side-turn.client.js';
+import { askClaudeToolless, askCodexToolless, CLAUDE_SIDE_MODEL, CODEX_SIDE_MODEL } from '@/modules/aidev-tools/toolless-turn.client.js';
 import { sessionsDb } from '@/modules/database/index.js';
-import { claudeCliModel, claudeCliOptions, codexCliOptions, codexSandboxConfig, codexSandboxMode, noteCodexTurnError } from '@/shared/index.js';
 import type { AidevSideEngine } from '@/shared/index.js';
 
 /**
@@ -82,41 +79,6 @@ export function parseLesson(text: string): LessonCandidate | null {
   }
 }
 
-/** Light Claude model for side turns (the D0 tier). */
-const CLAUDE_SIDE_MODEL = 'haiku';
-
-async function askClaude(prompt: string, cwd: string, model: string): Promise<string> {
-  let output = '';
-  const stream = query({
-    prompt,
-    options: { cwd, maxTurns: 1, model: claudeCliModel(model), allowedTools: [], tools: [], permissionMode: 'bypassPermissions', systemPrompt: CURATOR_PROMPT, settingSources: [],
-      // an internal one-shot call: no transcript, so it never shows up as a conversation in the user's project
-      persistSession: false, ...claudeCliOptions() },
-  });
-  for await (const message of stream) {
-    const record = message as { type?: string; message?: { content?: Array<{ type?: string; text?: string }> }; result?: string };
-    if (record.type === 'assistant') for (const block of record.message?.content ?? []) if (block.type === 'text' && block.text) output += block.text;
-    if (record.type === 'result' && typeof record.result === 'string' && !output) output = record.result;
-  }
-  return output;
-}
-
-/** Light Codex model for side turns: gpt-5.4-mini is refused for ChatGPT-account logins (server 2026-10-01); luna is the D0 tier. */
-const CODEX_SIDE_MODEL = 'luna';
-
-/** Codex writes every exec as a rollout the runtime lists as a conversation; side turns are marked subagent so the
- *  session indexer skips them (they appeared as "aidev-judge-…" chats with JSON titles — 2026-10-01). */
-const SIDE_TURN_SOURCE = 'subagent';
-
-async function askCodex(prompt: string, cwd: string, model: string): Promise<string> {
-  const { resolveCodexModel } = await import('@/modules/providers/index.js');
-  const codex = new Codex({ ...codexCliOptions(), config: { ...codexSandboxConfig(), developer_instructions: CURATOR_PROMPT } as never });
-  // a tool-less side turn (the summary is in the prompt): no web search, low effort — as the judge
-  const thread = codex.startThread({ threadSource: SIDE_TURN_SOURCE, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: codexSandboxMode('read-only'), approvalPolicy: 'never', model: await resolveCodexModel(model), modelReasoningEffort: 'low', webSearchMode: 'disabled' });
-  const turn = await thread.run(prompt).catch((error: unknown) => { noteCodexTurnError(error); throw error; });
-  return turn.finalResponse ?? '';
-}
-
 /** How long an OpenCode curation turn may take (Claude and Codex answer a tool-less turn in seconds). */
 const OPENCODE_CURATE_TIMEOUT_MS = 3 * 60_000;
 
@@ -160,7 +122,7 @@ export const lessonCuratorService = {
         text = candidate.engine === 'opencode' ? await askOpenCodeSideTurn({ label: 'curate', instructions: CURATOR_PROMPT, prompt, cwd, model: candidate.model, effort: null, access: 'read', timeoutMs: OPENCODE_CURATE_TIMEOUT_MS })
           // lazy: providers imports this module's barrel
           : candidate.engine === 'gemini' ? await (await import('@/modules/providers/index.js')).askGeminiSideTurn({ label: 'curate', instructions: CURATOR_PROMPT, prompt, cwd, model: candidate.model, effort: 'low', access: 'read', timeoutMs: OPENCODE_CURATE_TIMEOUT_MS })
-          : candidate.engine === 'claude' ? await askClaude(prompt, cwd, candidate.model!) : await askCodex(prompt, cwd, candidate.model!);
+          : await (candidate.engine === 'claude' ? askClaudeToolless : askCodexToolless)({ instructions: CURATOR_PROMPT, prompt, cwd, model: candidate.model! });
         engine = candidate.engine; firstError = null;
         break;
       } catch (error) { firstError ??= error; }

@@ -31,3 +31,6 @@ export { isClaudeUsageLimit } from './services/claude-auth-store.service.js';
 export { isCodexUsageLimit } from './list/codex/codex-runtime.provider.js';
 // resolveCodexModel: used by aidev-tools' Codex turns so a family name (astra) runs the newest model the CLI lists.
 export { resolveCodexModel } from './list/codex/codex-models.provider.js';
+// codexAppServer, providerTokenUsageService: used by websocket's idle compaction to shrink a Codex thread in place and to read how full it is.
+export { codexAppServer } from './list/codex/codex-app-server.client.js';
+export { providerTokenUsageService } from './services/provider-token-usage.service.js';

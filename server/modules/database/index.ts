@@ -34,3 +34,6 @@ export type { ChatLiveRunRow } from './repositories/chat-live-runs.db.js';
 // chatStopsDb: written by the server entry (a turn that failed or hit a usage limit, work a restart cut) and aidev-tools (a resume that failed); read by providers (/sessions/running) for the chat list.
 export { chatStopsDb } from './repositories/chat-stops.db.js';
 export type { ChatStopKind, ChatStopRow } from './repositories/chat-stops.db.js';
+// sessionMemoryDb: used by aidev-tools (session-memory.service) to keep what a chat's turns left worth remembering.
+export { sessionMemoryDb } from './repositories/session-memory.db.js';
+export type { MemoryFact, MemoryTurn } from './repositories/session-memory.db.js';

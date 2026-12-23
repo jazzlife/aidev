@@ -29,6 +29,9 @@ type JsonRpcResponse = {
   id?: number;
   result?: unknown;
   error?: { code?: number; message?: string };
+  /** Set on a notification, which has no id. */
+  method?: string;
+  params?: unknown;
 };
 
 /**
@@ -74,7 +77,10 @@ function resolveCodexLauncher(): string {
  * the model turn that follows.
  */
 async function withAppServer<T>(
-  run: (call: (method: string, params: unknown) => Promise<unknown>) => Promise<T>,
+  run: (
+    call: (method: string, params: unknown) => Promise<unknown>,
+    onNotification: (listener: (method: string, params: unknown) => void) => void,
+  ) => Promise<T>,
 ): Promise<T> {
   const launcher = resolveCodexLauncher();
   const child = spawn(process.execPath, [launcher, 'app-server'], {
@@ -93,6 +99,7 @@ async function withAppServer<T>(
   let nextRequestId = 1;
   const pending = new Map<number, (response: JsonRpcResponse) => void>();
   let exitReason: string | null = null;
+  let notify: (method: string, params: unknown) => void = () => {};
 
   const reader = readline.createInterface({ input: child.stdout });
   reader.on('line', (line) => {
@@ -103,11 +110,11 @@ async function withAppServer<T>(
     try {
       message = JSON.parse(line) as JsonRpcResponse;
     } catch {
-      // Server-to-client notifications and any non-JSON banner are not
-      // replies to anything this client asked for.
+      // A non-JSON banner is not a reply to anything this client asked for.
       return;
     }
     if (typeof message.id !== 'number') {
+      if (message.method) notify(message.method, message.params);
       return;
     }
     pending.get(message.id)?.(message);
@@ -123,6 +130,7 @@ async function withAppServer<T>(
   };
 
   child.on('error', (error) => failPending(error.message));
+  const exited = new Promise<void>((resolve) => { child.on('exit', () => resolve()); child.on('error', () => resolve()); });
   child.on('exit', (code, signal) => {
     failPending(`codex app-server exited (code ${code ?? 'null'}, signal ${signal ?? 'null'})`);
   });
@@ -179,7 +187,7 @@ async function withAppServer<T>(
     });
     child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
 
-    return await run(call);
+    return await run(call, (listener) => { notify = listener; });
   } catch (error) {
     if (error instanceof AppError && exitReason) {
       throw new AppError(`${error.message}${stderr ? ` — ${stderr.trim().split('\n').slice(-1)[0]}` : ''}`, {
@@ -191,6 +199,8 @@ async function withAppServer<T>(
   } finally {
     reader.close();
     child.kill();
+    // Codex lets one process write a thread at a time: a turn started before this one is gone is refused.
+    await exited;
   }
 }
 
@@ -225,6 +235,46 @@ export const codexAppServer = {
         if (!cursor) break;
       }
       return models;
+    });
+  },
+
+  /**
+   * Summarizes a thread's earlier turns in place (`/compact`), keeping its id. Resolves once the summary is written;
+   * rejects when Codex reports a failure or `signal` stops it — the thread then stays as it was (measured 2026-12-23).
+   * `memory` joins the thread as a developer message behind the summary: a resumed thread keeps the developer
+   * instructions it was started with, so later ones never reach the model (codex 0.180, measured the same day).
+   * Used by the WebSocket module's idle compaction; the SDK has no call for it.
+   */
+  async compactThread(input: { threadId: string; cwd: string; model?: string; memory: string; signal: AbortSignal }): Promise<void> {
+    await withAppServer(async (call, onNotification) => {
+      const stopped = new Promise<never>((_, reject) => {
+        const stop = () => reject(new Error('Codex compaction stopped'));
+        if (input.signal.aborted) stop();
+        input.signal.addEventListener('abort', stop, { once: true });
+      });
+      const finished = new Promise<void>((resolve, reject) => {
+        onNotification((method, params) => {
+          if (method !== 'turn/completed') return;
+          const turn = (params as { threadId?: string; turn?: { status?: string; error?: { message?: string } } } | undefined);
+          if (turn?.threadId !== input.threadId) return;
+          if (turn.turn?.status === 'completed') resolve();
+          else reject(new Error(turn.turn?.error?.message || `Codex compaction ended as ${turn.turn?.status ?? 'unknown'}`));
+        });
+      });
+      // it can fail before anything below waits for it
+      finished.catch(() => {});
+      await Promise.race([stopped, (async () => {
+        await call('thread/resume', { threadId: input.threadId, cwd: input.cwd, excludeTurns: true, ...(input.model ? { model: input.model } : {}) });
+        await call('thread/compact/start', { threadId: input.threadId });
+        await finished;
+      })()]);
+      // past the point of stopping: a compacted thread without its memory is what must not happen
+      if (input.memory) {
+        await call('thread/inject_items', {
+          threadId: input.threadId,
+          items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: input.memory }] }],
+        });
+      }
     });
   },
 

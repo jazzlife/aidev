@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { delegatePauseService, delegateTaskService } from '@/modules/aidev-tools/index.js';
+import { delegatePauseService, delegateTaskService, sessionMemoryService } from '@/modules/aidev-tools/index.js';
 import type { SubTaskWorker } from '@/modules/aidev-tools/index.js';
 import { chatStopsDb, projectsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
-import { broadcastSessionUpserted, chatRunRegistry, stopRunForDeletion } from '@/modules/websocket/index.js';
+import { broadcastSessionUpserted, chatRunRegistry, idleCompactionService, stopRunForDeletion } from '@/modules/websocket/index.js';
 import { runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -352,6 +352,7 @@ export const sessionsService = {
     const sessionName = options.title?.trim()
       || `${source.custom_name?.trim() || 'Session'} (fork)`;
 
+    await idleCompactionService.stop(sessionId);
     const forked = await fork.forkSession({
       providerSessionId: source.provider_session_id,
       jsonlPath: source.jsonl_path,
@@ -374,6 +375,8 @@ export const sessionsService = {
       model: source.model,
       effort: source.effort,
     });
+    // the copy is as compacted as its source; a fork that ends earlier may not have reached what is remembered
+    if (!options.upToAnchorId) sessionMemoryService.copy(sessionId, forkSessionId);
 
     await broadcastSessionUpserted(forkSessionId);
 

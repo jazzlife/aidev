@@ -886,6 +886,8 @@ export class ClaudeSessionsProvider implements IProviderSessions {
          */
         const localCommandPayload = parseLocalCommandPayload(text);
         if (localCommandPayload) {
+          // The platform compacts an idle chat with this; the compaction row says what happened, and a stopped one nothing.
+          if (localCommandPayload.commandName.trim() === '/compact') return messages;
           const displayText = buildLocalCommandDisplayText(localCommandPayload);
           if (displayText) {
             messages.push(createNormalizedMessage({
@@ -914,7 +916,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         const localCommandStdout = extractTaggedContent(text, 'local-command-stdout');
         if (localCommandStdout !== null) {
           const stdoutText = stripAnsiSequences(localCommandStdout).trim();
-          if (stdoutText) {
+          if (stdoutText && stdoutText !== 'Compacted') {
             messages.push(createNormalizedMessage({
               id: baseId,
               sessionId,

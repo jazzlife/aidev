@@ -171,6 +171,21 @@ function findCodexTokenUsage(fileContent: string): TokenUsageResult | null {
   return null;
 }
 
+/** What the newest Codex request held in its context window, or null when the text has no `token_count` row. */
+function findCodexContextUse(fileContent: string): { tokens: number; window: number } | null {
+  for (const line of fileContent.trim().split('\n').reverse()) {
+    if (!line.includes('"token_count"')) continue;
+    try {
+      const info = (JSON.parse(line) as AnyRecord).payload?.info;
+      const tokens = readUsageNumber(info?.last_token_usage?.input_tokens);
+      if (tokens > 0) return { tokens, window: readUsageNumber(info.model_context_window) };
+    } catch {
+      // the row being written right now
+    }
+  }
+  return null;
+}
+
 function emptyCodexTokenUsage(): TokenUsageResult {
   return {
     used: 0,
@@ -355,6 +370,16 @@ export function createProviderTokenUsageService(
   const dependencies = { ...defaultDependencies, ...dependencyOverrides };
 
   return {
+    /**
+     * How full a Codex chat's context is. Not `getSessionTokenUsage`: Codex adds up every request of the thread there.
+     * Used by the WebSocket module's idle compaction.
+     */
+    async getCodexContextUse(sessionId: string): Promise<{ tokens: number; window: number } | null> {
+      const transcript = dependencies.getSessionById(sessionId)?.jsonl_path;
+      if (!transcript || !dependencies.fileExists(transcript)) return null;
+      return findCodexContextUse((await dependencies.readTextFileTail(transcript, TOKEN_USAGE_TAIL_BYTES)).content);
+    },
+
     /**
      * Resolves all provider-specific storage details from one app-facing
      * session id, then returns the latest usage snapshot for that provider.

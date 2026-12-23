@@ -162,3 +162,10 @@ test('geminiUsageWindows reads agy usage buckets as drawer windows', () => {
   assert.equal(geminiUsageWindows(exhausted)?.[0].blocked, true);
   assert.equal(geminiUsageWindows('not json'), null);
 });
+
+test('a compaction the platform ran while the chat was idle is not shown, nor glued to the next message', () => {
+  const folder = new GeminiTranscriptFolder({ mode: 'history', sessionId: 's' });
+  for (const text of ['/compact', '버튼 색이 뭐였지?']) folder.apply({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+  folder.flush();
+  assert.deepEqual(folder.getHistory().map((message) => message.content), ['버튼 색이 뭐였지?']);
+});

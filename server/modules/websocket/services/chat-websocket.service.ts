@@ -2,9 +2,11 @@ import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
+import { sessionMemoryService } from '@/modules/aidev-tools/index.js';
 import { chatLiveRunsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
 import { BACKGROUND_WORK_STATUS_TEXT, chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
+import { idleCompactionService } from '@/modules/websocket/services/idle-compaction.service.js';
 import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import {
   getGlobalImageAssetsDir,
@@ -200,6 +202,7 @@ const STOP_FOR_DELETION_TIMEOUT_MS = 15_000;
  * from being deleted.
  */
 export async function stopRunForDeletion(sessionId: string, runtime: Pick<ProviderRuntimeGateway, 'abort'>): Promise<void> {
+  await idleCompactionService.stop(sessionId);
   const run = chatRunRegistry.getRun(sessionId);
   if (!run) {
     return;
@@ -426,7 +429,14 @@ async function dispatchRun(
     // conversation here and a rewind for a run that was never admitted cannot
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
+    // the session is reserved, so no new compaction can start behind this
+    await idleCompactionService.stop(sessionId);
     await beforeRun?.(run);
+    // stopped while waiting: there was no provider process to abort yet, and none may start now
+    if (run.status !== 'running') return { started: true, error: null };
+    if (runtimeOptions.aidev && typeof runtimeOptions.aidev === 'object') {
+      runtimeOptions.aidev = { ...runtimeOptions.aidev, sessionMemory: sessionMemoryService.textFor(sessionId, command) };
+    }
     run.processEnded = dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
     await run.processEnded;
   } catch (error) {
@@ -448,6 +458,11 @@ async function dispatchRun(
         // the row stays: at worst the next start-up reports a chat whose work had in fact ended
       }
     }
+  }
+
+  // a queued message can have started the next run already; that run's end decides then
+  if (!failure && chatRunRegistry.getRun(sessionId) === run) {
+    void idleCompactionService.afterTurn({ sessionId, provider, command, options: runtimeOptions, events: run.events, runtime: dependencies.runtime });
   }
 
   return { started: true, error: failure };
@@ -547,6 +562,7 @@ async function handleChatEditSend(
       // still ends the run, and the terminal `complete` makes every client
       // re-read the transcript, which puts back anything that turned out not
       // to have been replaced after all.
+      sessionMemoryService.clear(sessionId);
       run.writer.send({
         kind: 'history_truncated',
         provider,

@@ -838,6 +838,11 @@ export function createAidevApi(deps: AidevDeps) {
         if (report.failureAt) void deps.push.claudeReminders().catch(() => undefined);
         return json(res, 200, { ok: true }), true;
       }
+      // Chats compacted while idle (the runtime asks before each one): app_kv `idle_compaction` = off · admin (default) · on
+      if (rest === '/idle-compaction' && m === 'GET') {
+        const access = store.kvGet('idle_compaction') ?? 'admin';
+        return json(res, 200, { enabled: access === 'on' || (access === 'admin' && store.accountEngines(uid).role === 'admin') }), true;
+      }
       // ---- GitHub OAuth login (connect the account that cloning and the repository list use) -------------------
       if (rest === '/github/oauth' || rest === '/github/oauth/start') {
         if (!deps.githubOauth) throw new HttpError(503, 'GitHub login is not available');

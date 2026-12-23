@@ -183,6 +183,35 @@ CREATE TABLE IF NOT EXISTS chat_stops (
 );
 `;
 
+/**
+ * A chat's memory (docs/aidev/VOICE-GROUP-PLAN.md §4.3): what each finished turn left worth remembering, one scored
+ * sentence per fact (`facts`: [{t, imp, old?}]). `turn_key` is a hash of the turn's text, so a turn is read once.
+ */
+export const SESSION_MEMORY_TURNS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_memory_turns (
+    session_id TEXT NOT NULL,
+    turn_key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    facts TEXT NOT NULL,
+    PRIMARY KEY (session_id, turn_key),
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
+/**
+ * The memory a compacted chat carries into every later turn. `pending` = 1 from the compaction until the next turn, which
+ * picks the facts for its command and stores them as `text`; the text then stays the same, so the prompt cache holds.
+ */
+export const SESSION_MEMORY_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_memory (
+    session_id TEXT PRIMARY KEY,
+    pending INTEGER NOT NULL,
+    text TEXT,
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
 export const SESSIONS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,

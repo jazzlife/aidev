@@ -304,6 +304,8 @@ export class GeminiTranscriptFolder {
       case 'user_message_chunk': {
         this.flushText(out);
         this.flushThought(out);
+        // The platform compacts an idle chat with this prompt; agy gives it no answer, so it would run into the next message.
+        if (readChunkText(record.content).trim() === '/compact') break;
         this.pendingUserText += readChunkText(record.content);
         this.pendingUserImages.push(...readChunkImagePaths(record.content));
         break;

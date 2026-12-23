@@ -99,3 +99,10 @@ test('the summary keeps its flag, so the client can fold it into the row', () =>
   assert.equal(row.role, 'assistant');
   assert.equal(row.isCompactSummary, true);
 });
+
+test('the /compact the platform sends to an idle chat is not shown as the user\'s message; other commands are', () => {
+  const user = (content: string) => provider.normalizeMessage({ type: 'user', uuid: 'u-9', message: { role: 'user', content } }, SESSION_ID);
+  assert.deepEqual(user('<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>'), []);
+  assert.deepEqual(user('<local-command-stdout>Compacted </local-command-stdout>'), []);
+  assert.equal(user('<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args></command-args>')[0].content, '/review');
+});

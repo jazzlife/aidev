@@ -14,6 +14,8 @@ export type { AidevTurnOptions } from './aidev-tools.service.js';
 export { delegateTaskService } from './delegate-task.service.js';
 export type { SubTaskWorker } from './delegate-task.service.js';
 export { delegatePauseService } from './delegate-pause.service.js';
+// sessionMemoryService: what a compacted chat still knows — used by websocket (idle compaction, each turn) and providers (a fork).
+export { sessionMemoryService } from './session-memory.service.js';
 // aidevToolsMcpRoutes: mounted by server/index.ts at /api/aidev-tools-mcp (local token protected).
 export { default as aidevToolsMcpRoutes } from './aidev-tools-mcp.routes.js';
 // aidevToolsRoutes: mounted by server/index.ts at /api/aidev-tools (user-authenticated; called by the gateway for lesson curation).
