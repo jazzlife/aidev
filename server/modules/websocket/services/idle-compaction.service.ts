@@ -1,4 +1,4 @@
-import { aidevToolsService, sessionMemoryService } from '@/modules/aidev-tools/index.js';
+import { aidevToolsService, composeAgentInstructions, sanitizeAidevOptions, sessionMemoryService } from '@/modules/aidev-tools/index.js';
 import { codexAppServer, providerTokenUsageService, resolveCodexModel } from '@/modules/providers/index.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import type { AnyRecord, LLMProvider, NormalizedMessage, ProviderRuntimeWriter } from '@/shared/types.js';
@@ -16,7 +16,7 @@ type CompactionRuntime = {
   run(provider: LLMProvider, command: string, options: AnyRecord, writer: ProviderRuntimeWriter): Promise<unknown>;
   abort(provider: LLMProvider, sessionId: string): Promise<boolean>;
 };
-type FinishedTurn = { sessionId: string; provider: LLMProvider; command: string; options: AnyRecord; events: NormalizedMessage[]; runtime: CompactionRuntime };
+type FinishedTurn = { sessionId: string; provider: LLMProvider; options: AnyRecord; events: NormalizedMessage[]; runtime: CompactionRuntime };
 type Job = { controller: AbortController; done: Promise<void>; provider: LLMProvider; runtime: CompactionRuntime; runtimeTurn: boolean };
 type ContextUse = { tokens: number; window: number };
 
@@ -46,19 +46,20 @@ const defaultDependencies = {
   memory: {
     collect: (sessionId: string, signal: AbortSignal): Promise<boolean> => sessionMemoryService.collect(sessionId, signal),
     activate: (sessionId: string): void => sessionMemoryService.activate(sessionId),
-    pick: (sessionId: string, command: string): string => sessionMemoryService.pick(sessionId, command),
   },
   allowed: () => aidevToolsService.idleCompactionAllowed(),
   codexContextUse: (sessionId: string): Promise<ContextUse | null> => providerTokenUsageService.getCodexContextUse(sessionId),
-  compactCodex: async (sessionId: string, options: AnyRecord, memory: string, signal: AbortSignal): Promise<void> => {
+  compactCodex: async (sessionId: string, options: AnyRecord, signal: AbortSignal): Promise<void> => {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session?.provider_session_id) throw new Error('the chat has no Codex thread');
+    const aidev = sanitizeAidevOptions(options.aidev);
+    if (!aidev) throw new Error('the turn has no agent instructions to keep');
     const model = typeof options.model === 'string' && options.model ? options.model : session.model;
     await codexAppServer.compactThread({
       threadId: session.provider_session_id,
       cwd: String(options.cwd || session.project_path || process.cwd()),
       model: await resolveCodexModel(model ?? undefined),
-      memory,
+      instructions: composeAgentInstructions(aidev),
       signal,
     });
   },
@@ -124,13 +125,10 @@ export function createIdleCompactionService(overrides: Partial<typeof defaultDep
       if (!remembered || signal.aborted || use.tokens < limit) return;
 
       const started = Date.now();
-      if (turn.provider === 'codex') {
-        await dependencies.compactCodex(turn.sessionId, turn.options, dependencies.memory.pick(turn.sessionId, turn.command), signal);
-      } else {
-        // before, not after: a stop can land just after the engine wrote its summary, and that chat needs its memory too
-        dependencies.memory.activate(turn.sessionId);
-        await compactAsTurn(turn, job);
-      }
+      // before, not after: a stop can land just after the engine wrote its summary, and that chat needs its memory too
+      dependencies.memory.activate(turn.sessionId);
+      if (turn.provider === 'codex') await dependencies.compactCodex(turn.sessionId, turn.options, signal);
+      else await compactAsTurn(turn, job);
       console.log(`[compaction] ${turn.provider} chat ${turn.sessionId} compacted while idle: ${use.tokens} tokens, ${Date.now() - started} ms`);
     } finally {
       // the next chat waits for the one before this too, when a stop made this one leave the line early

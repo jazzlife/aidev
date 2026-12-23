@@ -14,7 +14,7 @@
 import { Codex } from '@openai/codex-sdk';
 import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
 
-import { aidevToolsService, composeAgentInstructions, sanitizeAidevOptions } from '@/modules/aidev-tools/index.js';
+import { agentInstructionParts, aidevToolsService, composeAgentInstructions, sanitizeAidevOptions } from '@/modules/aidev-tools/index.js';
 import {
   appendFilesInputTag,
   buildCodexInputItems,
@@ -27,6 +27,7 @@ import {
   noteCodexTurnError,
 } from '@/shared/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { resolveCodexModel } from '@/modules/providers/list/codex/codex-models.provider.js';
 import { providerUsageLimitsService } from '@/modules/providers/services/provider-usage-limits.service.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
@@ -49,6 +50,30 @@ type ActiveCodexSession = {
 const ABORT_SETTLE_TIMEOUT_MS = 10_000;
 
 const activeCodexSessions = new Map<string, ActiveCodexSession>();
+
+/**
+ * The instructions each thread was last told, part by part (agentInstructionParts). A thread reads the developer
+ * instructions of its first turn only; when Codex compacts it, it reads those of the turn that did. In memory: after a
+ * restart, or for a forked thread, all of them go in once more.
+ */
+const toldInstructions = new Map<string, string[]>();
+
+/**
+ * What a resumed thread has to be told before its next turn: the parts that are new or changed since `before`, and the
+ * headings that no longer apply (the remote PC of an earlier command). Null when nothing changed.
+ */
+export function changedInstructions(before: string[] | undefined, now: string[]): string | null {
+  const title = (part: string) => part.split('\n', 1)[0].replace(/^#+\s*/, '');
+  const changed = now.filter((part) => !before?.includes(part));
+  const titles = new Set(now.map(title));
+  const dropped = (before ?? []).map(title).filter((entry) => !titles.has(entry));
+  if (!changed.length && !dropped.length) return null;
+  return [
+    '# 지시문 갱신\n이번 명령부터 적용한다. 아래 지시문은 앞서 받은 같은 제목의 지시문을 대신한다(전문 agent도 하나뿐이다).',
+    ...(dropped.length ? [`더는 적용하지 않는 지시문:\n${dropped.map((entry) => `- ${entry}`).join('\n')}`] : []),
+    ...changed,
+  ].join('\n\n');
+}
 
 // Codex CLI requires non-whitespace stdin even when --image arguments are
 // present, so attachment-only turns need a small text instruction.
@@ -296,7 +321,7 @@ function permissionModeOptions(permissionMode: string): Pick<ThreadOptions, 'san
  */
 /**
  * Nado AI Dev routing (IMPLEMENTATION-PLAN §3.5): the specialist prompt, lessons and
- * knowledge go to the Codex CLI as `developer_instructions`; the platform's aidev-tools
+ * knowledge go to the Codex CLI as `developer_instructions` (read by a new thread only, see toldInstructions); the platform's aidev-tools
  * MCP server (and any agent-specific servers) as `mcp_servers.*` config overrides.
  * Nothing is written to the user's config.toml — overrides live for this turn only.
  */
@@ -395,7 +420,8 @@ async function queryCodex(
 
     // D-05: an agent whose definition lists web tools (agent-architect sources current docs, knowledge-refresher)
     // gets Codex's live web search, as Claude gets WebSearch/WebFetch
-    const routedTools = sanitizeAidevOptions(options.aidev)?.agent.tools ?? [];
+    const aidev = sanitizeAidevOptions(options.aidev);
+    const routedTools = aidev?.agent.tools ?? [];
     const wantsWeb = routedTools.some((tool) => tool === 'WebSearch' || tool === 'WebFetch');
     const threadOptions: ThreadOptions = {
       workingDirectory,
@@ -431,6 +457,20 @@ async function queryCodex(
       registerSession(sessionKey());
     }
 
+    const instructions = aidev ? agentInstructionParts(aidev) : null;
+    const update = providerSessionId && instructions ? changedInstructions(toldInstructions.get(providerSessionId), instructions) : null;
+    if (providerSessionId && instructions && update) {
+      try {
+        await codexAppServer.addInstructions({ threadId: providerSessionId, cwd: workingDirectory, text: update, signal: abortController.signal });
+        toldInstructions.set(providerSessionId, instructions);
+      } catch (error) {
+        toldInstructions.delete(providerSessionId);
+        if (abortController.signal.aborted) throw error;
+        // the turn still runs, with what the thread was told before; the next one is told everything
+        console.warn('[Codex] instructions not updated:', error instanceof Error ? error.message : error);
+      }
+    }
+
     // Execute with streaming. Turns with image attachments send structured
     // input items so Codex reads the images from their local asset paths.
     const promptWithFiles = appendFilesInputTag(command, files);
@@ -451,6 +491,7 @@ async function queryCodex(
         const discoveredSessionId = event.thread_id || null;
         if (discoveredSessionId && !capturedSessionId) {
           capturedSessionId = discoveredSessionId;
+          if (instructions) toldInstructions.set(discoveredSessionId, instructions);
           registerSession(sessionKey());
 
           if (ws.setSessionId && typeof ws.setSessionId === 'function') {

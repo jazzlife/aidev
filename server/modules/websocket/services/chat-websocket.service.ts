@@ -462,7 +462,7 @@ async function dispatchRun(
 
   // a queued message can have started the next run already; that run's end decides then
   if (!failure && chatRunRegistry.getRun(sessionId) === run) {
-    void idleCompactionService.afterTurn({ sessionId, provider, command, options: runtimeOptions, events: run.events, runtime: dependencies.runtime });
+    void idleCompactionService.afterTurn({ sessionId, provider, options: runtimeOptions, events: run.events, runtime: dependencies.runtime });
   }
 
   return { started: true, error: failure };

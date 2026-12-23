@@ -27,14 +27,13 @@ function setup(opts: { tokens?: number; provider?: LLMProvider; remembered?: boo
     memory: {
       collect: async () => { log.push('collect'); return opts.remembered ?? true; },
       activate: () => { log.push('activate'); },
-      pick: () => '기억',
     },
     codexContextUse: async () => ({ tokens: opts.tokens ?? 400_000, window: 258_400 }),
-    compactCodex: async (_id, _options, memory) => { log.push(`codex ${memory}`); },
+    compactCodex: async (_id, options) => { log.push(`codex model=${String(options.model)}`); },
     ...opts.overrides,
   });
   const turn = (extra: Partial<NormalizedMessage> = {}, options: Record<string, unknown> = { aidev: {}, model: 'opus', attachments: ['a'] }) => ({
-    sessionId: 'chat', provider: opts.provider ?? 'claude' as LLMProvider, command: '다음', options, runtime,
+    sessionId: 'chat', provider: opts.provider ?? 'claude' as LLMProvider, options, runtime,
     events: [
       { kind: 'status', text: 'token_budget', tokenBudget: { used: opts.tokens ?? 400_000, total: 1_000_000 } },
       { kind: 'complete', exitCode: 0, ...extra },
@@ -49,10 +48,10 @@ test('a large idle chat: its memory is read, then it is compacted with the optio
   assert.deepEqual(log, ['collect', 'activate', 'run /compact user=null model=opus attachments=0']);
 });
 
-test('Codex: compacted through its own call, with the memory written into the thread', async () => {
+test('Codex: compacted through its own call, its next turn picks the memory like the others', async () => {
   const { log, service, turn } = setup({ provider: 'codex', tokens: 200_000 });
   await service.afterTurn(turn());
-  assert.deepEqual(log, ['collect', 'codex 기억']);
+  assert.deepEqual(log, ['collect', 'activate', 'codex model=opus']);
 });
 
 test('no compaction without the memory, below the limit, or when switched off', async () => {
@@ -109,7 +108,7 @@ test('stop before anything started: nothing runs, and a chat waiting in line doe
   const order: string[] = [];
   let release = () => {};
   const first = new Promise<boolean>((resolve) => { release = () => resolve(true); });
-  const { service, turn } = setup({ overrides: { memory: { collect: async (id) => { order.push(id); return id === 'one' ? first : true; }, activate: () => {}, pick: () => '' } } });
+  const { service, turn } = setup({ overrides: { memory: { collect: async (id) => { order.push(id); return id === 'one' ? first : true; }, activate: () => {} } } });
   const jobs = ['one', 'two', 'three'].map((sessionId) => service.afterTurn({ ...turn(), sessionId }));
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   await service.stop('two');

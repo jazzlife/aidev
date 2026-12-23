@@ -6,7 +6,7 @@
 // aidevToolsService: used by the Claude/Codex runtime providers (MCP server config), the MCP bridge routes,
 // ai-analyze (pickAnalysisModel: the account's model for an analysis) and server/index.ts (Claude login, notification
 // and routed-run-end reports to the gateway).
-export { aidevToolsService, sanitizeAidevOptions, composeAgentInstructions, buildOpenCodeAidevConfig } from './aidev-tools.service.js';
+export { aidevToolsService, sanitizeAidevOptions, composeAgentInstructions, agentInstructionParts, buildOpenCodeAidevConfig } from './aidev-tools.service.js';
 export type { AidevTurnOptions } from './aidev-tools.service.js';
 // delegateTaskService / delegatePauseService: wired by server/index.ts to the chat runs (orchestration chats' sub-tasks
 // and usage-limit pauses — docs/aidev/ORCHESTRATION-PLAN.md §6–§7), stopped on shutdown; read by providers'

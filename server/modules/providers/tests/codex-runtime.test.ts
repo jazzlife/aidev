@@ -5,7 +5,8 @@ import test from 'node:test';
 import { Codex } from '@openai/codex-sdk';
 import type { Thread, ThreadOptions } from '@openai/codex-sdk';
 
-import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { changedInstructions, codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import type { ProviderRuntimeContext } from '@/shared/index.js';
 import { codexCheckSandboxMode } from '@/shared/index.js';
 
@@ -192,4 +193,60 @@ test('a finished Codex turn ends once, with its exit code and the model it ran �
   assert.equal(completes.length, 1);
   assert.equal(completes[0].exitCode, 0);
   assert.equal(completes[0].modelVersion, 'test-model');
+});
+
+test('changedInstructions gives the new and changed parts and names the ones that no longer apply', () => {
+  const agent = '# 전문 agent: a (v1)\n\n일한다.';
+  const rules = '## 대화 경계\n규칙';
+  assert.equal(changedInstructions([agent, rules], [agent, rules]), null);
+  const first = changedInstructions(undefined, [agent, rules])!;
+  assert.ok(first.includes(agent) && first.includes(rules) && !first.includes('더는 적용하지'));
+  const moved = changedInstructions([agent, '## 원격 실행 대상\nm4pro', rules], [agent, '## 원격 실행 대상\nally', rules])!;
+  assert.ok(moved.includes('ally') && !moved.includes('일한다') && !moved.includes('더는 적용하지'));
+  const without = changedInstructions([agent, '## 원격 실행 대상\nm4pro', rules], [agent, rules])!;
+  assert.match(without, /더는 적용하지 않는 지시문:\n- 원격 실행 대상$/);
+});
+
+test('a resumed Codex thread is told what changed in its instructions before the turn, and nothing when nothing did', async (t) => {
+  const log: string[] = [];
+  const thread = {
+    id: 'told-thread',
+    async runStreamed(prompt: unknown) {
+      log.push(`turn ${String(prompt)}`);
+      return { events: (async function* () { yield { type: 'thread.started', thread_id: 'told-thread' }; })() };
+    },
+  } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'startThread', () => thread);
+  t.mock.method(Codex.prototype, 'resumeThread', () => thread);
+  let refuse = false;
+  t.mock.method(codexAppServer, 'addInstructions', async (input: { threadId: string; text: string }) => {
+    log.push(`${input.threadId}: ${['일한다', '교훈 1', '교훈 2'].filter((part) => input.text.includes(part)).join(', ')}`);
+    if (refuse) throw new Error('refused');
+  });
+  let threadId: string | null = null;
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => threadId,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  };
+  const messages: any[] = [];
+  const send = (command: string, lessons: string[]) => codexRuntime.run(command, {
+    sessionId: 'app-session-told', cwd: process.cwd(), aidev: { agent: { name: 'tester', prompt: '일한다' }, lessons },
+  }, { isWebSocketWriter: true, send: (message) => messages.push(message) }, context);
+
+  await send('one', ['교훈 1']);
+  threadId = 'told-thread';
+  await send('two', ['교훈 1']);
+  await send('three', ['교훈 2']);
+  refuse = true;
+  await send('four', ['교훈 1']);
+  refuse = false;
+  await send('five', ['교훈 1']);
+  assert.deepEqual(log, [
+    'turn one', 'turn two', 'told-thread: 교훈 2', 'turn three',
+    'told-thread: 교훈 1', 'turn four', 'told-thread: 일한다, 교훈 1', 'turn five',
+  ]);
+  assert.ok(messages.filter((message) => message.kind === 'complete').every((message) => message.exitCode === 0));
 });

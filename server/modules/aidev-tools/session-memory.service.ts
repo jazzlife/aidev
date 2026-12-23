@@ -9,9 +9,9 @@ import type { LLMProvider, NormalizedMessage } from '@/shared/types.js';
  * A chat's memory across a compaction (docs/aidev/VOICE-GROUP-PLAN.md §4.3). An engine's own summary kept 56% of the
  * user's standing instructions; the scored facts picked here, next to it, 81% (2026-12-23, five real chats).
  *
- * `collect` reads each finished turn once into scored one-sentence facts. An engine that takes new instructions on every
- * turn (Claude, Gemini) gets them there: `activate` when a compaction is about to run, then `textFor` gives the next turn
- * — and every later one, unchanged — the facts that matter for its command. Codex gets `pick` written into the thread.
+ * `collect` reads each finished turn once into scored one-sentence facts. `activate` when a compaction is about to run;
+ * then `textFor` gives the next turn's instructions — and every later one's, unchanged — the facts that matter for its
+ * command.
  */
 
 /** Turns read, newest first; what each is cut to. The sizes the measurement above ran with. */

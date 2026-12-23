@@ -81,6 +81,7 @@ async function withAppServer<T>(
     call: (method: string, params: unknown) => Promise<unknown>,
     onNotification: (listener: (method: string, params: unknown) => void) => void,
   ) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const launcher = resolveCodexLauncher();
   const child = spawn(process.execPath, [launcher, 'app-server'], {
@@ -177,17 +178,25 @@ async function withAppServer<T>(
       child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
     });
 
-  try {
-    // `capabilities` is deliberately empty. `thread/fork` with `lastTurnId` is
-    // in the stable protocol; only `beforeTurnId` and the turn-listing methods
-    // are gated behind `experimentalApi`, and neither is needed here.
-    await call('initialize', {
-      clientInfo: { name: 'cloudcli', title: 'CloudCLI', version: '1' },
-      capabilities: {},
-    });
-    child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
+  const stopped = new Promise<never>((_, reject) => {
+    const stop = () => reject(new Error('Codex app-server call stopped'));
+    if (signal?.aborted) stop();
+    signal?.addEventListener('abort', stop, { once: true });
+  });
 
-    return await run(call, (listener) => { notify = listener; });
+  try {
+    return await Promise.race([stopped, (async () => {
+      // `capabilities` is deliberately empty. `thread/fork` with `lastTurnId` is
+      // in the stable protocol; only `beforeTurnId` and the turn-listing methods
+      // are gated behind `experimentalApi`, and neither is needed here.
+      await call('initialize', {
+        clientInfo: { name: 'cloudcli', title: 'CloudCLI', version: '1' },
+        capabilities: {},
+      });
+      child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
+
+      return run(call, (listener) => { notify = listener; });
+    })()]);
   } catch (error) {
     if (error instanceof AppError && exitReason) {
       throw new AppError(`${error.message}${stderr ? ` — ${stderr.trim().split('\n').slice(-1)[0]}` : ''}`, {
@@ -241,17 +250,12 @@ export const codexAppServer = {
   /**
    * Summarizes a thread's earlier turns in place (`/compact`), keeping its id. Resolves once the summary is written;
    * rejects when Codex reports a failure or `signal` stops it — the thread then stays as it was (measured 2026-12-23).
-   * `memory` joins the thread as a developer message behind the summary: a resumed thread keeps the developer
-   * instructions it was started with, so later ones never reach the model (codex 0.180, measured the same day).
+   * Codex rebuilds the thread's opening context from the instructions of the process that compacts it, so
+   * `instructions` has to be what the thread was last told: without it the summary would be all that is left.
    * Used by the WebSocket module's idle compaction; the SDK has no call for it.
    */
-  async compactThread(input: { threadId: string; cwd: string; model?: string; memory: string; signal: AbortSignal }): Promise<void> {
+  async compactThread(input: { threadId: string; cwd: string; model?: string; instructions: string; signal: AbortSignal }): Promise<void> {
     await withAppServer(async (call, onNotification) => {
-      const stopped = new Promise<never>((_, reject) => {
-        const stop = () => reject(new Error('Codex compaction stopped'));
-        if (input.signal.aborted) stop();
-        input.signal.addEventListener('abort', stop, { once: true });
-      });
       const finished = new Promise<void>((resolve, reject) => {
         onNotification((method, params) => {
           if (method !== 'turn/completed') return;
@@ -263,19 +267,25 @@ export const codexAppServer = {
       });
       // it can fail before anything below waits for it
       finished.catch(() => {});
-      await Promise.race([stopped, (async () => {
-        await call('thread/resume', { threadId: input.threadId, cwd: input.cwd, excludeTurns: true, ...(input.model ? { model: input.model } : {}) });
-        await call('thread/compact/start', { threadId: input.threadId });
-        await finished;
-      })()]);
-      // past the point of stopping: a compacted thread without its memory is what must not happen
-      if (input.memory) {
-        await call('thread/inject_items', {
-          threadId: input.threadId,
-          items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: input.memory }] }],
-        });
-      }
-    });
+      await call('thread/resume', { threadId: input.threadId, cwd: input.cwd, excludeTurns: true, developerInstructions: input.instructions, ...(input.model ? { model: input.model } : {}) });
+      await call('thread/compact/start', { threadId: input.threadId });
+      await finished;
+    }, input.signal);
+  },
+
+  /**
+   * Adds a developer message to a thread, read by its next turn. A resumed thread keeps the developer instructions it
+   * was started with — later ones never reach the model (codex 0.180, measured 2026-12-23) — so this is how the Codex
+   * runtime provider tells it what changed. Rejects when `signal` stops it.
+   */
+  async addInstructions(input: { threadId: string; cwd: string; text: string; signal: AbortSignal }): Promise<void> {
+    await withAppServer(async (call) => {
+      await call('thread/resume', { threadId: input.threadId, cwd: input.cwd, excludeTurns: true });
+      await call('thread/inject_items', {
+        threadId: input.threadId,
+        items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: input.text }] }],
+      });
+    }, input.signal);
   },
 
   /**

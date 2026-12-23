@@ -22,7 +22,7 @@ test('every turn ends a running compaction first, carries the memory, and hands 
     sessionMemoryDb.saveTurn('chat', { key: 'k', position: 0, title: '규칙', facts: [{ t: '커밋은 한글로 쓴다.', imp: 5 }] });
     sessionMemoryDb.markPending('chat');
     idleCompactionService.stop = async (sessionId) => { log.push(`stop ${sessionId}`); };
-    idleCompactionService.afterTurn = async (turn) => { log.push(`after ${turn.command} ${turn.events.some((event) => event.kind === 'complete')}`); };
+    idleCompactionService.afterTurn = async (turn) => { log.push(`after ${turn.sessionId} ${turn.events.some((event) => event.kind === 'complete')}`); };
     let exitCode = 0;
     const memories: unknown[] = [];
     const runtime = {
@@ -42,7 +42,7 @@ test('every turn ends a running compaction first, carries the memory, and hands 
     await send('다음');
     exitCode = 1;
     await send('또');
-    assert.deepEqual(log, ['stop chat', 'run 다음', 'after 다음 true', 'stop chat', 'run 또'], 'a failed turn is not followed by a compaction');
+    assert.deepEqual(log, ['stop chat', 'run 다음', 'after chat true', 'stop chat', 'run 또'], 'a failed turn is not followed by a compaction');
     assert.match(String(memories[0]), /커밋은 한글로 쓴다/);
     assert.equal(memories[1], memories[0]);
   } finally {
