@@ -6,7 +6,11 @@ type LiveSessionContext = { chat: string; engine: string; busy: boolean };
 type LiveSessionHandlers = {
   /** the user's words, piece by piece */
   onHeard: (piece: string) => void;
-  /** the voice's words, piece by piece (also while its sound is muted) */
+  /** the voice handed the words on, so a finished reply or a call follows */
+  onHandled: () => void;
+  /** a finished reply as text, whole and about two seconds before the voice starts to say it */
+  onReply: (text: string) => void;
+  /** the voice's words, piece by piece at speaking pace (also while its sound is muted) */
   onSaid: (piece: string) => void;
   /** a function the voice calls; its result goes back to it */
   onCall: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -21,7 +25,7 @@ type LiveEvent = {
   delta?: string;
   reason?: string;
   error?: { message?: string };
-  event?: { type?: string; item?: { type?: string; name?: string; arguments?: string; call_id?: string } };
+  event?: { type?: string; item?: { type?: string; name?: string; arguments?: string; call_id?: string; content?: Array<{ text?: string }> } };
 };
 
 const START_TIMEOUT_MS = 15_000;
@@ -29,6 +33,8 @@ const START_TIMEOUT_MS = 15_000;
 const GATHER_TIMEOUT_MS = 1_500;
 // The service allows 500 tokens; Korean takes about one per character.
 const NOTE_LENGTH = 450;
+// Without it the model went on checking the command it had just sent, call after call, before it answered (12-24).
+const AFTER_RESULT = '이 결과만 사용자에게 한 문장으로 알리고 끝낸다. 함수를 더 부르지 않는다.';
 
 /**
  * One voice session, straight between this browser and OpenAI over WebRTC; the gateway opens it and sets its rules.
@@ -114,6 +120,7 @@ export class LiveSession {
     switch (event.type) {
       case 'session.input_transcript.delta': if (event.delta) this.handlers.onHeard(event.delta); break;
       case 'session.output_transcript.delta': if (event.delta) this.handlers.onSaid(event.delta); break;
+      case 'session.delegation.created': this.handlers.onHandled(); break;
       case 'session.paused': this.paused = true; this.handlers.onStandby(true); break;
       case 'session.resumed':
         this.paused = false;
@@ -126,6 +133,7 @@ export class LiveSession {
       case 'response.event': {
         const item = event.event?.type === 'response.output_item.done' ? event.event.item : undefined;
         if (item?.type === 'function_call' && item.name && item.call_id) void this.answer(item.name, item.arguments, item.call_id);
+        if (item?.type === 'message') this.handlers.onReply((item.content ?? []).map((part) => part.text ?? '').join('').trim());
         break;
       }
       default:
@@ -142,7 +150,7 @@ export class LiveSession {
     } catch (error) {
       result = { result: 'failed', reason: error instanceof Error ? error.message : String(error) };
     }
-    this.send({ type: 'response.item.create', item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(result) } });
+    this.send({ type: 'response.item.create', item: { type: 'function_call_output', call_id: callId, output: JSON.stringify({ ...result, then: AFTER_RESULT }) } });
     this.send({ type: 'response.create' });
   }
 }

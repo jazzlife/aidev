@@ -411,6 +411,9 @@ export const api = {
       pagination: { limit?: number | null; offset?: number } = {},
       options: ApiRequestOptions = {},
     ) => get(sessionMessagesUrl(sessionId, pagination), options),
+    /** Keeps what was said in a chat's voice chat with its conversation; `sessionMessages` brings it back as `voice`. */
+    saveVoiceMessages: (sessionId: string, messages: Array<{ id: string; role: 'user' | 'assistant'; content: string; at: number }>) =>
+      post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/voice-messages`, { messages }),
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
     sessionActiveModel: (provider: string, sessionId: string) =>

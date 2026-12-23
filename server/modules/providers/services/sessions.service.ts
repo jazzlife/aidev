@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { delegatePauseService, delegateTaskService, sessionMemoryService } from '@/modules/aidev-tools/index.js';
 import type { SubTaskWorker } from '@/modules/aidev-tools/index.js';
-import { chatStopsDb, projectsDb, sessionDraftsDb, sessionsDb } from '@/modules/database/index.js';
+import { chatStopsDb, projectsDb, sessionDraftsDb, sessionsDb, voiceMessagesDb } from '@/modules/database/index.js';
+import type { VoiceMessageRow } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry, idleCompactionService, stopRunForDeletion } from '@/modules/websocket/index.js';
 import { runAgy } from '@/modules/providers/list/gemini/gemini-acp.client.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
@@ -376,7 +377,10 @@ export const sessionsService = {
       effort: source.effort,
     });
     // the copy is as compacted as its source; a fork that ends earlier may not have reached what is remembered
-    if (!options.upToAnchorId) sessionMemoryService.copy(sessionId, forkSessionId);
+    if (!options.upToAnchorId) {
+      sessionMemoryService.copy(sessionId, forkSessionId);
+      voiceMessagesDb.copy(sessionId, forkSessionId);
+    }
 
     await broadcastSessionUpserted(forkSessionId);
 
@@ -565,6 +569,34 @@ export const sessionsService = {
         sessionId,
       })),
     };
+  },
+
+  /**
+   * What was said by voice in this chat, as messages of the conversation. Kept apart from `fetchHistory`: its readers
+   * (memory, handoff, verification) follow the engine's transcript, and its paging counts that transcript's rows.
+   */
+  listVoiceMessages(sessionId: string): NormalizedMessage[] {
+    const provider = sessionsDb.getSessionById(sessionId)?.provider as LLMProvider | undefined;
+    if (!provider) return [];
+    return voiceMessagesDb.list(sessionId).map((message) => ({
+      id: message.id, sessionId, provider, kind: 'text', role: message.role, content: message.content, timestamp: new Date(message.at).toISOString(), voice: true,
+    }));
+  },
+
+  /** Keeps what was said by voice in this chat. */
+  saveVoiceMessages(sessionId: string, messages: VoiceMessageRow[]): void {
+    if (!sessionsDb.getSessionById(sessionId)) {
+      throw new AppError(`Session "${sessionId}" was not found.`, { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+    }
+    voiceMessagesDb.save(sessionId, messages);
+  },
+
+  /** An earlier message is being replaced: what was said by voice from that message on goes with the rest of it. */
+  async dropVoiceMessagesFrom(sessionId: string, anchorId: string): Promise<void> {
+    if (!voiceMessagesDb.list(sessionId).length) return;
+    const { messages } = await sessionsService.fetchHistory(sessionId);
+    const at = Date.parse(messages.find((message) => message.transcriptAnchorId === anchorId)?.timestamp ?? '');
+    if (Number.isFinite(at)) voiceMessagesDb.deleteFrom(sessionId, at);
   },
 
   /**

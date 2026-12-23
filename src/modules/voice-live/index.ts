@@ -4,6 +4,6 @@
  * panel here, and the mobile app, which draws its own.
  */
 export { useVoiceChat, useVoiceChatAvailable, useVoiceChatControls } from '@/modules/voice-live/hooks/useVoiceChat';
-export { describeWaiting, voiceChatStatus } from '@/modules/voice-live/utils/spokenCommands';
+export { describeWaiting, spokenRow, voiceChatStatus } from '@/modules/voice-live/utils/spokenCommands';
 export { VoiceChatButton } from '@/modules/voice-live/VoiceChatButton';
 export { VoiceChatPanel } from '@/modules/voice-live/VoiceChatPanel';

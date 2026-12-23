@@ -1,13 +1,20 @@
 import { voiceId, voicePlayer } from '@/modules/chat-core';
+import { api } from '@/shared/api';
 import { LiveSession } from '@/modules/voice-live/liveSession';
 import { answerToLastCommand, correctsRunningWork, currentStep, isRiskyCommand, plainAnswer, spokenKey, spokenSummary } from '@/modules/voice-live/utils/spokenCommands';
-import type { VoiceChatHost, VoiceChatLine, VoiceChatSnapshot } from '@/shared/types';
+import type { SpokenMessage, VoiceChatHost, VoiceChatSnapshot } from '@/shared/types';
 import { openMicrophone, warnWhenSilent } from '@/shared/utils';
 
 const SPOKEN_REPLIES_KEY = 'aidev.voiceChat.spokenReplies';
-const LINES_KEPT = 30;
-// Words of one speaker closer together than this belong to one line.
-const SAME_LINE_MS = 2_500;
+// The user's words closer together than this, with no reply in between, are one message.
+const SAME_MESSAGE_MS = 8_000;
+// A reply comes as finished text. Its spoken words are shown only when none has come this long after the voice began:
+// soon when it answered by itself, later when finished text is on its way.
+const REPLY_TEXT_MS = 2_000;
+const HANDLED_REPLY_TEXT_MS = 10_000;
+// Kept with the conversation this long after the last change: soon with a reply, later while one (or a command) may follow.
+const KEEP_REPLY_MS = 1_000;
+const KEEP_WORDS_MS = 8_000;
 // A command must follow the user's own words; anything later is the model acting by itself.
 const HEARD_WITHIN_MS = 45_000;
 const REPEAT_MS = 20_000;
@@ -28,15 +35,34 @@ const END_NOTICES: Record<string, string> = {
   content: '안전 필터로 음성 채팅이 끝났습니다.',
 };
 
+const KEPT_AT_ONCE = 20;
+const newId = () => `voice_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
 const readSpokenReplies = () => { try { return localStorage.getItem(SPOKEN_REPLIES_KEY) === '1'; } catch { return false; } };
 const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
+/** What the user said and what the voice said back, in the chat that was open. */
+type Exchange = {
+  chatId: string | null;
+  words: SpokenMessage;
+  reply: SpokenMessage | null;
+  /** the reply piece by piece as it is spoken, for when no finished text comes */
+  spoken: string;
+  /** finished text or a command is on its way */
+  handled: boolean;
+  /** false while the words are only the reading aloud, heard back by the microphone */
+  shown: boolean;
+  /** something in it is newer than what was last kept */
+  changed: boolean;
+};
+
 /**
  * The app's one voice chat. It lives outside React so it goes on while another chat opens; the open chat attaches
- * itself as the host (useVoiceChat) and spoken commands go there.
+ * itself as the host (useVoiceChat). Spoken commands go to that chat, and what is said shows and stays in its
+ * conversation.
  */
 class VoiceChat {
-  private snapshot: VoiceChatSnapshot = { phase: 'off', standby: false, micBlocked: false, spokenReplies: readSpokenReplies(), lines: [], notice: null };
+  private snapshot: VoiceChatSnapshot = { phase: 'off', standby: false, micBlocked: false, spokenReplies: readSpokenReplies(), unplaced: [], notice: null };
   private readonly listeners = new Set<() => void>();
   private host: VoiceChatHost | null = null;
   private hostChatId: string | null = null;
@@ -48,8 +74,10 @@ class VoiceChat {
   private stopSilenceWatch: (() => void) | null = null;
   private unusedTimer: ReturnType<typeof setInterval> | undefined;
   private noChatTimer: ReturnType<typeof setTimeout> | undefined;
-  private lineId = 0;
-  private lineAt = 0;
+  private exchange: Exchange | null = null;
+  // said, but not yet kept with the conversation on the server
+  private unkept: Array<{ chatId: string; message: SpokenMessage }> = [];
+  private keepTimer: ReturnType<typeof setTimeout> | undefined;
   private heardAt = 0;
   private saidAt = 0;
   private lastCommand = { key: '', at: 0 };
@@ -63,9 +91,10 @@ class VoiceChat {
   readonly start = async () => {
     if (this.snapshot.phase !== 'off') return;
     const run = ++this.run;
-    this.set({ phase: 'connecting', standby: false, micBlocked: false, lines: [], notice: null });
+    this.set({ phase: 'connecting', standby: false, micBlocked: false, unplaced: [], notice: null });
     this.lastCommand = { key: '', at: 0 };
     this.heardAt = 0;
+    this.saidAt = 0;
     voicePlayer.unlock();
     const speaker = new Audio();
     speaker.muted = !this.snapshot.spokenReplies;
@@ -78,7 +107,9 @@ class VoiceChat {
       this.applyMicBlock();
       const session = new LiveSession(microphone, speaker, {
         onHeard: (piece) => { if (run === this.run) this.heard(piece); },
-        onSaid: (piece) => { if (run === this.run) { this.saidAt = Date.now(); this.addWords('voice', piece); } },
+        onHandled: () => { if (run === this.run && this.exchange) this.exchange.handled = true; },
+        onReply: (text) => { if (run === this.run) this.reply(text); },
+        onSaid: (piece) => { if (run === this.run) this.said(piece); },
         onCall: (name, args) => (run === this.run ? this.call(name, args) : Promise.resolve({ result: 'ended' })),
         onStandby: (standby) => { if (run === this.run) this.set({ standby }); },
         onEnded: (reason) => { if (run === this.run) this.end(END_NOTICES[reason] ?? '연결이 끊겨 음성 채팅이 끝났습니다. 다시 켜 주세요.'); },
@@ -111,13 +142,14 @@ class VoiceChat {
     this.stopSilenceWatch?.();
     this.stopSilenceWatch = null;
     this.stopReading();
+    this.settle();
     this.session?.close();
     this.session = null;
     this.microphone?.getTracks().forEach((track) => track.stop());
     this.microphone = null;
     if (this.speaker) { this.speaker.pause(); this.speaker.srcObject = null; }
     this.speaker = null;
-    this.set({ phase: 'off', standby: false, micBlocked: false, notice: notice ?? null });
+    this.set({ phase: 'off', standby: false, micBlocked: false, unplaced: [], notice: notice ?? null });
   };
 
   readonly dismissNotice = () => this.set({ notice: null });
@@ -146,14 +178,17 @@ class VoiceChat {
       this.noChatTimer = setTimeout(() => this.end('채팅 화면을 떠나 음성 채팅을 껐습니다.'), NO_CHAT_MS);
       return;
     }
-    // a new chat getting its id is the same chat
-    const sameChat = next.chatId === this.hostChatId || (previous !== null && this.hostChatId === null);
+    // a new chat getting its id from its first command is the same chat
+    const sameChat = next.chatId === this.hostChatId || (this.hostChatId === null && [previous, next].some((chat) => chat?.sending || chat?.busy));
     this.hostChatId = next.chatId;
     if (!sameChat) {
+      this.settle();
+      this.set({ unplaced: [] });
       this.session?.note('screen', `[화면] 열린 채팅이 "${next.title}"(${next.engine})로 바뀌었다. 이제 명령은 이 채팅으로 간다.`);
       return;
     }
-    if (next.waiting && next.waiting !== previous?.waiting) this.tell(next.waiting, `${next.waiting} 화면에서 확인해 주세요.`);
+    if (next.chatId && this.snapshot.unplaced.length) this.placeIn(next.chatId);
+    if (next.waiting && next.waiting !== previous?.waiting) this.tell(`${next.waiting} 화면에서 확인해 주세요.`);
     if (previous?.busy && !next.busy) void this.reportAnswer(next.chatId, this.run);
   }
 
@@ -168,31 +203,126 @@ class VoiceChat {
 
   // ---- what was said ----
 
-  private addWords(who: 'user' | 'voice', piece: string) {
-    // an app note in between does not break a sentence in two
-    const last = this.snapshot.lines.filter((line) => line.who !== 'app').at(-1);
-    const now = Date.now();
-    const joins = last?.who === who && now - this.lineAt < SAME_LINE_MS;
-    this.lineAt = now;
-    if (joins) this.set({ lines: this.snapshot.lines.map((line) => (line === last ? { ...line, text: line.text + piece } : line)) });
-    else if (piece.trim()) this.addLine(who, piece.trimStart());
-  }
-
-  private addLine(who: VoiceChatLine['who'], text: string) {
-    this.lineId += 1;
-    this.set({ lines: [...this.snapshot.lines, { id: this.lineId, who, text }].slice(-LINES_KEPT) });
-  }
-
   private heard(piece: string) {
-    this.heardAt = Date.now();
+    const now = Date.now();
+    const current = this.exchange;
+    const goesOn = current !== null && !current.reply && !current.words.sent && now - this.heardAt < SAME_MESSAGE_MS;
+    this.heardAt = now;
     if (this.snapshot.notice) this.set({ notice: null });
-    this.addWords('user', piece);
+    if (goesOn) current.words = { ...current.words, content: current.words.content + piece };
+    else {
+      this.settle();
+      this.exchange = { chatId: this.hostChatId, words: { id: newId(), role: 'user', content: piece.trimStart(), at: now }, reply: null, spoken: '', handled: false, shown: false, changed: false };
+    }
     // the user speaks over the reading: it stops — unless the microphone only hears the reading itself
-    if (this.reading && !this.isReadingEcho(this.lastWords())) this.stopReading();
+    if (this.isReadingEcho(this.lastWords())) return;
+    if (this.reading) this.stopReading();
+    this.exchange!.shown = true;
+    this.exchange!.changed = true;
+    this.show(this.exchange!.words);
+    this.keepLater(KEEP_WORDS_MS);
+  }
+
+  /** The reply is finished text: it shows whole, whatever the voice has said of it so far. */
+  private reply(text: string) {
+    const { exchange } = this;
+    // a command that went out is answered by the agent; the voice's "보냈습니다" would only repeat what the chat shows
+    if (!exchange?.shown || !text || exchange.words.sent) return;
+    exchange.reply = { id: exchange.reply?.id ?? newId(), role: 'assistant', content: text, at: exchange.reply?.at ?? Math.max(Date.now(), exchange.words.at + 1) };
+    exchange.changed = true;
+    this.show(exchange.reply);
+    this.keepLater(KEEP_REPLY_MS);
+  }
+
+  /** The voice's own words count only when it answered by itself, with no finished text. */
+  private said(piece: string) {
+    this.saidAt = Date.now();
+    const { exchange } = this;
+    if (!exchange || (exchange.reply && exchange.reply.content !== exchange.spoken.trim())) return;
+    if (!exchange.spoken) {
+      const showSpoken = () => { if (this.exchange === exchange && !exchange.reply) this.reply(exchange.spoken.trim()); };
+      setTimeout(() => { if (!exchange.handled) showSpoken(); }, REPLY_TEXT_MS);
+      setTimeout(showSpoken, HANDLED_REPLY_TEXT_MS);
+    }
+    exchange.spoken += piece;
+    if (exchange.reply) this.reply(exchange.spoken.trim());
   }
 
   private lastWords(): string {
-    return this.snapshot.lines.filter((line) => line.who === 'user').at(-1)?.text ?? '';
+    return this.exchange?.words.content ?? '';
+  }
+
+  /** The words became a command: the chat shows that instead, at once in its queue or when it has gone out. */
+  private handOver(queued: boolean) {
+    const { exchange } = this;
+    if (!exchange) return;
+    clearTimeout(this.keepTimer);
+    exchange.words = { ...exchange.words, sent: true };
+    this.unkept = this.unkept.filter(({ message }) => message.id !== exchange.words.id);
+    if (queued) this.hide(exchange.words.id);
+    else this.show(exchange.words);
+  }
+
+  private show(message: SpokenMessage) {
+    const chatId = this.exchange?.chatId ?? null;
+    if (chatId === null) this.set({ unplaced: [...this.snapshot.unplaced.filter((held) => held.id !== message.id), message] });
+    else if (this.host && chatId === this.hostChatId) this.host.showSpoken(message);
+  }
+
+  private hide(id: string) {
+    this.set({ unplaced: this.snapshot.unplaced.filter((message) => message.id !== id) });
+    if (this.exchange?.chatId === this.hostChatId) this.host?.hideSpoken(id);
+  }
+
+  /** The new chat got its conversation: what was said before it moves there. */
+  private placeIn(chatId: string) {
+    const { unplaced } = this.snapshot;
+    this.set({ unplaced: [] });
+    if (this.exchange?.chatId === null) this.exchange.chatId = chatId;
+    const current = [this.exchange?.words.id, this.exchange?.reply?.id];
+    for (const message of unplaced) {
+      this.host?.showSpoken(message);
+      if (!message.sent && !current.includes(message.id)) this.unkept.push({ chatId, message });
+    }
+    this.keepLater(KEEP_REPLY_MS);
+  }
+
+  // ---- keeping it with the conversation ----
+
+  private keepLater(ms: number) {
+    clearTimeout(this.keepTimer);
+    this.keepTimer = setTimeout(() => this.keep(), ms);
+  }
+
+  /** The exchange is over: another one begins, another chat opens or the voice chat ends. */
+  private settle() {
+    // over before its spoken words were shown
+    const { exchange } = this;
+    if (exchange?.spoken && !exchange.reply && !exchange.handled) this.reply(exchange.spoken.trim());
+    this.keep();
+    this.exchange = null;
+  }
+
+  private keep() {
+    clearTimeout(this.keepTimer);
+    const { exchange } = this;
+    if (exchange?.changed && !exchange.words.sent && exchange.chatId !== null) {
+      const { chatId } = exchange;
+      exchange.changed = false;
+      const messages = [exchange.words, exchange.reply].filter((message): message is SpokenMessage => Boolean(message?.content.trim()));
+      this.unkept = [...this.unkept.filter(({ message }) => !messages.some(({ id }) => id === message.id)), ...messages.map((message) => ({ chatId, message }))];
+    }
+    for (const chatId of new Set(this.unkept.map((item) => item.chatId))) {
+      const items = this.unkept.filter((item) => item.chatId === chatId).slice(0, KEPT_AT_ONCE);
+      void api.providers.saveVoiceMessages(chatId, items.map(({ message: { id, role, content, at } }) => ({ id, role, content, at })))
+        .then((response) => {
+          // refused (the chat is gone): trying again would not help
+          if (!response.ok && response.status < 500) console.warn(`[voice chat] what was said was not kept: ${response.status}`);
+          else if (!response.ok) throw new Error(String(response.status));
+          this.unkept = this.unkept.filter((item) => !items.includes(item));
+        })
+        .catch(() => this.keepLater(KEEP_WORDS_MS));
+    }
   }
 
   private isReadingEcho(text: string): boolean {
@@ -206,12 +336,13 @@ class VoiceChat {
     const { host } = this;
     if (!host) return { result: 'no_open_chat', tell_user: '화면에서 채팅을 먼저 열어야 한다' };
     const where = { chat: host.title, engine: host.engine };
+    // whether the words stay as they are or become a command is being decided
+    clearTimeout(this.keepTimer);
     switch (name) {
       case 'send_command': return { ...(await this.sendCommand(String(args.text ?? '').trim(), String(args.when ?? 'auto'))), ...where };
       case 'stop':
         if (!host.busy) return { result: 'nothing_running', ...where };
         host.stop();
-        this.addLine('app', '작업을 멈췄습니다');
         return { result: 'stopped', ...where };
       case 'get_status': {
         const rows = host.rows();
@@ -226,6 +357,8 @@ class VoiceChat {
   private async sendCommand(text: string, when: string): Promise<Record<string, unknown>> {
     if (!text) return { result: 'empty' };
     if (Date.now() - this.heardAt > HEARD_WITHIN_MS || this.isReadingEcho(text)) return { result: 'ignored', reason: '사용자가 한 말이 아니다' };
+    // one command for what was said once: the model may take its own "네, 요청할게요" for another
+    if (this.exchange?.words.sent) return { result: 'already_sent' };
     const key = spokenKey(text);
     if (key === this.lastCommand.key && Date.now() - this.lastCommand.at < REPEAT_MS) return { result: 'already_sent' };
     this.lastCommand = { key, at: Date.now() };
@@ -240,13 +373,12 @@ class VoiceChat {
     const held = host.blocked ?? (host.sending ? '앞의 명령을 아직 보내는 중입니다' : isRiskyCommand(text) || isRiskyCommand(this.lastWords()) ? '되돌리기 어려운 명령입니다' : null);
     if (held) {
       host.holdInComposer(text);
-      this.addLine('app', `입력창에 넣어 두었습니다(${held}). 확인하고 보내 주세요: ${text}`);
       return { result: 'needs_screen_confirmation', reason: held };
     }
     const interrupts = when === 'now' || (when !== 'next' && correctsRunningWork(text));
     const how = !host.busy ? 'send' : interrupts ? 'interrupt' : 'queue';
     host.send(text, how);
-    this.addLine('app', `${how === 'queue' ? '다음 차례로 넣었습니다' : how === 'interrupt' ? '하던 일을 멈추고 보냈습니다' : '보냈습니다'}: ${text}`);
+    this.handOver(how === 'queue');
     return { result: how === 'queue' ? 'queued_after_current_work' : 'sent' };
   }
 
@@ -259,12 +391,11 @@ class VoiceChat {
     const answer = answerToLastCommand(host.rows());
     if (!answer) return;
     this.session?.note('answer', `[작업 결과] ${plainAnswer(answer)}`);
-    this.tell('작업이 끝났습니다', spokenSummary(answer));
+    this.tell(spokenSummary(answer));
   }
 
-  /** One line in the panel, read aloud too when spoken replies are on. */
-  private tell(title: string, spoken: string) {
-    this.addLine('app', spoken.startsWith(title) ? spoken : `${title}: ${spoken}`);
+  /** Reads aloud what the chat already shows, when spoken replies are on. */
+  private tell(spoken: string) {
     if (this.snapshot.spokenReplies && spoken) void this.readAloud(spoken, this.run);
   }
 

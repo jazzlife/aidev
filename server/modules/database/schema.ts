@@ -216,6 +216,22 @@ CREATE TABLE IF NOT EXISTS session_memory (
 );
 `;
 
+/**
+ * What was said in a chat's voice chat and went to no engine: questions the app answered itself, and its replies. A
+ * spoken command is an ordinary message of the engine's transcript and is not here. Shown in the conversation by time.
+ */
+export const VOICE_MESSAGES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS voice_messages (
+    session_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, id),
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
 export const SESSIONS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT NOT NULL,

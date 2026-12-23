@@ -37,3 +37,6 @@ export type { ChatStopKind, ChatStopRow } from './repositories/chat-stops.db.js'
 // sessionMemoryDb: used by aidev-tools (session-memory.service) to keep what a chat's turns left worth remembering.
 export { sessionMemoryDb } from './repositories/session-memory.db.js';
 export type { MemoryFact, MemoryTurn } from './repositories/session-memory.db.js';
+// voiceMessagesDb: used by providers (sessions.service) to keep and show what was said in a chat's voice chat.
+export { voiceMessagesDb } from './repositories/voice-messages.db.js';
+export type { VoiceMessageRow } from './repositories/voice-messages.db.js';

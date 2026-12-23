@@ -1,4 +1,4 @@
-import type { PendingPermissionRequest, VoiceChatRow, VoiceChatSnapshot } from '@/shared/types';
+import type { LLMProvider, NormalizedMessage, PendingPermissionRequest, SpokenMessage, VoiceChatRow, VoiceChatSnapshot } from '@/shared/types';
 
 // About two sentences: what is worth hearing before reading the rest on the screen.
 const SPOKEN_SUMMARY_LENGTH = 220;
@@ -80,6 +80,11 @@ export function describeWaiting(request: PendingPermissionRequest | undefined): 
   if (request.toolName !== 'AskUserQuestion') return `${request.toolName} 실행 허락을 기다립니다.`;
   const question = (request.input as { questions?: Array<{ question?: string }> } | undefined)?.questions?.[0]?.question;
   return question ? `에이전트가 묻습니다. ${plainAnswer(question)}` : '에이전트가 답을 기다립니다.';
+}
+
+/** Used by the chat screens of both apps: something said, as a message of the conversation. */
+export function spokenRow({ id, role, content, at, sent }: SpokenMessage, sessionId: string, provider: LLMProvider): NormalizedMessage {
+  return { id, sessionId, provider, kind: 'text', role, content, timestamp: new Date(at).toISOString(), voice: true, voiceSent: sent };
 }
 
 /** Used by the panels of both apps: what the voice chat is doing, in a few words. */

@@ -13,6 +13,7 @@
   },
   "messageTypes": {
     "user": "U",
+    "voice": "Voice",
     "error": "Error",
     "tool": "Tool",
     "claude": "Claude",

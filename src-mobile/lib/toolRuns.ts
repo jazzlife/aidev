@@ -27,7 +27,7 @@ export function isWorkerTool(message: NormalizedMessage): boolean {
 
 // a short single-line assistant sentence between two calls is narration of the next call, not prose to keep apart
 function isCaption(message: NormalizedMessage): boolean {
-  if (message.kind !== 'text' || message.role === 'user') return false;
+  if (message.kind !== 'text' || message.role === 'user' || message.voice) return false;
   const text = (message.content ?? '').trim();
   if (!text || text.length > CAPTION_MAX_LENGTH || text.includes('\n')) return false;
   return (text.match(/[.!?](?:\s|$)/g) ?? []).length <= 1;

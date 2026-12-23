@@ -103,8 +103,9 @@ const voiceHost = vi.hoisted(() => ({ current: null as null | import('@/shared/t
 vi.mock('@/modules/voice-live', () => ({
   useVoiceChat: (host: import('@/shared/types').VoiceChatHost) => { voiceHost.current = host; return { on: false }; },
   useVoiceChatAvailable: () => true,
-  useVoiceChatControls: () => ({ phase: 'off', notice: null, lines: [] }),
+  useVoiceChatControls: () => ({ phase: 'off', notice: null, unplaced: [] }),
   describeWaiting: () => null,
+  spokenRow: (message: object, sessionId: string, provider: string) => ({ ...message, sessionId, provider, kind: 'text', voice: true }),
   voiceChatStatus: () => '',
 }));
 vi.mock('@m/components/RouterChip', () => ({ RouterChip: () => null }));

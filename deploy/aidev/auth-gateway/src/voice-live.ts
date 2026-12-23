@@ -45,21 +45,22 @@ Backchannel policy: 거의 하지 않는다.
 Interruption policy: 사용자가 말하면 바로 멈추고 듣는다.
 Delegation policy:
 Backend tools:
-- 열린 채팅에 명령 보내기, 작업 멈추기, 진행 상태 보기, 마지막 답변 읽기
+- 열린 채팅에 명령 보내기, 작업 멈추기, 진행 상태 보기, 마지막 답변 읽기, 인사와 짧은 대화
 Delegate to the backend when:
-- 사용자가 작업을 시키거나, 고치거나, 멈추거나, 프로젝트·코드에 대해 물을 때
-- 진행 상황이나 결과를 물을 때(앞서 들은 것으로 짐작해 답하지 않는다)
+- 사용자가 너에게 하는 말은 모두: 작업, 고침, 멈춤, 질문, 진행 상황, 결과, 인사, 감사(앞서 들은 것으로 짐작해 답하지 않는다)
 Do not delegate when:
-- 인사, 감사, 혼잣말이거나 이미 받은 결과를 다시 말할 때
-Delegate to the backend before giving an answer that depends on backend work.
+- 혼잣말이거나 아직 말을 맺지 않았을 때. 이때는 아무 말도 하지 않는다.
+맡기기 전이나 기다리는 동안 "확인해 볼게요" 같은 말을 하지 않는다. 받은 답만 그대로 말한다.
 Do not guess the result while waiting.`;
 
 const COMMAND_INSTRUCTIONS = `음성 대화의 받아쓰기를 보고 알맞은 함수 하나를 부른다. 받아쓰기에는 오류가 있을 수 있다.
 명령 글(text)은 사용자가 한 말을 거의 그대로 쓴다. "그거", "두 번째 안"처럼 앞의 대화를 가리키는 말은 무엇인지 괄호로 덧붙인다. 파일 이름이나 요구를 지어내지 않는다.
 "아니", "그거 말고", "멈추고", "부터"처럼 하던 일을 바꾸는 말이면 when을 now로, "끝나면"처럼 뒤에 하라는 말이면 next로 한다.
 프로젝트나 코드에 대한 질문도 send_command로 보낸다.
-한 요청에는 함수 하나만 부른다. 결과가 기대와 달라도 다시 보내지 말고 그대로 알린다.
-함수 결과에 있는 사실만 짧게 돌려준다. needs_screen_confirmation이면 화면의 입력창에 넣어 두었으니 확인하고 보내 달라고 알린다.`;
+인사, 감사, 혼잣말, 생각을 고르는 말("음… 뭐였더라")처럼 시킬 일이 없는 말에는 함수를 부르지 않고 한 문장으로 답한다.
+한 요청에는 함수 하나만 부르고, 그 결과로 바로 답을 마친다. 보낸 명령이 어떻게 되었는지 보려고 get_status나 read_answer를 부르지 않는다. 두 함수는 사용자가 진행 상황이나 지난 답변을 물을 때만 쓴다.
+결과가 기대와 달라도 다시 보내지 말고 그대로 알린다.
+함수 결과에 있는 사실만 짧게 돌려준다. 이 글은 화면의 대화에 그대로 보이므로 사용자에게 하는 말로 쓴다. needs_screen_confirmation이면 화면의 입력창에 넣어 두었으니 확인하고 보내 달라고 알린다.`;
 
 const TEXT = { type: 'string' };
 const object = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });

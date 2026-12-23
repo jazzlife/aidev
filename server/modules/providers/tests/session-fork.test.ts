@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb, voiceMessagesDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
@@ -170,5 +170,22 @@ test('forking a session that does not exist is a 404', async () => {
       () => sessionsService.forkSessionById('no-such-session'),
       (error: Error & { code?: string }) => error.code === 'SESSION_NOT_FOUND',
     );
+  });
+});
+
+test('what was said by voice follows the conversation: into a whole fork, and away with a replaced message', async () => {
+  await withForkableClaude(async ({ directory }) => {
+    seedSource(directory);
+    const row = (uuid: string, timestamp: string) => JSON.stringify({ type: 'user', uuid, sessionId: 'native-source', timestamp, message: { role: 'user', content: uuid } });
+    await writeFile(path.join(directory, 'native-source.jsonl'), `${row('first', '2026-01-01T00:00:00.000Z')}\n${row('second', '2026-01-01T00:01:00.000Z')}\n`, 'utf8');
+    const said = (id: string, at: string) => ({ id, role: 'user' as const, content: id, at: Date.parse(at) });
+    sessionsService.saveVoiceMessages(SOURCE_ID, [said('before', '2026-01-01T00:00:30.000Z'), said('after', '2026-01-01T00:01:30.000Z')]);
+    const kept = (sessionId: string) => voiceMessagesDb.list(sessionId).map((message) => message.id);
+
+    assert.deepEqual(kept((await sessionsService.forkSessionById(SOURCE_ID)).sessionId), ['before', 'after']);
+    assert.deepEqual(kept((await sessionsService.forkSessionById(SOURCE_ID, { upToAnchorId: 'first' })).sessionId), []);
+
+    await sessionsService.dropVoiceMessagesFrom(SOURCE_ID, 'second');
+    assert.deepEqual(kept(SOURCE_ID), ['before']);
   });
 });

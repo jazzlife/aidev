@@ -25,7 +25,7 @@ import { CommandResultSheet, type CommandResult } from '@m/components/CommandRes
 import { MicButton } from '@m/components/MicButton';
 import { VoiceChatBar, VoiceChatButton } from '@m/components/VoiceChat';
 import { useVoiceStatus } from '@m/lib/voice';
-import { describeWaiting, useVoiceChat, useVoiceChatAvailable } from '@/modules/voice-live';
+import { describeWaiting, spokenRow, useVoiceChat, useVoiceChatAvailable } from '@/modules/voice-live';
 import type { VoiceChatRow } from '@/shared/types';
 import { GitSheet } from '@m/components/GitSheet';
 import { TodoProgress, latestTodos } from '@m/components/ToolCards';
@@ -558,6 +558,7 @@ export function ChatScreen() {
     blocked: !meta && !project ? '프로젝트를 먼저 골라야 합니다' : !isConnected ? '서버 연결이 끊겼습니다' : null,
     waiting: clarify ? `명령에 빠진 내용이 있습니다. ${clarify.decoration.route.scope.clarify_question ?? ''}`.trim() : describeWaiting(pendingPermissionRequests[0]),
     rows: () => messages.slice(-60).flatMap((message): VoiceChatRow[] => {
+      if (message.voice) return [];
       if (message.kind === 'tool_use') return [{ kind: 'tool', toolName: message.toolName, toolInput: message.toolInput }];
       if (message.kind !== 'text' && message.kind !== 'stream_delta') return [];
       return [message.role === 'user' ? { kind: 'user' } : { kind: 'agent', text: message.content }];
@@ -565,6 +566,8 @@ export function ChatScreen() {
     send: (text, how) => { if (how === 'queue') void enqueue(text, []); else void send(text, [], { interrupt: how === 'interrupt' }); },
     stop: abort,
     holdInComposer: addToComposer,
+    showSpoken: (message) => { if (sessionId) sessionStore.showVoiceMessage(sessionId, spokenRow(message, sessionId, provider)); },
+    hideSpoken: (id) => { if (sessionId) sessionStore.hideVoiceMessage(sessionId, id); },
   });
   // up = the conversation's project (its list of conversations); a new chat without a project yet: home
   const projectId = meta?.projectId || (!meta ? project?.projectId : '') || '';

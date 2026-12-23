@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
 import { useTasksSettings } from '@/modules/task-master';
-import { describeWaiting, useVoiceChat, useVoiceChatAvailable, VoiceChatButton, VoiceChatPanel } from '@/modules/voice-live';
+import { describeWaiting, spokenRow, useVoiceChat, useVoiceChatAvailable, VoiceChatButton, VoiceChatPanel } from '@/modules/voice-live';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
@@ -59,6 +59,7 @@ type ChatInterfaceProps = {
 /** The end of the transcript as voice chat reads it. */
 function voiceChatRows(messages: ChatMessage[]): VoiceChatRow[] {
   return messages.slice(-60).flatMap((message): VoiceChatRow[] => {
+    if (message.voice) return [];
     if (message.type === 'user') return [{ kind: 'user' }];
     if (message.isToolUse) return [{ kind: 'tool', toolName: message.toolName, toolInput: message.toolInput }];
     return message.type === 'assistant' && !message.isThinking ? [{ kind: 'agent', text: message.content }] : [];
@@ -564,8 +565,9 @@ function ChatInterface({
           : t('messageTypes.claude');
 
   const voiceChatOffered = useVoiceChatAvailable(useUiPreferences().voiceEnabled);
+  const voiceChatId = selectedSession?.id || currentSessionId || null;
   const voiceChat = useVoiceChat({
-    chatId: selectedSession?.id || currentSessionId || null,
+    chatId: voiceChatId,
     title: selectedSession ? getSessionTitle(selectedSession) : '새 채팅',
     engine: selectedProviderLabel,
     busy: isProcessing,
@@ -577,6 +579,8 @@ function ChatInterface({
     send: (text, how) => sendAppText(text, { interrupt: how === 'interrupt' }),
     stop: handleAbortSession,
     holdInComposer: (text) => handleVoiceTranscript(text),
+    showSpoken: (message) => { if (voiceChatId) sessionStore.showVoiceMessage(voiceChatId, spokenRow(message, voiceChatId, provider)); },
+    hideSpoken: (id) => { if (voiceChatId) sessionStore.hideVoiceMessage(voiceChatId, id); },
   });
 
   if (!selectedProject) {

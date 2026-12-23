@@ -572,6 +572,8 @@ async function handleChatEditSend(
         sessionId,
         anchorId,
       });
+      // before the rewind, while the transcript still has the message; the edit matters more than these rows
+      await sessionsService.dropVoiceMessagesFrom(sessionId, anchorId).catch((error) => console.warn('[voice] could not drop replaced messages:', error));
 
       if (rewinds) {
         try {

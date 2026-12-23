@@ -9,7 +9,8 @@ export function changedFilesSince(messages: ChatMessage[]): string[] {
   const files: string[] = [];
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.type === 'user') break;
+    // what was said to the voice did not start the agent's turn
+    if (message.type === 'user' && !message.voice) break;
     if (!message.isToolUse || !message.toolName || !WRITE_TOOLS.has(message.toolName)) continue;
     const input = (message.toolInput && typeof message.toolInput === 'object' ? message.toolInput : {}) as Record<string, unknown>;
     const path = [input.file_path, input.path, input.notebook_path].find((value): value is string => typeof value === 'string' && value.trim() !== '');

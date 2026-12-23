@@ -400,6 +400,8 @@ export type ChatMessage = {
    * already-sent one, naming the anchor it replaces. Local to this client.
    */
   replacesAnchorId?: string;
+  /** Said in the chat's voice chat: part of the conversation, but not of the agent's turns. */
+  voice?: boolean;
   isThinking?: boolean;
   isStreaming?: boolean;
   isToolUse?: boolean;
@@ -556,6 +558,13 @@ export type NormalizedMessage = {
   // kind-specific fields (flat for simplicity)
   role?: 'user' | 'assistant';
   content?: string;
+  /** Said in the chat's voice chat: shown in the conversation, but in no engine transcript. */
+  voice?: boolean;
+  /**
+   * On the user's spoken words only: they became a command to the agent. They stay until that command shows as an
+   * ordinary message. Local to this client.
+   */
+  voiceSent?: boolean;
   /**
    * Mirrors optional transcript metadata from the server.
    *
@@ -767,10 +776,20 @@ export type VoiceChatHost = {
   stop: () => void;
   /** puts the text in the composer for the user to check and send */
   holdInComposer: (text: string) => void;
+  /** shows something said in this chat's conversation, or takes it out; the same id again replaces it */
+  showSpoken: (message: SpokenMessage) => void;
+  hideSpoken: (id: string) => void;
 };
 
-/** One line of the voice chat panel: the user's speech, the voice's reply, or a note from the app. */
-export type VoiceChatLine = { id: number; who: 'user' | 'voice' | 'app'; text: string };
+/** One thing said in a voice chat, as its chat shows and keeps it. `at` is epoch milliseconds. */
+export type SpokenMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  at: number;
+  /** it became a command to the agent, whose own message takes its place */
+  sent?: boolean;
+};
 
 /** What the voice chat controls show; replaced as a whole on every change. */
 export type VoiceChatSnapshot = {
@@ -780,7 +799,8 @@ export type VoiceChatSnapshot = {
   micBlocked: boolean;
   /** answers are spoken too; off: shown as text only */
   spokenReplies: boolean;
-  lines: VoiceChatLine[];
+  /** said in a new chat that has no conversation yet to show it in */
+  unplaced: SpokenMessage[];
   /** why it ended or did not start, or that no sound comes in */
   notice: string | null;
 };

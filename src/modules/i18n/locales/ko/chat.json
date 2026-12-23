@@ -13,6 +13,7 @@
   },
   "messageTypes": {
     "user": "U",
+    "voice": "음성",
     "error": "오류",
     "tool": "도구",
     "claude": "Claude",

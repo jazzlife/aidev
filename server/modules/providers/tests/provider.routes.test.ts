@@ -242,3 +242,30 @@ test('model routes expose immutable defaults and full custom model CRUD', async 
     );
   });
 });
+
+test('what was said by voice is kept with the chat and comes back with its latest page only', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    sessionsDb.createAppSession('talked', 'claude', workspacePath, 'Talked');
+    const url = `${baseUrl}/api/providers/sessions/talked`;
+    const save = (body: unknown, target = url) => fetch(`${target}/voice-messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const said = (id: string, role: string, content: string, at: number) => ({ id, role, content, at });
+
+    assert.equal((await save({ messages: [said('v2', 'assistant', '버튼을 고치', 2000), said('v1', 'user', '어디까지 했어?', 1000)] })).status, 200);
+    // the same reply, longer by now
+    assert.equal((await save({ messages: [said('v2', 'assistant', '버튼을 고치고 있습니다.', 2000)] })).status, 200);
+
+    const page = async (query: string) => (await (await fetch(`${url}/messages${query}`)).json() as { data: { total: number; voice?: Array<Record<string, unknown>> } }).data;
+    const latest = await page('?limit=20&offset=0');
+    assert.deepEqual(latest.voice?.map(({ role, content, timestamp, voice }) => [role, content, timestamp, voice]), [
+      ['user', '어디까지 했어?', '1970-01-01T00:00:01.000Z', true],
+      ['assistant', '버튼을 고치고 있습니다.', '1970-01-01T00:00:02.000Z', true],
+    ]);
+    assert.equal(latest.total, 0, 'paging counts the transcript only');
+    assert.equal((await page('?limit=20&offset=20')).voice, undefined);
+
+    for (const messages of [undefined, [said('v3', 'system', 'x', 1)], [said('v3', 'user', ' ', 1)], [said('../x', 'user', 'x', 1)], [said('v3', 'user', 'x', 1.5)]]) {
+      assert.equal((await save({ messages })).status, 400);
+    }
+    assert.equal((await save({ messages: [] }, `${baseUrl}/api/providers/sessions/nobody`)).status, 404);
+  });
+});

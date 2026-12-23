@@ -1,9 +1,7 @@
-import { useEffect, useRef } from 'react';
 import { AudioLines, Mic, MicOff, PhoneOff, Volume2, VolumeX, X } from 'lucide-react';
 
 import { useVoiceChatControls, voiceChatStatus } from '@/modules/voice-live';
 
-const SPEAKERS = { user: '나', voice: '음성', app: '알림' } as const;
 const control = 'm-touch flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2 text-[13px]';
 
 /** Used by ChatScreen in the composer row, next to 🎤: turns voice chat with this conversation on and off. */
@@ -18,12 +16,12 @@ export function VoiceChatButton() {
   );
 }
 
-/** Used by ChatScreen above the composer: what was said, and the microphone, spoken-reply and end controls. */
+/**
+ * Used by ChatScreen above the composer: the microphone, spoken-reply and end controls. What is said shows in the
+ * conversation, except in a new chat that has none yet.
+ */
 export function VoiceChatBar() {
   const chat = useVoiceChatControls();
-  const list = useRef<HTMLDivElement>(null);
-  // the newest words stay in view
-  useEffect(() => { list.current?.scrollTo?.({ top: list.current.scrollHeight }); }, [chat.lines]);
 
   if (chat.phase === 'off') {
     return chat.notice ? (
@@ -41,13 +39,9 @@ export function VoiceChatBar() {
         {voiceChatStatus(chat)}
       </div>
       {chat.notice ? <p role="alert" className="mt-1 text-[12px] text-warn">{chat.notice}</p> : null}
-      {chat.lines.length ? (
-        <div ref={list} className="mt-1.5 max-h-28 space-y-1 overflow-y-auto text-[13px]">
-          {chat.lines.map((line) => (
-            <p key={line.id} className={line.who === 'user' ? 'text-ink' : 'text-muted'}><span className="mr-1.5 text-[11px] font-medium">{SPEAKERS[line.who]}</span>{line.text}</p>
-          ))}
-        </div>
-      ) : null}
+      {chat.unplaced.slice(-2).map((message) => (
+        <p key={message.id} className={`mt-1 text-[13px] ${message.role === 'user' ? 'text-ink' : 'text-muted'}`}>{message.content}</p>
+      ))}
       <div className="mt-2 flex gap-2">
         <button type="button" aria-pressed={chat.micBlocked} onClick={() => chat.setMicBlocked(!chat.micBlocked)}
           className={`${control} ${chat.micBlocked ? 'border-danger/50 bg-danger/10 text-danger' : 'border-line text-ink'}`}>

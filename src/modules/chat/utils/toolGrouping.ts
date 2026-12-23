@@ -63,7 +63,7 @@ const SENTENCE_END = /[.!?](?:\s|$)/g;
 // isFollowedByMoreTools) — this only screens out messages that could
 // never qualify (real prose, user/error turns, tool calls, hidden reasoning).
 function isCaptionCandidate(message: ChatMessage): boolean {
-  if (message.type !== 'assistant' || message.isToolUse || message.isThinking || message.isSubagentContainer) {
+  if (message.type !== 'assistant' || message.isToolUse || message.isThinking || message.isSubagentContainer || message.voice) {
     return false;
   }
 

@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import type { VoiceMessageRow } from '@/modules/database/index.js';
 import { geminiLoginService } from '@/modules/providers/list/gemini/gemini-login.provider.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -320,6 +321,23 @@ const parseSessionForkPayload = (payload: unknown): { upToAnchorId?: string; tit
     ...(upToAnchorId ? { upToAnchorId } : {}),
     ...(title ? { title } : {}),
   };
+};
+
+const VOICE_MESSAGES_AT_ONCE = 20;
+const VOICE_MESSAGE_LENGTH = 8_000;
+
+const parseVoiceMessages = (payload: unknown): VoiceMessageRow[] => {
+  const messages = (payload as { messages?: unknown } | null)?.messages;
+  const valid = Array.isArray(messages) && messages.length <= VOICE_MESSAGES_AT_ONCE && messages.every((message: Partial<VoiceMessageRow> | null) => (
+    typeof message?.id === 'string' && SESSION_ID_PATTERN.test(message.id)
+    && (message.role === 'user' || message.role === 'assistant')
+    && typeof message.content === 'string' && message.content.trim() !== '' && message.content.length <= VOICE_MESSAGE_LENGTH
+    && Number.isSafeInteger(message.at) && message.at! > 0
+  ));
+  if (!valid) {
+    throw new AppError('messages must be a list of { id, role, content, at }.', { code: 'INVALID_VOICE_MESSAGES', statusCode: 400 });
+  }
+  return messages as VoiceMessageRow[];
 };
 
 const parseSessionRenameSummary = (payload: unknown): string => {
@@ -917,7 +935,16 @@ router.get(
       limit,
       offset,
     });
-    res.json(createApiSuccessResponse(result));
+    // the latest page brings everything said by voice in this chat; the client places it by time
+    res.json(createApiSuccessResponse(offset === 0 ? { ...result, voice: sessionsService.listVoiceMessages(sessionId) } : result));
+  }),
+);
+
+router.post(
+  '/sessions/:sessionId/voice-messages',
+  asyncHandler(async (req: Request, res: Response) => {
+    sessionsService.saveVoiceMessages(parseSessionId(req.params.sessionId), parseVoiceMessages(req.body));
+    res.json(createApiSuccessResponse({ saved: true }));
   }),
 );
 

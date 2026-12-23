@@ -32,10 +32,13 @@ export type SessionStatus = 'idle' | 'loading' | 'streaming' | 'error';
 export type SessionSlot = {
   serverMessages: NormalizedMessage[];
   realtimeMessages: NormalizedMessage[];
+  /** What was said by voice in this chat: in no engine transcript, so paging and echo matching never see it. */
+  voiceMessages: NormalizedMessage[];
   merged: NormalizedMessage[];
   /** @internal Cache-invalidation refs for computeMerged */
   _lastServerRef: NormalizedMessage[];
   _lastRealtimeRef: NormalizedMessage[];
+  _lastVoiceRef: NormalizedMessage[];
   /**
    * @internal Serializes history reads for this session so an older-page
    * request calculates its offset after any latest-page refresh completes.
@@ -56,9 +59,11 @@ function createEmptySlot(): SessionSlot {
   return {
     serverMessages: EMPTY,
     realtimeMessages: EMPTY,
+    voiceMessages: EMPTY,
     merged: EMPTY,
     _lastServerRef: EMPTY,
     _lastRealtimeRef: EMPTY,
+    _lastVoiceRef: EMPTY,
     status: 'idle',
     fetchedAt: 0,
     total: 0,
@@ -79,6 +84,8 @@ type SessionHistoryPage = {
   messages: NormalizedMessage[];
   total: number;
   hasMore: boolean;
+  /** Everything said by voice in this chat; only the latest page brings it. */
+  voice?: NormalizedMessage[];
   tokenUsage?: unknown;
 };
 
@@ -111,6 +118,7 @@ async function requestSessionHistoryPage(
     messages,
     total: typeof data.total === 'number' ? data.total : messages.length,
     hasMore: Boolean(data.hasMore),
+    ...(Array.isArray(data.voice) ? { voice: data.voice as NormalizedMessage[] } : {}),
     ...(
       data && typeof data === 'object' && 'tokenUsage' in data
         ? { tokenUsage: data.tokenUsage }
@@ -373,17 +381,56 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
   );
 }
 
+/** The voice rows without the words whose command the transcript shows by now. */
+function dropCommandedWords(merged: NormalizedMessage[], voice: NormalizedMessage[]): NormalizedMessage[] {
+  if (!voice.some((message) => message.voiceSent)) return voice;
+  const lastCommandTime = merged.reduce((last, message) => (
+    message.kind === 'text' && message.role === 'user' ? Math.max(last, readMessageTime(message) ?? 0) : last
+  ), 0);
+  return voice.filter((message) => !(message.voiceSent && lastCommandTime >= (readMessageTime(message) ?? 0)));
+}
+
+/** Puts what was said by voice between the transcript's rows, by time; nothing from before the oldest page loaded. */
+function weaveVoiceMessages(merged: NormalizedMessage[], voice: NormalizedMessage[], hasMore: boolean): NormalizedMessage[] {
+  if (voice.length === 0) return merged;
+  const start = hasMore && merged.length > 0 ? readMessageTime(merged[0]) ?? 0 : 0;
+  const shown = voice.filter((message) => (readMessageTime(message) ?? 0) >= start);
+  if (shown.length === 0) return merged;
+
+  // the transcript's own order stands, whatever its clocks say: each voice row only looks for its place in it
+  const out: NormalizedMessage[] = [];
+  let next = 0;
+  for (const message of merged) {
+    const time = readMessageTime(message);
+    while (time !== null && next < shown.length && (readMessageTime(shown[next]) ?? 0) < time) { out.push(shown[next]); next += 1; }
+    out.push(message);
+  }
+  return [...out, ...shown.slice(next)];
+}
+
+/** Adds saved voice rows to the ones held here. A row held here wins: its words are at least as new. */
+function mergeVoiceMessages(slot: SessionSlot, saved: NormalizedMessage[] | undefined): boolean {
+  const held = new Set(slot.voiceMessages.map((message) => message.id));
+  const added = saved?.filter((message) => !held.has(message.id)) ?? [];
+  if (added.length === 0) return false;
+  slot.voiceMessages = [...slot.voiceMessages, ...added].sort(compareMessagesChronologically);
+  return true;
+}
+
 /**
  * Recompute slot.merged only when the input arrays have actually changed
  * (by reference). Returns true if merged was recomputed.
  */
 function recomputeMergedIfNeeded(slot: SessionSlot): boolean {
-  if (slot.serverMessages === slot._lastServerRef && slot.realtimeMessages === slot._lastRealtimeRef) {
+  if (slot.serverMessages === slot._lastServerRef && slot.realtimeMessages === slot._lastRealtimeRef && slot.voiceMessages === slot._lastVoiceRef) {
     return false;
   }
   slot._lastServerRef = slot.serverMessages;
   slot._lastRealtimeRef = slot.realtimeMessages;
-  slot.merged = computeMerged(slot.serverMessages, slot.realtimeMessages);
+  const merged = computeMerged(slot.serverMessages, slot.realtimeMessages);
+  slot.voiceMessages = dropCommandedWords(merged, slot.voiceMessages);
+  slot._lastVoiceRef = slot.voiceMessages;
+  slot.merged = weaveVoiceMessages(merged, slot.voiceMessages, slot.hasMore);
   return true;
 }
 
@@ -512,7 +559,7 @@ async function refreshLatestSlotFromServer(
     }
   }
 
-  let changed = false;
+  let changed = mergeVoiceMessages(slot, latestPage.voice);
   if (
     latestPage.tokenUsage !== undefined
     && !hasEquivalentTokenUsage(latestPage.tokenUsage, slot.tokenUsage)
@@ -522,6 +569,7 @@ async function refreshLatestSlotFromServer(
   }
 
   if (!nextServerMessages) {
+    recomputeMergedIfNeeded(slot);
     console.warn(`[SessionStore] Could not bridge latest history for ${sessionId}; retaining cached suffix.`);
     return { applied: false, changed, deferred: false };
   }
@@ -603,6 +651,7 @@ export function useSessionStore() {
       try {
         const data = await requestSessionHistoryPage(sessionId, requestOptions);
         slot.serverMessages = data.messages;
+        mergeVoiceMessages(slot, data.voice);
         slot.total = data.total;
         slot.hasMore = data.hasMore;
         slot.offset = (requestOptions.offset ?? 0) + data.messages.length;
@@ -722,6 +771,8 @@ export function useSessionStore() {
     );
     if (cutIndex < 0) return;
 
+    const cutTime = readMessageTime(slot.serverMessages[cutIndex]) ?? Infinity;
+    slot.voiceMessages = slot.voiceMessages.filter((message) => (readMessageTime(message) ?? 0) < cutTime);
     slot.serverMessages = slot.serverMessages.slice(0, cutIndex);
     // Anything already streamed belonged to the turn being replaced — except
     // the replacement itself. The client that made the edit appends its
@@ -759,6 +810,21 @@ export function useSessionStore() {
       updated = updated.slice(-MAX_REALTIME_MESSAGES);
     }
     slot.realtimeMessages = updated;
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [getSlot, notify]);
+
+  /** Shows something said by voice in this chat's conversation; the same id again replaces it. */
+  const showVoiceMessage = useCallback((sessionId: string, message: NormalizedMessage) => {
+    const slot = getSlot(sessionId);
+    slot.voiceMessages = [...slot.voiceMessages.filter((held) => held.id !== message.id), message].sort(compareMessagesChronologically);
+    recomputeMergedIfNeeded(slot);
+    notify(sessionId);
+  }, [getSlot, notify]);
+
+  const hideVoiceMessage = useCallback((sessionId: string, id: string) => {
+    const slot = getSlot(sessionId);
+    slot.voiceMessages = slot.voiceMessages.filter((message) => message.id !== id);
     recomputeMergedIfNeeded(slot);
     notify(sessionId);
   }, [getSlot, notify]);
@@ -871,6 +937,8 @@ export function useSessionStore() {
     fetchMore,
     appendRealtime,
     truncateAt,
+    showVoiceMessage,
+    hideVoiceMessage,
     refreshLatestFromServer,
     setActiveSession,
     isStale,
@@ -879,7 +947,7 @@ export function useSessionStore() {
     getMessages,
     getSessionSlot,
   }), [
-    fetchFromServer, fetchMore, appendRealtime, truncateAt, refreshLatestFromServer,
+    fetchFromServer, fetchMore, appendRealtime, truncateAt, showVoiceMessage, hideVoiceMessage, refreshLatestFromServer,
     setActiveSession, isStale, updateStreaming, finalizeStreaming,
     getMessages, getSessionSlot,
   ]);
