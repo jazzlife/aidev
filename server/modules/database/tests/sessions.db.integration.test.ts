@@ -259,3 +259,18 @@ test('lists show children under their chat: hidden at the top, counted on the pa
     assert.deepEqual(top(), ['chat-2', 'sub-1', 'sub-2']);
   });
 });
+
+test('an engine run in the temp folder adds neither a chat nor a project', async () => {
+  await withIsolatedDatabase(() => {
+    const nested = path.join(tmpdir(), 'probe', 'ws');
+    sessionsDb.createSession('probe-1', 'claude', tmpdir(), 'OK');
+    sessionsDb.createSession('probe-2', 'codex', nested, 'OK');
+    assert.deepEqual(sessionsDb.getAllSessions(), []);
+    assert.deepEqual(projectsDb.getProjectPaths(), []);
+
+    // a temp folder somebody registered as a project keeps listing its chats
+    projectsDb.createProjectPath(nested);
+    sessionsDb.createSession('chat-1', 'codex', nested, 'Real chat');
+    assert.deepEqual(sessionsDb.getAllSessions().map((session) => session.session_id), ['chat-1']);
+  });
+});

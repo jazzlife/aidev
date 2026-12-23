@@ -1,3 +1,6 @@
+import os from 'node:os';
+import path from 'node:path';
+
 import { getConnection } from '@/modules/database/connection.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
@@ -81,6 +84,11 @@ function normalizeProjectPathForProvider(provider: string, projectPath: string):
   return normalizeProjectPath(projectPath);
 }
 
+function isInTempFolder(projectPath: string): boolean {
+  const tempFolder = normalizeProjectPath(os.tmpdir());
+  return projectPath === tempFolder || projectPath.startsWith(`${tempFolder}${path.sep}`);
+}
+
 export const sessionsDb = {
   /**
    * Upserts one session row discovered on disk by a provider synchronizer.
@@ -129,6 +137,13 @@ export const sessionsDb = {
       : undefined;
     const adoptedParent = parent?.project_path ? parent : undefined;
     const targetProjectPath = adoptedParent?.project_path ?? normalizedProjectPath;
+
+    // An engine run in the temp folder (a probe, a one-off CLI call) is not a chat, and the folder is no project:
+    // a temp folder is listed only when it was registered as a project on purpose.
+    if (!existing && !adoptedParent && isInTempFolder(normalizedProjectPath)
+      && !projectsDb.getProjectPath(normalizedProjectPath)) {
+      return providerSessionId;
+    }
 
     // The project path is a foreign key of sessions: record it first — unless the row keeps or takes a parent's.
     if (!existing?.parent_session_id && !adoptedParent) {

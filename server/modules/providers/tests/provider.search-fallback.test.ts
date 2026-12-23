@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import express, { type NextFunction, type Request, type Response } from 'express';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { AppError } from '@/shared/utils.js';
 
@@ -73,6 +73,7 @@ test('conversation search without any ripgrep binary scans transcripts in Node (
     const body = `${lines}\n${JSON.stringify({ type: 'event_msg', timestamp: '2026-08-12T09:00:00.000Z', payload: { type: 'user_message', kind: 'plain', message } })}\n`;
     assert.equal(body.indexOf('Release planning'), 256 * 1024 - 3);
     await writeFile(transcriptPath, body);
+    projectsDb.createProjectPath(workspacePath);
     sessionsDb.createSession('fallback-session', 'codex', workspacePath, 'Unrelated session', undefined, undefined, transcriptPath);
 
     const response = await fetch(`${baseUrl}/api/providers/search/sessions?q=release%20planning&limit=50`);

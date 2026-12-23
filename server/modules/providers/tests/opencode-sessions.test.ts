@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { OpenCodeSessionSynchronizer } from '@/modules/providers/list/opencode/opencode-session-synchronizer.provider.js';
 import { OpenCodeSessionsProvider } from '@/modules/providers/list/opencode/opencode-sessions.provider.js';
 import { appendImagesInputTag } from '@/shared/image-attachments.js';
@@ -570,6 +570,7 @@ test('OpenCode synchronizer keeps the stored title for indexed sessions', { conc
       firstUserText: 'This prompt should be ignored',
     });
     await withIsolatedDatabase(async () => {
+      projectsDb.createProjectPath(workspacePath);
       await new OpenCodeSessionSynchronizer().synchronize();
 
       assert.equal(sessionsDb.getSessionById('oc-indexed-1')?.custom_name, 'OpenCode generated title');

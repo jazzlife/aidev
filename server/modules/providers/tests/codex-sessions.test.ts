@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { CodexSessionSynchronizer } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
 import { CodexSessionsProvider, parseCodexExecScript, readCodexMemoryCitations } from '@/modules/providers/list/codex/codex-sessions.provider.js';
 
@@ -117,6 +117,7 @@ test('Codex synchronizer skips sub-agent rollout files', { concurrency: false },
     await writeCodexTranscript(tempRoot, 'codex-parent-1', workspacePath);
 
     await withIsolatedDatabase(async () => {
+      projectsDb.createProjectPath(workspacePath);
       const synchronizer = new CodexSessionSynchronizer();
       const processed = await synchronizer.synchronize();
 
@@ -141,6 +142,7 @@ test('Codex synchronizer leaves indexed sessions untitled when no name is availa
     // used as the title, preserving the existing indexing behavior.
     await writeCodexTranscript(tempRoot, 'codex-indexed-1', workspacePath, 'This prompt should be ignored');
     await withIsolatedDatabase(async () => {
+      projectsDb.createProjectPath(workspacePath);
       const synchronizer = new CodexSessionSynchronizer();
       await synchronizer.synchronize();
 

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -6,9 +7,13 @@ import type { LLMProvider, Project, ProjectSession, SessionWithProvider } from '
 import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 
+/** Chats an expanded project lists before "show more" is pressed. */
+const INITIAL_VISIBLE_SESSIONS = 5;
+/** Chats each press of "show more" adds. */
+const MORE_VISIBLE_SESSIONS = 20;
+
 type SidebarProjectSessionsProps = {
   project: Project;
-  isExpanded: boolean;
   sessions: SessionWithProvider[];
   selectedSession: ProjectSession | null;
   initialSessionsLoaded: boolean;
@@ -52,10 +57,12 @@ function SessionListSkeleton() {
   );
 }
 
-/** Rendered by SidebarProjectItem to show an expanded project's sessions, delegating each row to SidebarSessionItem. */
+/**
+ * Rendered by SidebarProjectItem to show an expanded project's sessions, delegating each row to SidebarSessionItem.
+ * Mounted only while the project is expanded, so reopening a project starts from the short list again.
+ */
 export default function SidebarProjectSessions({
   project,
-  isExpanded,
   sessions,
   selectedSession,
   initialSessionsLoaded,
@@ -79,12 +86,18 @@ export default function SidebarProjectSessions({
   t,
 }: SidebarProjectSessionsProps) {
   const isCompact = useCompactSidebar();
-
-  if (!isExpanded) {
-    return null;
-  }
+  // How many of the project's chats are listed; the rest wait behind "show more" so one project does not fill the sidebar.
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_SESSIONS);
 
   const hasSessions = sessions.length > 0;
+
+  const showMoreSessions = () => {
+    const nextCount = visibleCount + MORE_VISIBLE_SESSIONS;
+    setVisibleCount(nextCount);
+    if (hasMoreSessions && sessions.length < nextCount) {
+      onLoadMoreSessions(project.projectId);
+    }
+  };
 
   return (
     <div className="ml-3 space-y-1 border-l border-border pl-3">
@@ -121,7 +134,7 @@ export default function SidebarProjectSessions({
         </div>
       ) : (
         <>
-          {sessions.map((session) => (
+          {sessions.slice(0, visibleCount).map((session) => (
             <SidebarSessionItem
               key={session.id}
               project={project}
@@ -144,15 +157,15 @@ export default function SidebarProjectSessions({
             />
           ))}
 
-          {hasMoreSessions && (
+          {(hasMoreSessions || sessions.length > visibleCount) && (
             <Button
               variant="ghost"
               size="sm"
               className="h-8 w-full justify-center text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => onLoadMoreSessions(project.projectId)}
+              onClick={showMoreSessions}
               disabled={isLoadingMoreSessions}
             >
-              {isLoadingMoreSessions ? t('sessions.loadingSessions') : 'Load more sessions'}
+              {isLoadingMoreSessions ? t('sessions.loadingSessions') : t('sessions.showMore')}
             </Button>
           )}
         </>

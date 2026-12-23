@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { buildLookupMap } from '@/shared/utils.js';
@@ -190,6 +190,7 @@ test('Claude history attaches a subagent transcript stored under the session dir
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Subagent session', now, now, parentPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, {
@@ -225,6 +226,7 @@ test('Claude history folds an agent task notification into the call that spawned
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Subagent session', now, now, parentPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, {
@@ -267,6 +269,7 @@ test('Claude history reads a missing notification off the agent\'s own transcrip
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Subagent session', now, now, parentPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, {
@@ -306,6 +309,7 @@ test('Claude history keeps an agent running when its transcript stops mid tool c
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Subagent session', now, now, parentPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, {
@@ -350,6 +354,7 @@ test('Claude history trims a subagent timeline down to a preview', { concurrency
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Subagent session', now, now, parentPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(SESSION_ID, {
@@ -423,6 +428,7 @@ test('an edited prompt replaces the one it superseded instead of stacking on it'
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(EDIT_SESSION_ID, 'claude', tempRoot, 'Edited session', now, now, transcriptPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(EDIT_SESSION_ID, {
@@ -480,6 +486,7 @@ test('parallel tool calls are not mistaken for an edit', { concurrency: false },
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(sessionId, 'claude', tempRoot, 'Parallel tools', now, now, transcriptPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(sessionId, {
@@ -536,6 +543,7 @@ test('API request rows Claude Code writes beside the conversation are not read a
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(sessionId, 'claude', tempRoot, 'API request rows', now, now, transcriptPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(sessionId, {
@@ -558,6 +566,7 @@ test('resolving an edit anchor returns the assistant turn before it', { concurre
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(EDIT_SESSION_ID, 'claude', tempRoot, 'Edited session', now, now, transcriptPath);
       const provider = new ClaudeSessionsProvider();
 
@@ -593,6 +602,7 @@ test('user turns carry the transcript uuid so they can be edited', { concurrency
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(EDIT_SESSION_ID, 'claude', tempRoot, 'Edited session', now, now, transcriptPath);
 
       const history = await new ClaudeSessionsProvider().fetchHistory(EDIT_SESSION_ID, {
@@ -650,6 +660,7 @@ test('resolving an edit anchor skips rows that are not conversation turns', { co
 
     await withIsolatedDatabase(async () => {
       const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
       sessionsDb.createSession(sessionId, 'claude', tempRoot, 'Anchor skip', now, now, transcriptPath);
 
       assert.deepEqual(
@@ -923,6 +934,7 @@ test('synchronizeFile preserves existing DB custom_name regardless of JSONL and 
     ]);
 
     await withIsolatedDatabase(async () => {
+      projectsDb.createProjectPath(workspacePath);
       // Pre-seed the DB with a custom_name set via CloudCLI sidebar rename.
       sessionsDb.createSession(
         'test-session-1',

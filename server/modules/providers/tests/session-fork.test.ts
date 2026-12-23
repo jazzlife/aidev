@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
@@ -63,6 +63,7 @@ async function withForkableClaude(
 
 function seedSource(directory: string): void {
   const now = new Date().toISOString();
+  projectsDb.createProjectPath(directory);
   sessionsDb.createSession(
     SOURCE_ID,
     'claude',

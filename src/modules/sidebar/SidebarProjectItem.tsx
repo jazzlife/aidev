@@ -483,31 +483,32 @@ function SidebarProjectItem({
         )}
       </div>
 
-      <SidebarProjectSessions
-        project={project}
-        isExpanded={isExpanded}
-        sessions={sessions}
-        selectedSession={selectedSession}
-        initialSessionsLoaded={initialSessionsLoaded}
-        hasMoreSessions={Boolean(project.sessionMeta?.hasMore)}
-        isLoadingMoreSessions={isLoadingMoreSessions}
-        activeSessions={activeSessions}
-        attentionSessionIds={attentionSessionIds}
-        currentTime={currentTime}
-        sessionRenameId={sessionRenameId}
-        sessionRenameDraft={sessionRenameDraft}
-        onRenameDraftChange={onRenameDraftChange}
-        onStartEditingSession={onStartEditingSession}
-        onCancelEditingSession={onCancelEditingSession}
-        onSaveEditingSession={onSaveEditingSession}
-        onProjectSelect={onProjectSelect}
-        onSessionSelect={onSessionSelect}
-        onDeleteSession={onDeleteSession}
-        onForkSession={onForkSession}
-        onLoadMoreSessions={onLoadMoreSessions}
-        onNewSession={onNewSession}
-        t={t}
-      />
+      {isExpanded && (
+        <SidebarProjectSessions
+          project={project}
+          sessions={sessions}
+          selectedSession={selectedSession}
+          initialSessionsLoaded={initialSessionsLoaded}
+          hasMoreSessions={Boolean(project.sessionMeta?.hasMore)}
+          isLoadingMoreSessions={isLoadingMoreSessions}
+          activeSessions={activeSessions}
+          attentionSessionIds={attentionSessionIds}
+          currentTime={currentTime}
+          sessionRenameId={sessionRenameId}
+          sessionRenameDraft={sessionRenameDraft}
+          onRenameDraftChange={onRenameDraftChange}
+          onStartEditingSession={onStartEditingSession}
+          onCancelEditingSession={onCancelEditingSession}
+          onSaveEditingSession={onSaveEditingSession}
+          onProjectSelect={onProjectSelect}
+          onSessionSelect={onSessionSelect}
+          onDeleteSession={onDeleteSession}
+          onForkSession={onForkSession}
+          onLoadMoreSessions={onLoadMoreSessions}
+          onNewSession={onNewSession}
+          t={t}
+        />
+      )}
     </div>
   );
 }
