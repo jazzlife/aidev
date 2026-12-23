@@ -185,9 +185,15 @@ export function debugSummary(s: DebugSnapshot) {
   };
 }
 
-/** Long-polls the gateway (25 s per request) until the run ends or `waitSec` passes. */
+/**
+ * Long-polls the gateway (25 s per request) until the run ends, `waitSec` passes, or the run has printed nothing for
+ * `quietAfterMs`. The call that starts a run reports silence early (it may wait for input); a call that only goes on
+ * waiting was asked to by an agent that knows, and coming back every 90 s made it ask again and again — 156 calls in
+ * 30 days, each another model turn (2026-12-23).
+ */
 const QUIET_MS = 90_000;
-async function waitRemoteRun(remoteRunId: number, waitSec: number, outputBytes = 12_000) {
+const FOLLOW_UP_QUIET_MS = 600_000;
+async function waitRemoteRun(remoteRunId: number, waitSec: number, outputBytes = 12_000, quietAfterMs = QUIET_MS) {
   const callStart = Date.now();
   const deadline = Date.now() + waitSec * 1000;
   const bytes = Math.min(Math.max(outputBytes, 1000), 60_000);
@@ -202,7 +208,7 @@ async function waitRemoteRun(remoteRunId: number, waitSec: number, outputBytes =
     const running = Boolean(r.run.live?.running) || !r.run.finished_at;
     // silent for a long time: tell the agent instead of waiting out waitSec (it may be waiting for input)
     const quietMs = running ? Date.now() - (r.run.live?.lastOutputAt ?? r.run.started_at) : 0;
-    const quiet = running && quietMs > QUIET_MS && Date.now() - callStart > QUIET_MS;
+    const quiet = running && quietMs > quietAfterMs && Date.now() - callStart > quietAfterMs;
     const done = !running || left <= 0 || Date.now() >= deadline - 250 || quiet;
     if (running && !done && Date.now() - t0 < (asked - 1) * 1000) {
       // the gateway answered early without an end (stream not in memory, e.g. right after a restart): don't spin
@@ -590,7 +596,7 @@ export const aidevToolsService = {
 
   /** remote_logs: current state and the last output of a remote run (optionally waiting for it to end). */
   async remoteLogs(remoteRunId: number, waitSec = 0, outputBytes?: number) {
-    return waitRemoteRun(remoteRunId, Math.min(Math.max(waitSec, 0), 1800), outputBytes);
+    return waitRemoteRun(remoteRunId, Math.min(Math.max(waitSec, 0), 1800), outputBytes, FOLLOW_UP_QUIET_MS);
   },
 
   /**
@@ -786,7 +792,7 @@ export const aidevToolsService = {
 
   /** remote_agent_result: waits for (or re-reads) a delegated agent run and parses its report. */
   async remoteAgentResult(remoteRunId: number, waitSec = 600, agent?: LocalAgent) {
-    const r = await waitRemoteRun(remoteRunId, Math.min(Math.max(waitSec, 0), 1800), 60_000);
+    const r = await waitRemoteRun(remoteRunId, Math.min(Math.max(waitSec, 0), 1800), 60_000, FOLLOW_UP_QUIET_MS);
     return agentResult({ target: '', cmd: '', ...r }, agent);
   },
 

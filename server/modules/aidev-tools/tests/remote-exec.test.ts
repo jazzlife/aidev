@@ -290,3 +290,30 @@ test('remote_agent (F-09d): hands the task to the PC\'s Claude Code on stdin, th
   handler = (_m, path) => (path === '/targets' ? { targets: [{ ...targets.targets[0], capabilities: { runner: '0.8.0', features: ['exec'], tools: { claude: 'x' } } }] } : {});
   assert.match(String((await aidevToolsService.remoteAgent({ task: 'x' }, { targetId: 7 }) as Record<string, unknown>).message), /0\.9\.0/);
 });
+
+test('a run that prints nothing: the starting call says so after 90 s, a call that goes on waiting does not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const startedAt = Date.now();
+  let endsAt = startedAt + 400_000;
+  handler = (_method, path) => {
+    if (path === '/targets') return targets;
+    if (path === '/targets/7/exec') return { status: 'started', stream: { remoteRunId: 61 } };
+    if (path.startsWith('/remote-runs/61/wait')) {
+      t.mock.timers.setTime(Math.min(Date.now() + 25_000, Math.max(endsAt, Date.now() + 1)));
+      if (Date.now() >= endsAt) return finished(61, 0, 'built\n');
+      return { run: { id: 61, finished_at: null, exit_code: null, started_at: startedAt, artifacts: null, live: { running: true, signal: null } }, output: '' };
+    }
+    throw new Error(`unexpected ${path}`);
+  };
+  const first = await aidevToolsService.remoteExec({ cmd: 'npm run build', waitSec: 900 });
+  assert.equal(first.status, 'running');
+  assert.ok(Date.now() - startedAt < 150_000);
+  const second = await aidevToolsService.remoteLogs(61, 900);
+  assert.equal(second.status, 'finished', 'waits through the silence to the end');
+  // a run that stays silent for ten minutes is still reported
+  endsAt = Number.MAX_SAFE_INTEGER;
+  const resumedAt = Date.now();
+  const third = await aidevToolsService.remoteLogs(61, 1800);
+  assert.equal(third.status, 'running');
+  assert.ok(Date.now() - resumedAt < 700_000, 'before waitSec runs out');
+});
