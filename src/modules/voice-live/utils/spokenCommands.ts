@@ -79,7 +79,7 @@ export function describeWaiting(request: PendingPermissionRequest | undefined): 
   if (request.toolName === 'ExitPlanMode') return '계획 승인을 기다립니다.';
   if (request.toolName !== 'AskUserQuestion') return `${request.toolName} 실행 허락을 기다립니다.`;
   const question = (request.input as { questions?: Array<{ question?: string }> } | undefined)?.questions?.[0]?.question;
-  return question ? `에이전트가 묻습니다. ${plainAnswer(question)}` : '에이전트가 답을 기다립니다.';
+  return question ? `여쭤볼 것이 있습니다. ${plainAnswer(question)}` : '답을 기다리고 있습니다.';
 }
 
 /** Used by the chat screens of both apps: something said, as a message of the conversation. */

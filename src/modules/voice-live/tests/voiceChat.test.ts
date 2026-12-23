@@ -278,9 +278,9 @@ test('a question on the screen is announced, and another chat takes the commands
   voiceChat.setHost(host({ busy: true, waiting: '계획 승인을 기다립니다.' }));
   assert.equal(mocks.player.toggle.mock.calls.length, 0);
   voiceChat.setSpokenReplies(true);
-  voiceChat.setHost(host({ busy: true, waiting: '에이전트가 묻습니다.' }));
+  voiceChat.setHost(host({ busy: true, waiting: '여쭤볼 것이 있습니다.' }));
   await vi.advanceTimersByTimeAsync(3000);
-  assert.deepEqual(mocks.player.toggle.mock.calls, [['에이전트가 묻습니다. 화면에서 확인해 주세요.']]);
+  assert.deepEqual(mocks.player.toggle.mock.calls, [['여쭤볼 것이 있습니다. 화면에서 확인해 주세요.']]);
   voiceChat.setHost(null);
   assert.equal((await command('이어서 해')).result, 'no_open_chat');
   voiceChat.setHost(host({ chatId: 'c2', title: '테스트 정리' }));

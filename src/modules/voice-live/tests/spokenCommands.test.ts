@@ -35,6 +35,6 @@ test('the answer and the step belong to the last command', () => {
 
 test('what waits on the screen is said in words', () => {
   assert.equal(describeWaiting(undefined), null);
-  assert.equal(describeWaiting({ requestId: '1', toolName: 'AskUserQuestion', input: { questions: [{ question: '어느 색으로 할까요?' }] } }), '에이전트가 묻습니다. 어느 색으로 할까요?');
+  assert.equal(describeWaiting({ requestId: '1', toolName: 'AskUserQuestion', input: { questions: [{ question: '어느 색으로 할까요?' }] } }), '여쭤볼 것이 있습니다. 어느 색으로 할까요?');
   assert.equal(describeWaiting({ requestId: '1', toolName: 'Bash' }), 'Bash 실행 허락을 기다립니다.');
 });
