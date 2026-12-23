@@ -103,7 +103,15 @@
     "transcribing": "받아쓰는 중…",
     "speak": "소리 내어 읽기",
     "stopSpeaking": "중지",
-    "loading": "로딩 중…"
+    "loading": "로딩 중…",
+    "tooShort": "녹음이 너무 짧습니다",
+    "noSpeech": "말소리를 알아듣지 못했습니다 (마이크: {{mic}})",
+    "failed": "받아쓰지 못했습니다: {{reason}}",
+    "silent": "소리가 들어오지 않습니다. 지금 마이크: {{mic}}",
+    "unknownMic": "이름을 알 수 없음",
+    "micError": "마이크를 쓸 수 없습니다: {{reason}}",
+    "micDenied": "마이크 권한이 꺼져 있습니다. 브라우저 설정에서 허용해 주세요.",
+    "micMissing": "연결된 마이크가 없습니다"
   },
   "input": {
     "placeholder": "/를 입력하여 명령어, @를 입력하여 파일, 또는 {{provider}}에게 무엇이든 물어보세요...",

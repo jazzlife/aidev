@@ -110,7 +110,15 @@
     "transcribing": "Transcribing…",
     "speak": "Read aloud",
     "stopSpeaking": "Stop",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "tooShort": "Recording too short",
+    "noSpeech": "No speech detected (microphone: {{mic}})",
+    "failed": "Transcription failed: {{reason}}",
+    "silent": "No sound is coming in. Current microphone: {{mic}}",
+    "unknownMic": "unknown",
+    "micError": "Microphone error: {{reason}}",
+    "micDenied": "Microphone access denied.",
+    "micMissing": "No microphone found."
   },
   "input": {
     "placeholder": "Type / for commands, @ for files, or ask {{provider}} anything...",
