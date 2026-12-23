@@ -1309,10 +1309,13 @@ export function useChatComposerState({
     if (send) handleSubmitRef.current?.(createFakeSubmitEvent());
   }, [setInput]);
 
-  /** The app's own re-send (a verifier's rework, a handoff brief): `text` alone goes out; the composer stays as it is. */
-  const sendAppText = useCallback((text: string) => {
-    void handleSubmitRef.current?.(createFakeSubmitEvent(), { appText: text });
-  }, []);
+  /**
+   * Sends `text` alone and leaves the composer as it is: the app's own re-send (a verifier's rework, a handoff brief) or
+   * a spoken command, which may cut into the running turn (`interrupt`) instead of queueing behind it.
+   */
+  const sendAppText = useCallback((text: string, { interrupt = false }: { interrupt?: boolean } = {}) => {
+    void handleSubmitRef.current?.(createFakeSubmitEvent(), { appText: text, interrupt: interrupt && canAbortSession });
+  }, [canAbortSession]);
 
   useEffect(() => {
     inputValueRef.current = input;

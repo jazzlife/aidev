@@ -741,6 +741,50 @@ export type VoiceSnapshot = { state: VoicePlayState; error: string | null };
 /** Playback state of a text-to-speech utterance: 'idle', 'loading' or 'playing'. */
 export type VoicePlayState = 'idle' | 'loading' | 'playing';
 
+/** One transcript row as voice chat reads it: what the user sent, what the agent wrote, or a tool it used. Each app maps its own rows. */
+export type VoiceChatRow = { kind: 'user' | 'agent' | 'tool'; text?: string; toolName?: string; toolInput?: unknown };
+
+/**
+ * The open chat as voice chat sees and drives it. The workbench and the mobile app each provide one, so spoken
+ * commands take the same path as typed ones.
+ */
+export type VoiceChatHost = {
+  /** null while a new chat has no session yet */
+  chatId: string | null;
+  title: string;
+  engine: string;
+  /** the agent is answering */
+  busy: boolean;
+  /** an earlier command is still on its way out (routing, new session) */
+  sending: boolean;
+  /** why a command cannot go now (no project, no connection), in words for the user */
+  blocked: string | null;
+  /** what the agent waits for on the screen (a question, an approval), in words for the user */
+  waiting: string | null;
+  rows: () => VoiceChatRow[];
+  /** sends now; `interrupt` cuts into the running answer, `queue` waits for its end */
+  send: (text: string, how: 'send' | 'interrupt' | 'queue') => void;
+  stop: () => void;
+  /** puts the text in the composer for the user to check and send */
+  holdInComposer: (text: string) => void;
+};
+
+/** One line of the voice chat panel: the user's speech, the voice's reply, or a note from the app. */
+export type VoiceChatLine = { id: number; who: 'user' | 'voice' | 'app'; text: string };
+
+/** What the voice chat controls show; replaced as a whole on every change. */
+export type VoiceChatSnapshot = {
+  phase: 'off' | 'connecting' | 'on';
+  /** nobody spoke for a while: the next words wake it */
+  standby: boolean;
+  micBlocked: boolean;
+  /** answers are spoken too; off: shown as text only */
+  spokenReplies: boolean;
+  lines: VoiceChatLine[];
+  /** why it ended or did not start, or that no sound comes in */
+  notice: string | null;
+};
+
 // ---------------------------
 
 //----------------- CHAT STORAGE ------------

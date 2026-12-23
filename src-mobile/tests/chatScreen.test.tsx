@@ -98,6 +98,15 @@ vi.mock('@/shared/api', async (importOriginal) => {
 });
 vi.mock('@/modules/remote-preview', () => ({ usePreviewList: () => ({ previews: [] }) }));
 vi.mock('@/modules/remote-debug', () => ({ useDebugSessions: () => ({ sessions: [] }) }));
+// the voice itself is tested in its module; here: what the screen gives it
+const voiceHost = vi.hoisted(() => ({ current: null as null | import('@/shared/types').VoiceChatHost }));
+vi.mock('@/modules/voice-live', () => ({
+  useVoiceChat: (host: import('@/shared/types').VoiceChatHost) => { voiceHost.current = host; return { on: false }; },
+  useVoiceChatAvailable: () => true,
+  useVoiceChatControls: () => ({ phase: 'off', notice: null, lines: [] }),
+  describeWaiting: () => null,
+  voiceChatStatus: () => '',
+}));
 vi.mock('@m/components/RouterChip', () => ({ RouterChip: () => null }));
 vi.mock('@m/components/SessionResults', () => ({ SessionResults: () => null }));
 vi.mock('@m/components/FilePeek', () => ({ FilePeek: () => null }));
@@ -129,6 +138,18 @@ beforeEach(() => {
 });
 
 describe('chat screen', () => {
+  it('sends a spoken command like a typed one, and puts one that needs a check into the composer', async () => {
+    open();
+    await settle();
+    expect(screen.getByLabelText('음성 채팅 켜기')).toBeTruthy();
+    await act(async () => { voiceHost.current!.send('버튼 색 바꿔 줘', 'send'); await new Promise((r) => setTimeout(r, 20)); });
+    expect(sent().map((frame) => frame.content)).toEqual(['버튼 색 바꿔 줘']);
+    type('쓰던 글');
+    act(() => voiceHost.current!.holdInComposer('저장소 초기화해'));
+    expect((screen.getByPlaceholderText('명령을 입력하세요') as HTMLTextAreaElement).value).toBe('쓰던 글 저장소 초기화해');
+    expect(sent()).toHaveLength(1);
+  });
+
   it('reads the conversation again after the socket reconnects, so turns another device ran meanwhile show up', async () => {
     open();
     await settle();

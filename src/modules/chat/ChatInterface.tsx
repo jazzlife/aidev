@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
 import { useTasksSettings } from '@/modules/task-master';
+import { describeWaiting, useVoiceChat, useVoiceChatAvailable, VoiceChatButton, VoiceChatPanel } from '@/modules/voice-live';
+import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
@@ -14,10 +16,11 @@ import type {
   SessionEstablishedContext,
   SessionEstablishedOptions,
   SessionNavigationOptions,
+  VoiceChatRow,
 } from '@/shared/types';
 import type { AidevEngine, LLMProvider } from '@/shared/types';
 import { AIDEV_ENGINES, ENGINE_LABELS, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
-import { isAidevEngine, parseProviderUsageLimit } from '@/shared/utils';
+import { getSessionTitle, isAidevEngine, parseProviderUsageLimit } from '@/shared/utils';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
@@ -53,6 +56,15 @@ type ChatInterfaceProps = {
   onShowAllTasks?: (() => void) | null;
 };
 
+/** The end of the transcript as voice chat reads it. */
+function voiceChatRows(messages: ChatMessage[]): VoiceChatRow[] {
+  return messages.slice(-60).flatMap((message): VoiceChatRow[] => {
+    if (message.type === 'user') return [{ kind: 'user' }];
+    if (message.isToolUse) return [{ kind: 'tool', toolName: message.toolName, toolInput: message.toolInput }];
+    return message.type === 'assistant' && !message.isThinking ? [{ kind: 'agent', text: message.content }] : [];
+  });
+}
+
 /**
  * Used by the project-workspace module (via the chat barrel) to render a
  * project session's chat tab; it owns the session, provider, realtime and
@@ -76,7 +88,7 @@ function ChatInterface({
   onShowAllTasks,
 }: ChatInterfaceProps) {
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe } = useWebSocket();
+  const { subscribe, isConnected } = useWebSocket();
   // Nado AI Dev: a provider `complete` event ends the routed run started by the last send (§3.8). A missing specialist
   // is designed by the gateway out of band (§3.7), never as a turn of this chat.
   const { reportOutcome: reportAidevOutcome } = useAidevRouting();
@@ -551,6 +563,22 @@ function ChatInterface({
             ? t('messageTypes.gemini', { defaultValue: 'Gemini' })
           : t('messageTypes.claude');
 
+  const voiceChatOffered = useVoiceChatAvailable(useUiPreferences().voiceEnabled);
+  const voiceChat = useVoiceChat({
+    chatId: selectedSession?.id || currentSessionId || null,
+    title: selectedSession ? getSessionTitle(selectedSession) : '새 채팅',
+    engine: selectedProviderLabel,
+    busy: isProcessing,
+    sending: Boolean(sending),
+    blocked: !selectedProject ? '프로젝트를 먼저 골라야 합니다' : !isConnected ? '서버 연결이 끊겼습니다' : null,
+    waiting: clarify ? `명령에 빠진 내용이 있습니다. ${clarify.question ?? ''}`.trim() : describeWaiting(pendingPermissionRequests[0]),
+    rows: () => voiceChatRows(chatMessages),
+    // while the agent answers, a send that does not interrupt joins the queue by itself
+    send: (text, how) => sendAppText(text, { interrupt: how === 'interrupt' }),
+    stop: handleAbortSession,
+    holdInComposer: (text) => handleVoiceTranscript(text),
+  });
+
   if (!selectedProject) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -646,6 +674,7 @@ function ChatInterface({
             </div>
           )}
 
+          <VoiceChatPanel />
           <ChatComposer
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
@@ -711,7 +740,9 @@ function ChatInterface({
           renderInputWithMentions={renderInputWithMentions}
           textareaRef={textareaRef}
           input={input}
-          onVoiceTranscript={handleVoiceTranscript}
+          // one microphone at a time: dictation steps back while voice chat listens
+          onVoiceTranscript={voiceChat.on ? undefined : handleVoiceTranscript}
+          voiceChatButton={voiceChatOffered || voiceChat.on ? <VoiceChatButton /> : null}
           onInputChange={handleInputChange}
           onTextareaClick={handleTextareaClick}
           onTextareaKeyDown={handleKeyDown}

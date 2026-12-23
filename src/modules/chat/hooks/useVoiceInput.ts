@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { transcribeVoice } from '@/shared/api';
 import type { VoiceInputState } from '@/shared/types';
+import { openMicrophone, warnWhenSilent } from '@/shared/utils';
 
 // Mobile-safe recording: iOS Safari 18.4+ supports webm/opus; older iOS needs mp4.
 const MIME_CANDIDATES = [
@@ -22,54 +23,6 @@ function pickMime(): string {
     }
   }
   return '';
-}
-
-/**
- * Opens the computer's own default input. Left to choose, Chromium prefers the microphone it used before (its own
- * ranking) over the system's, so a newly connected headset lost to a laptop's built-in one — silent under a closed lid
- * (2026-12-23). Only an exact 'default' overrides that; browsers without that id (Safari, Firefox) choose as before.
- */
-async function openMicrophone(): Promise<MediaStream> {
-  const audio = { echoCancellation: true, noiseSuppression: true };
-  try {
-    return await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: 'default' } } });
-  } catch (error) {
-    if ((error as { name?: string })?.name !== 'OverconstrainedError') throw error;
-    return navigator.mediaDevices.getUserMedia({ audio });
-  }
-}
-
-// About -50 dB: well under quiet speech, above what a covered or muted microphone gives.
-const SILENCE_PEAK = 0.003;
-// Long enough for a Bluetooth headset to switch to its microphone and for the user to start speaking.
-const SILENCE_WARNING_MS = 4000;
-
-/** Calls onSilent once when nothing is heard in the first seconds of a recording. Returns the clean-up. */
-function warnWhenSilent(stream: MediaStream, onSilent: () => void): () => void {
-  let context: AudioContext;
-  let analyser: AnalyserNode;
-  try {
-    context = new AudioContext();
-    analyser = context.createAnalyser();
-    context.createMediaStreamSource(stream).connect(analyser);
-  } catch {
-    return () => {}; // the recording matters more than this check
-  }
-  const samples = new Float32Array(analyser.fftSize);
-  let silentMs = 0;
-  const stop = () => {
-    clearInterval(timer);
-    if (context.state !== 'closed') void context.close();
-  };
-  const timer = setInterval(() => {
-    // a context the browser has not started reads as zeros: that says nothing about the microphone
-    if (context.state !== 'running') return;
-    analyser.getFloatTimeDomainData(samples);
-    if (samples.some((sample) => Math.abs(sample) > SILENCE_PEAK)) { stop(); return; }
-    silentMs += 100;
-    if (silentMs >= SILENCE_WARNING_MS) { stop(); onSilent(); }
-  }, 100);
-  return stop;
 }
 
 /**

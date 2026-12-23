@@ -131,6 +131,8 @@ type ChatComposerProps = {
   sendByCtrlEnter?: boolean;
   /** Standing on the input's top edge, centred, outside the box: an orchestration chat's minimi crew (aidev-router OrchestrationCrew). */
   crew?: ReactNode;
+  /** The voice chat switch, next to dictation; absent when this account has no voice chat. */
+  voiceChatButton?: ReactNode;
 };
 
 /**
@@ -212,6 +214,7 @@ export default function ChatComposer({
   isTextareaExpanded,
   sendByCtrlEnter,
   crew,
+  voiceChatButton,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -490,6 +493,7 @@ export default function ChatComposer({
             {onVoiceTranscript && voiceAvailable && (
               <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
             )}
+            {voiceChatButton}
 
             <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
 

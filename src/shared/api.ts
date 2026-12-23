@@ -227,6 +227,8 @@ export const api = {
   serverVoice: {
     status: () => get('/api/aidev/voice'),
     save: (body: { apiKey?: string; access?: 'off' | 'admin' | 'on' }) => put('/api/aidev/voice', body),
+    // opens a voice chat: the browser's WebRTC offer goes in, OpenAI's answer comes back
+    openLive: (body: { sdp: string; chat: string; engine: string; busy: boolean }) => post('/api/aidev/voice/live', body),
   },
   // the connected GitHub account and one page of its repositories (to pick one to clone)
   githubRepos: ({ tokenId, page }: { tokenId?: number | null; page?: number } = {}) =>

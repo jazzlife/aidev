@@ -10,6 +10,11 @@ import WebSocket from 'ws';
 
 type Kv = { kvGet: (k: string) => string | null; kvSet: (k: string, v: string) => void };
 type Session = { user: { id: number }; sid: string };
+/** Voice chat (voice-live.ts), for the same key and accounts; tests leave it out. */
+type Live = {
+  open: (userId: number, key: string, input: Record<string, unknown>) => Promise<unknown>;
+  minutesLeft: (userId: number) => number;
+};
 /** The few `ws` calls read-aloud makes; tests pass a fake. */
 type SpeechSocket = {
   on(event: 'open' | 'close', listener: () => void): unknown;
@@ -23,6 +28,7 @@ type Deps = {
   isAdmin: (userId: number) => boolean;
   fetch?: typeof fetch;
   openSocket?: (url: string, headers: Record<string, string>) => SpeechSocket;
+  live?: Live;
 };
 export type VoiceAccess = 'off' | 'admin' | 'on';
 
@@ -33,6 +39,7 @@ const ACCESS_KV = 'voice.access';
 const OPENAI = 'https://api.openai.com/v1';
 const TRANSCRIBE_MODEL = 'gpt-transcribe';
 const SPEECH_MODEL = 'gpt-realtime-2.1-mini';
+const MAX_SDP_BYTES = 128 * 1024;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const MAX_SPEECH_CHARS = 20_000;
 const SPEECH_TIMEOUT_MS = 180_000;
@@ -97,7 +104,8 @@ export function createVoice(deps: Deps) {
 
   function status(session: Session) {
     const admin = deps.isAdmin(session.user.id);
-    return { allowed: allowed(session), ...(admin ? { configured: Boolean(apiKey()), access: access() } : {}) };
+    const mayUse = allowed(session);
+    return { allowed: mayUse, ...(mayUse && deps.live ? { live_minutes_left: deps.live.minutesLeft(session.user.id) } : {}), ...(admin ? { configured: Boolean(apiKey()), access: access() } : {}) };
   }
 
   /** Administrators: an empty or missing key keeps the saved one (it is never shown back); `null` removes it. */
@@ -196,6 +204,13 @@ export function createVoice(deps: Deps) {
           return sendJson(res, 200, status(session)), true;
         }
         throw new VoiceError(405, 'Method not allowed');
+      }
+      if (path === '/api/aidev/voice/live') {
+        if (method !== 'POST') throw new VoiceError(405, 'Method not allowed');
+        if (!deps.live || !allowed(session)) throw new VoiceError(403, '이 계정에는 음성 채팅이 열려 있지 않습니다');
+        let input: Record<string, unknown>;
+        try { input = JSON.parse((await readBody(req, MAX_SDP_BYTES)).toString() || '{}'); } catch (error) { throw error instanceof VoiceError ? error : new VoiceError(400, 'Invalid JSON'); }
+        return sendJson(res, 200, await deps.live.open(session.user.id, apiKey()!, input)), true;
       }
       if (!path.startsWith('/api/voice/') || !allowed(session)) return false;
       const key = apiKey()!;

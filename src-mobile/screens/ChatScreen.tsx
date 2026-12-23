@@ -23,6 +23,10 @@ import { ScheduleSheet, useScheduledMessages } from '@m/components/ScheduleSheet
 import { ComposerAssist } from '@m/components/ComposerAssist';
 import { CommandResultSheet, type CommandResult } from '@m/components/CommandResultSheet';
 import { MicButton } from '@m/components/MicButton';
+import { VoiceChatBar, VoiceChatButton } from '@m/components/VoiceChat';
+import { useVoiceStatus } from '@m/lib/voice';
+import { describeWaiting, useVoiceChat, useVoiceChatAvailable } from '@/modules/voice-live';
+import type { VoiceChatRow } from '@/shared/types';
 import { GitSheet } from '@m/components/GitSheet';
 import { TodoProgress, latestTodos } from '@m/components/ToolCards';
 import { trackCommandUse, type SlashCommand } from '@m/lib/composerAssist';
@@ -542,6 +546,26 @@ export function ChatScreen() {
   const openMessageActions = useCallback((text: string, message: NormalizedMessage) => setMessageTarget({ text, message }), []);
   const transcriptFooter = useMemo(() => (sessionId ? <SessionResults sessionId={sessionId} refreshKey={lastRunFinished ?? 0} /> : null), [sessionId, lastRunFinished]);
   const title = meta?.title || (routeSessionId ? '대화' : '새 대화');
+  // spoken commands take the same paths as typed ones
+  const addToComposer = (text: string) => setRestore({ text: draft.trim() ? `${draft.trimEnd()} ${text}` : text, n: Date.now() });
+  const voiceChatOffered = useVoiceChatAvailable(useVoiceStatus().enabled);
+  const voiceChat = useVoiceChat({
+    chatId: sessionId,
+    title,
+    engine: provider,
+    busy,
+    sending: Boolean(sending),
+    blocked: !meta && !project ? '프로젝트를 먼저 골라야 합니다' : !isConnected ? '서버 연결이 끊겼습니다' : null,
+    waiting: clarify ? `명령에 빠진 내용이 있습니다. ${clarify.decoration.route.scope.clarify_question ?? ''}`.trim() : describeWaiting(pendingPermissionRequests[0]),
+    rows: () => messages.slice(-60).flatMap((message): VoiceChatRow[] => {
+      if (message.kind === 'tool_use') return [{ kind: 'tool', toolName: message.toolName, toolInput: message.toolInput }];
+      if (message.kind !== 'text' && message.kind !== 'stream_delta') return [];
+      return [message.role === 'user' ? { kind: 'user' } : { kind: 'agent', text: message.content }];
+    }),
+    send: (text, how) => { if (how === 'queue') void enqueue(text, []); else void send(text, [], { interrupt: how === 'interrupt' }); },
+    stop: abort,
+    holdInComposer: addToComposer,
+  });
   // up = the conversation's project (its list of conversations); a new chat without a project yet: home
   const projectId = meta?.projectId || (!meta ? project?.projectId : '') || '';
   const projectPath = projectId ? `/projects/${encodeURIComponent(projectId)}` : null;
@@ -619,8 +643,13 @@ export function ChatScreen() {
       <TodoProgress todos={todos} />
       {voiceError ? <div className="px-4 py-1 text-[13px] text-danger" role="alert">{voiceError}</div> : null}
       <ComposerAssist draft={draft} cursor={cursor} project={assistProject} provider={provider} onInsert={(text) => setRestore({ text, n: Date.now() })} onCommand={(command) => { void runCommand(command); }} />
+      <VoiceChatBar />
       <Composer busy={busy} restore={restore} disabled={!isConnected} onDraftChange={(text, at) => { setDraft(text); setCursor(at); }}
-        extra={<MicButton disabled={!isConnected} onError={setVoiceError} onText={(text) => setRestore({ text: draft.trim() ? `${draft.trimEnd()} ${text}` : text, n: Date.now() })} />}
+        extra={<>
+          {/* one microphone at a time: dictation steps back while voice chat listens */}
+          {voiceChat.on ? null : <MicButton disabled={!isConnected} onError={setVoiceError} onText={addToComposer} />}
+          {voiceChatOffered || voiceChat.on ? <VoiceChatButton /> : null}
+        </>}
         onSend={(text, files) => {
           if (sendingRef.current) return false;
           // answering: the send joins the back of the queue (⚡ cuts in instead)

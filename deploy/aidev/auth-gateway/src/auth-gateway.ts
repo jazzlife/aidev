@@ -21,6 +21,7 @@ import { seedAgents } from './seed-agents.js';
 import { createPlatformShip } from './platform-ship.js';
 import { createGithubOauth } from './github-oauth.js';
 import { createVoice } from './voice.js';
+import { createVoiceLive } from './voice-live.js';
 import { createAdmin, INITIAL_PASSWORD } from './admin.js';
 import { allows as apiKeyAllows, isApiKey, rateOk, MAX_BODY_BYTES } from './api-keys.js';
 import { createAiAnalyze, isAiAnalyzePath } from './ai-analyze.js';
@@ -207,7 +208,7 @@ const githubOauth = createGithubOauth({
   },
 });
 // Dictation and read-aloud with the gateway's OpenAI key, for the accounts app_kv `voice.access` lets in (voice.ts).
-const voice = createVoice({ store, isAdmin: (userId) => store.accountEngines(userId).role === 'admin' });
+const voice = createVoice({ store, isAdmin: (userId) => store.accountEngines(userId).role === 'admin', live: createVoiceLive({ db: store.db, kvGet: (key) => store.kvGet(key) }) });
 /**
  * fetch (undici) gives up on a response whose headers take longer than 300 s — whatever the abort signal allows —
  * with a bare "fetch failed". The runtime answers a verification (up to 12 min) or an agent design (up to 10 min)
