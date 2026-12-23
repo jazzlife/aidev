@@ -106,13 +106,13 @@
     "technicalDetails": "Technical details"
   },
   "voice": {
-    "input": "Voice input",
-    "stopRecording": "Stop recording",
+    "input": "Hold to talk",
+    "releaseToTranscribe": "Listening… release to transcribe",
     "transcribing": "Transcribing…",
     "speak": "Read aloud",
     "stopSpeaking": "Stop",
     "loading": "Loading…",
-    "tooShort": "Recording too short",
+    "tooShort": "Hold the button while you speak, then release",
     "noSpeech": "No speech detected (microphone: {{mic}})",
     "failed": "Transcription failed: {{reason}}",
     "silent": "No sound is coming in. Current microphone: {{mic}}",

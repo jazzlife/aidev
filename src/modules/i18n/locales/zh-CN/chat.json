@@ -98,8 +98,8 @@
     "technicalDetails": "技术细节"
   },
   "voice": {
-    "input": "语音输入",
-    "stopRecording": "停止录音",
+    "input": "按住说话",
+    "releaseToTranscribe": "正在聆听，松开后转为文字",
     "transcribing": "转写中…",
     "speak": "朗读",
     "stopSpeaking": "停止",

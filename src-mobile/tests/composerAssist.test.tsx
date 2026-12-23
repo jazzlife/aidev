@@ -85,10 +85,10 @@ describe('dictation', () => {
     prefs.uiPreferences = { voiceEnabled: false };
     render(<MicButton onText={vi.fn()} onError={vi.fn()} />);
     await settle();
-    expect(screen.queryByLabelText('음성 입력')).toBeNull();
+    expect(screen.queryByTestId('voice-input')).toBeNull();
   });
 
-  it('records on a tap, stops on the next, and hands over the words', async () => {
+  it('records while held and hands over the words when let go', async () => {
     const stop = vi.fn();
     Object.assign(navigator, { mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [{ stop }] })) } });
     class FakeRecorder {
@@ -100,18 +100,30 @@ describe('dictation', () => {
       stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob([new Uint8Array(2000)]) }); void this.onstop?.(); }
     }
     vi.stubGlobal('MediaRecorder', FakeRecorder);
+    // jsdom has no PointerEvent (without one the events carry no `button`) and no pointer capture
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {});
+    HTMLElement.prototype.setPointerCapture = vi.fn();
     transcribe.mockImplementation(() => json({ text: '로그인 버튼 고쳐줘' }));
     const onText = vi.fn();
     render(<MicButton onText={onText} onError={vi.fn()} />);
     await settle();
-    fireEvent.click(screen.getByLabelText('음성 입력'));
-    await settle();
-    expect(screen.getByLabelText('녹음 멈추기')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('녹음 멈추기'));
+    const mic = screen.getByLabelText('누르고 말하기');
+    fireEvent.pointerDown(mic, { button: 0 });
+    await settle(350);
+    expect(mic.getAttribute('aria-pressed')).toBe('true');
+    expect(transcribe).not.toHaveBeenCalled();
+    fireEvent.pointerUp(mic);
     await settle();
     expect(transcribe).toHaveBeenCalledWith(expect.any(Blob), 'recording.webm');
     expect(onText).toHaveBeenCalledWith('로그인 버튼 고쳐줘');
     expect(stop).toHaveBeenCalled();
-    expect(screen.getByLabelText('음성 입력')).toBeTruthy();
+    expect(mic.getAttribute('aria-pressed')).toBe('false');
+    // a tap: the microphone opened after the finger was gone, so it closes again without a recording
+    stop.mockClear();
+    fireEvent.pointerDown(mic, { button: 0 });
+    fireEvent.pointerUp(mic);
+    await settle();
+    expect(stop).toHaveBeenCalled();
+    expect(transcribe).toHaveBeenCalledTimes(1);
   });
 });

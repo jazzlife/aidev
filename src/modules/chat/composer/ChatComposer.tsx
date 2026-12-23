@@ -117,7 +117,7 @@ type ChatComposerProps = {
   renderInputWithMentions: (text: string) => ReactNode;
   textareaRef: RefObject<HTMLTextAreaElement>;
   input: string;
-  onVoiceTranscript?: (text: string, send?: boolean) => void;
+  onVoiceTranscript?: (text: string) => void;
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -253,8 +253,7 @@ export default function ChatComposer({
     }
   }, [selectedFileIndex, showFileDropdown]);
 
-  // Voice state is hosted here (not in the mic button) so the main Send button can stop
-  // recording and send the transcript in one tap, the way the mic button drops it in the box.
+  // Voice state is hosted here (not in the mic button) so the Send button can wait for the transcript.
   const voiceAvailable = useVoiceAvailable();
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const voiceErrorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -267,11 +266,10 @@ export default function ChatComposer({
     if (voiceErrorTimer.current) clearTimeout(voiceErrorTimer.current);
   }, []);
   const noopTranscript = useCallback(() => {}, []);
-  const { state: voiceState, toggle: voiceToggle, stop: voiceStop } = useVoiceInput(
+  const { state: voiceState, press: voicePress, release: voiceRelease } = useVoiceInput(
     onVoiceTranscript ?? noopTranscript,
     handleVoiceError,
   );
-  const isRecording = voiceState === 'recording';
   const isTranscribing = voiceState === 'transcribing';
 
   // Detect if the AskUserQuestion interactive panel is active
@@ -298,7 +296,7 @@ export default function ChatComposer({
       : sendByCtrlEnter
         ? t('input.hintText.ctrlEnter')
         : t('input.hintText.enter');
-  const submitAriaLabel = canQueueDraft || (isLoading && isRecording)
+  const submitAriaLabel = canQueueDraft
     ? t('input.queue.sendNext', { defaultValue: 'Queue next message' })
     : isLoading
       ? t('input.stop')
@@ -501,7 +499,7 @@ export default function ChatComposer({
             </PromptInputButton>
 
             {onVoiceTranscript && voiceAvailable && (
-              <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
+              <VoiceInputButton state={voiceState} onPress={voicePress} onRelease={voiceRelease} errorMsg={voiceError} />
             )}
             {voiceChatButton}
 
@@ -575,29 +573,21 @@ export default function ChatComposer({
 
             <PromptInputSubmit
               onClick={
-                // Recording comes first: during a turn the transcript is queued, not the turn stopped.
-                isRecording
+                canQueueDraft
                   ? (e: MouseEvent<HTMLButtonElement>) => {
                       e.preventDefault();
-                      voiceStop({ send: true });
+                      onSubmit(e);
                     }
-                  : canQueueDraft
-                    ? (e: MouseEvent<HTMLButtonElement>) => {
-                        e.preventDefault();
-                        onSubmit(e);
-                      }
-                    : isLoading
-                      ? onAbortSession
-                      : undefined
+                  : isLoading
+                    ? onAbortSession
+                    : undefined
               }
               disabled={
                 isLoading
                   ? false
-                  : isRecording
-                    ? false
-                    : isTranscribing
-                      ? true
-                      : !input.trim() && attachedFiles.length === 0
+                  : isTranscribing
+                    ? true
+                    : !input.trim() && attachedFiles.length === 0
               }
               aria-label={submitAriaLabel}
               title={submitAriaLabel}
@@ -605,7 +595,7 @@ export default function ChatComposer({
             >
               {isTranscribing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : canQueueDraft || (isLoading && isRecording) ? (
+              ) : canQueueDraft ? (
                 <ListPlusIcon className="h-4 w-4" />
               ) : undefined}
             </PromptInputSubmit>

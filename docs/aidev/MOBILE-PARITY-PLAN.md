@@ -137,7 +137,7 @@ chat-core re-export 추가: `buildClaudeToolPermissionEntry`, `grantClaudeToolPe
 ### C-12.6 입력창 자동완성·음성 (배치: 입력창 안 — 바로 쓰는 기능)
 - **`/` 명령**: 입력이 `/`로 시작하면 입력창 위 제안 목록. 목록 = `api.commands.list(projectPath)` → `{builtIn, custom}` + 스킬 `api.providers.skills(provider, {workspacePath})`(`data.skills`). 실행 = `api.commands.execute({commandName, commandPath, args, context:{projectPath, projectId, sessionId, provider, model, tokenUsage}})` → `type:'builtin'`이면 `action`(`help|models|cost|status|memory|config`)별 결과를 시트로, `type:'custom'`이면 `content`를 보낸다(`hasBashCommands`면 확인 시트). 사용 빈도 정렬은 작업대 `hooks/useSlashCommands.ts` 참고(로컬 기록 키를 공유할지 결정).
 - **`@파일` 멘션**: `@` 입력 → `api.getFiles(projectId)`(gitignore 반영 트리) 평탄화 후 퍼지 검색, 선택 시 `@상대경로` 삽입. 결과는 프로젝트별로 캐시. 작업대 `hooks/useFileMentions.tsx`의 평탄화 규칙과 같게.
-- **음성 입력**: 입력창 🎤(가용할 때만). 녹음 `MediaRecorder` → `transcribeVoice(blob, name)`(`@/shared/api`, 사용자 OpenAI 호환 엔드포인트 또는 서버 프록시) → 텍스트를 입력창에 추가. 가용성 = `api.voice.health()` + `@/shared/voiceConfig`. 작업대 `useVoiceAvailable`은 `UiPreferencesContext`에 의존하므로 모바일에 그대로 쓰지 말고 `src-mobile/lib/voice.ts`로 같은 판정을 구현. iOS는 사용자 제스처 안에서 녹음 시작.
+- **음성 입력**: 입력창 🎤(가용할 때만). 누르고 있는 동안 녹음하고 떼면 글로 바꾼다(2026-12-24). 녹음 `MediaRecorder` → `transcribeVoice(blob, name)`(`@/shared/api`, 사용자 OpenAI 호환 엔드포인트 또는 서버 프록시) → 텍스트를 입력창에 추가. 가용성 = `api.voice.health()` + `@/shared/voiceConfig`. 작업대 `useVoiceAvailable`은 `UiPreferencesContext`에 의존하므로 모바일에 그대로 쓰지 말고 `src-mobile/lib/voice.ts`로 같은 판정을 구현. iOS는 사용자 제스처 안에서 녹음 시작.
 - 입력창 줄이 넘치지 않게: 📎 · 🎤 · 모드 알약 · (여백) · 중지 · 보내기. 좁으면 모드 알약은 아이콘만.
 
 ### C-12.7 툴 결과 카드 (배치: 대화 안 — 바로 보는 정보)

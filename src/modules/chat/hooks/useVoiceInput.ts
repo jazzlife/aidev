@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { transcribeVoice } from '@/shared/api';
+import { MIN_DICTATION_HOLD_MS } from '@/shared/constants';
 import type { VoiceInputState } from '@/shared/types';
 import { openMicrophone, warnWhenSilent } from '@/shared/utils';
 
@@ -26,12 +27,12 @@ function pickMime(): string {
 }
 
 /**
- * Push-to-talk dictation. Records the mic, uploads to /api/voice/transcribe
+ * Push-to-talk dictation. Records the mic from press() to release(), uploads to /api/voice/transcribe
  * (an OpenAI-compatible speech-to-text backend via the Express proxy), and
  * returns the transcript through onTranscript.
  */
 export function useVoiceInput(
-  onTranscript: (text: string, send?: boolean) => void,
+  onTranscript: (text: string) => void,
   onError?: (msg: string) => void,
 ) {
   const { t } = useTranslation('chat');
@@ -42,8 +43,8 @@ export function useVoiceInput(
   const stopSilenceWatchRef = useRef<(() => void) | null>(null);
   const cancelledRef = useRef(false);
   const startingRef = useRef(false);
-  // Whether the in-progress stop should auto-send the transcript (vs just fill the box).
-  const sendRef = useRef(false);
+  // Whether the button is held now: the microphone can open after it was already let go.
+  const heldRef = useRef(false);
 
   const stopTracks = () => {
     stopSilenceWatchRef.current?.();
@@ -72,6 +73,11 @@ export function useVoiceInput(
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      if (!heldRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        onError?.(t('voice.tooShort'));
+        return;
+      }
       streamRef.current = stream;
       const micName = stream.getAudioTracks()[0]?.label || t('voice.unknownMic');
       const mimeType = pickMime();
@@ -86,12 +92,10 @@ export function useVoiceInput(
       rec.onstop = async () => {
         stopTracks();
         if (cancelledRef.current) return;
-        // Capture and clear the send intent for this stop before any async work.
-        const shouldSend = sendRef.current;
-        sendRef.current = false;
+        const heldMs = Date.now() - startedAt;
         const type = rec.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type });
-        if (blob.size < 800) {
+        if (heldMs < MIN_DICTATION_HOLD_MS || blob.size < 800) {
           setState('idle');
           onError?.(t('voice.tooShort'));
           return;
@@ -104,7 +108,7 @@ export function useVoiceInput(
           const data = await res.json();
           if (cancelledRef.current) return;
           const text = String(data?.text || '').trim();
-          if (text) onTranscript(text, shouldSend);
+          if (text) onTranscript(text);
           else onError?.(t('voice.noSpeech', { mic: micName }));
         } catch (e) {
           if (!cancelledRef.current) {
@@ -115,6 +119,7 @@ export function useVoiceInput(
         }
       };
 
+      const startedAt = Date.now();
       rec.start();
       setState('recording');
       stopSilenceWatchRef.current = warnWhenSilent(stream, () => onError?.(t('voice.silent', { mic: micName })));
@@ -133,21 +138,18 @@ export function useVoiceInput(
     }
   }, [onTranscript, onError, t]);
 
-  // Stop recording. Pass { send: true } to auto-send the transcript once it's ready.
-  // Guard on the recorder's own state (not React state) so a double tap, or the mic
-  // and Send buttons both firing, can't call stop() on an already-inactive recorder.
-  const stop = useCallback((opts?: { send?: boolean }) => {
+  const press = useCallback(() => {
+    if (state !== 'idle') return;
+    heldRef.current = true;
+    void start();
+  }, [state, start]);
+
+  // Guard on the recorder's own state (not React state): letting go can be reported more than once.
+  const release = useCallback(() => {
+    heldRef.current = false;
     const rec = recorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      sendRef.current = opts?.send ?? false;
-      rec.stop();
-    }
+    if (rec && rec.state !== 'inactive') rec.stop();
   }, []);
 
-  const toggle = useCallback(() => {
-    if (state === 'recording') stop();
-    else if (state === 'idle') start();
-  }, [state, start, stop]);
-
-  return { state, toggle, stop };
+  return { state, press, release };
 }

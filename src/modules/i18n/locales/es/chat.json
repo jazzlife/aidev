@@ -98,8 +98,8 @@
     "technicalDetails": "Detalles técnicos"
   },
   "voice": {
-    "input": "Entrada de voz",
-    "stopRecording": "Detener grabación",
+    "input": "Mantén pulsado para hablar",
+    "releaseToTranscribe": "Escuchando… suelta para transcribir",
     "transcribing": "Transcribiendo…",
     "speak": "Leer en voz alta",
     "stopSpeaking": "Detener",

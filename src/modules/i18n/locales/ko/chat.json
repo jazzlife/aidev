@@ -99,13 +99,13 @@
     "technicalDetails": "기술 상세"
   },
   "voice": {
-    "input": "음성 입력",
-    "stopRecording": "녹음 중지",
+    "input": "누르고 말하기",
+    "releaseToTranscribe": "듣고 있습니다. 떼면 글로 바꿉니다",
     "transcribing": "받아쓰는 중…",
     "speak": "소리 내어 읽기",
     "stopSpeaking": "중지",
     "loading": "로딩 중…",
-    "tooShort": "녹음이 너무 짧습니다",
+    "tooShort": "버튼을 누르고 있는 동안 말해 주세요",
     "noSpeech": "말소리를 알아듣지 못했습니다 (마이크: {{mic}})",
     "failed": "받아쓰지 못했습니다: {{reason}}",
     "silent": "소리가 들어오지 않습니다. 지금 마이크: {{mic}}",

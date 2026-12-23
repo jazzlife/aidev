@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, readUserPreference, subscribeToUserPreferences, writeUserPreference } from '@/modules/chat-core';
 import { transcribeVoice } from '@/shared/api';
+import { MIN_DICTATION_HOLD_MS } from '@/shared/constants';
 import { readVoiceConfig, VOICE_CONFIG_STORAGE_KEY, VOICE_CONFIG_SYNC_EVENT, type VoiceConfig } from '@/shared/voiceConfig';
 
 /**
@@ -70,10 +71,9 @@ function pickMime(): string {
 
 export type DictationState = 'idle' | 'recording' | 'transcribing';
 
-/**
- * Used by the mic button: tap to record, tap again to stop; the speech comes back as text. Recording starts inside the
- * tap (iOS allows the microphone only from a user gesture).
- */
+const HOLD_HINT = '버튼을 누르고 있는 동안 말해 주세요';
+
+/** Used by the mic button: records from press() to release(); the speech comes back as text. */
 export function useDictation(onText: (text: string) => void) {
   // idle → recording → transcribing → idle
   const [state, setState] = useState<DictationState>('idle');
@@ -82,14 +82,19 @@ export function useDictation(onText: (text: string) => void) {
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const gone = useRef(false);
+  // whether the button is held now: the microphone can open after it was already let go
+  const held = useRef(false);
+  const opening = useRef(false);
   const stopTracks = () => { stream.current?.getTracks().forEach((track) => track.stop()); stream.current = null; };
   useEffect(() => () => { gone.current = true; if (recorder.current?.state === 'recording') recorder.current.stop(); stopTracks(); }, []);
 
   const start = useCallback(async () => {
-    if (recorder.current && recorder.current.state !== 'inactive') return;
+    if (opening.current || (recorder.current && recorder.current.state !== 'inactive')) return;
+    opening.current = true;
     setError(null);
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (!held.current) { stopTracks(); if (!gone.current) setError(HOLD_HINT); return; }
       const mimeType = pickMime();
       const rec = mimeType ? new MediaRecorder(stream.current, { mimeType }) : new MediaRecorder(stream.current);
       const chunks: Blob[] = [];
@@ -98,9 +103,10 @@ export function useDictation(onText: (text: string) => void) {
         stopTracks();
         recorder.current = null;
         if (gone.current) return;
+        const heldMs = Date.now() - startedAt;
         const type = rec.mimeType || 'audio/webm';
         const blob = new Blob(chunks, { type });
-        if (blob.size < 800) { setState('idle'); setError('녹음이 너무 짧습니다'); return; }
+        if (heldMs < MIN_DICTATION_HOLD_MS || blob.size < 800) { setState('idle'); setError(HOLD_HINT); return; }
         setState('transcribing');
         try {
           const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
@@ -116,6 +122,7 @@ export function useDictation(onText: (text: string) => void) {
         }
       };
       recorder.current = rec;
+      const startedAt = Date.now();
       rec.start();
       setState('recording');
     } catch (err) {
@@ -123,11 +130,21 @@ export function useDictation(onText: (text: string) => void) {
       recorder.current = null;
       setState('idle');
       setError(err instanceof DOMException && err.name === 'NotAllowedError' ? '마이크 권한이 필요합니다' : '마이크를 쓸 수 없습니다');
+    } finally {
+      opening.current = false;
     }
   }, [onText]);
 
-  const stop = useCallback(() => { if (recorder.current?.state === 'recording') recorder.current.stop(); }, []);
-  return { state, error, start, stop };
+  const press = useCallback(() => {
+    if (state !== 'idle') return;
+    held.current = true;
+    void start();
+  }, [state, start]);
+  const release = useCallback(() => {
+    held.current = false;
+    if (recorder.current?.state === 'recording') recorder.current.stop();
+  }, []);
+  return { state, error, press, release };
 }
 
 /** Used by the settings screen: the read-aloud voice on this device (the workbench's voice settings key). */

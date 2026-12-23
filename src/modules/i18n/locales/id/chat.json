@@ -105,8 +105,8 @@
     "technicalDetails": "Detail teknis"
   },
   "voice": {
-    "input": "Input suara",
-    "stopRecording": "Hentikan rekaman",
+    "input": "Tahan untuk bicara",
+    "releaseToTranscribe": "Mendengarkan… lepas untuk mentranskripsikan",
     "transcribing": "Mentranskripsikan…",
     "speak": "Bacakan",
     "stopSpeaking": "Hentikan",

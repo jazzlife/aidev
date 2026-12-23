@@ -53,7 +53,7 @@ afterEach(() => {
 async function record() {
   const onError = vi.fn();
   const hook = renderHook(() => useVoiceInput(vi.fn(), onError));
-  await act(async () => { hook.result.current.toggle(); });
+  await act(async () => { hook.result.current.press(); });
   assert.equal(hook.result.current.state, 'recording');
   return onError;
 }
@@ -75,7 +75,7 @@ test('a refused microphone is not asked for twice', async () => {
   getUserMedia.mockRejectedValue(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
   const onError = vi.fn();
   const hook = renderHook(() => useVoiceInput(vi.fn(), onError));
-  await act(async () => { hook.result.current.toggle(); });
+  await act(async () => { hook.result.current.press(); });
   assert.equal(getUserMedia.mock.calls.length, 1);
   assert.deepEqual(onError.mock.calls, [['voice.micDenied']]);
 });
