@@ -133,6 +133,8 @@ type ChatComposerProps = {
   crew?: ReactNode;
   /** The voice chat switch, next to dictation; absent when this account has no voice chat. */
   voiceChatButton?: ReactNode;
+  /** The voice chat's state and controls, the first row inside the input box; draws nothing while there is none. */
+  voiceChatPanel?: ReactNode;
 };
 
 /**
@@ -215,6 +217,7 @@ export default function ChatComposer({
   sendByCtrlEnter,
   crew,
   voiceChatButton,
+  voiceChatPanel,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -362,6 +365,11 @@ export default function ChatComposer({
         />
       ))}
 
+      {/* The question takes the input box's place; an open microphone keeps its controls. */}
+      {hasQuestionPanel && (
+        <div className="mx-auto max-w-[54.25rem] overflow-hidden rounded-xl border border-border/50 bg-card empty:hidden">{voiceChatPanel}</div>
+      )}
+
       {!hasQuestionPanel && <div className="relative mx-auto max-w-[54.25rem]">
         {showFileDropdown && filteredFiles.length > 0 && (
           <div
@@ -430,6 +438,8 @@ export default function ChatComposer({
               </div>
             </div>
           )}
+
+          {voiceChatPanel}
 
           {(attachedFiles.length > 0 || fileErrors.size > 0) && (
             <PromptInputHeader>

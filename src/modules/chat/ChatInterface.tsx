@@ -678,7 +678,6 @@ function ChatInterface({
             </div>
           )}
 
-          <VoiceChatPanel />
           <ChatComposer
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
@@ -747,6 +746,7 @@ function ChatInterface({
           // one microphone at a time: dictation steps back while voice chat listens
           onVoiceTranscript={voiceChat.on ? undefined : handleVoiceTranscript}
           voiceChatButton={voiceChatOffered || voiceChat.on ? <VoiceChatButton /> : null}
+          voiceChatPanel={<VoiceChatPanel />}
           onInputChange={handleInputChange}
           onTextareaClick={handleTextareaClick}
           onTextareaKeyDown={handleKeyDown}

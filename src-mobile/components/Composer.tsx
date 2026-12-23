@@ -24,6 +24,8 @@ type ComposerProps = {
   editing?: { onCancel: () => void } | null;
   /** extra controls in the row (e.g. the microphone) */
   extra?: ReactNode;
+  /** the first row inside the box (the voice chat's state and controls) */
+  top?: ReactNode;
   /** the send button held down: send this later ("예약 보내기"); the text stays until it is scheduled */
   onSchedule?: (text: string, files: File[]) => void;
 };
@@ -39,7 +41,7 @@ function useThumbs(files: File[]) {
  * Used by ChatScreen: bottom-anchored input with auto-grow; one row under it — 📎 attach (the phone offers camera,
  * photos and files), the permission-mode pill, then stop and ⚡ cut-in (while answering) and send. Safe-area padding.
  */
-export function Composer({ disabled, busy, onSend, onInterrupt, onAbort, placeholder, onDraftChange, restore, mode, editing, extra, onSchedule }: ComposerProps) {
+export function Composer({ disabled, busy, onSend, onInterrupt, onAbort, placeholder, onDraftChange, restore, mode, editing, extra, top, onSchedule }: ComposerProps) {
   const [value, setValueState] = useState('');
   // files picked for the next send (uploaded when it goes)
   const [files, setFiles] = useState<File[]>([]);
@@ -95,6 +97,7 @@ export function Composer({ disabled, busy, onSend, onInterrupt, onAbort, placeho
         </div>
       ) : null}
       <div className="rounded-2xl border border-line bg-surface px-2 pt-1">
+        {top}
         {files.length ? (
           <ul className="flex gap-2 overflow-x-auto px-1 pt-1.5 pb-1" data-testid="composer-files">
             {files.map((file, index) => (

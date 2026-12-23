@@ -646,8 +646,8 @@ export function ChatScreen() {
       <TodoProgress todos={todos} />
       {voiceError ? <div className="px-4 py-1 text-[13px] text-danger" role="alert">{voiceError}</div> : null}
       <ComposerAssist draft={draft} cursor={cursor} project={assistProject} provider={provider} onInsert={(text) => setRestore({ text, n: Date.now() })} onCommand={(command) => { void runCommand(command); }} />
-      <VoiceChatBar />
       <Composer busy={busy} restore={restore} disabled={!isConnected} onDraftChange={(text, at) => { setDraft(text); setCursor(at); }}
+        top={<VoiceChatBar />}
         extra={<>
           {/* one microphone at a time: dictation steps back while voice chat listens */}
           {voiceChat.on ? null : <MicButton disabled={!isConnected} onError={setVoiceError} onText={addToComposer} />}
