@@ -51,7 +51,8 @@ test('a refreshed token keeps the app mounted and does not check the session aga
   localStorage.setItem('auth-token', jwt(now));
   render(<AuthProvider><Gate /></AuthProvider>);
   await screen.findByTestId('app');
-  assert.equal(mounts, 1);
+  // the element can be found a moment before React runs the effect that counts the mount
+  await waitFor(() => assert.equal(mounts, 1));
 
   act(() => { storeAuthToken(jwt(now + 60)); });
   await waitFor(() => assert.equal(localStorage.getItem('auth-token'), jwt(now + 60)));
