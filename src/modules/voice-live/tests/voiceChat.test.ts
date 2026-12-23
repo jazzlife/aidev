@@ -16,15 +16,17 @@ type Handlers = {
 
 const mocks = vi.hoisted(() => ({
   handlers: null as unknown,
+  speaking: false, speaker: null as null | { muted: boolean }, playerChanged: () => {},
   save: vi.fn(), note: vi.fn(), close: vi.fn(), open: vi.fn(),
-  player: { unlock: vi.fn(), toggle: vi.fn(), stop: vi.fn(), subscribe: vi.fn(() => () => {}), getSnapshot: vi.fn(() => ({ state: 'playing', error: null })) },
+  player: { unlock: vi.fn(), toggle: vi.fn(), stop: vi.fn(), subscribe: vi.fn(), getSnapshot: vi.fn() },
 }));
 vi.mock('@/modules/chat-core', () => ({ voicePlayer: mocks.player, voiceId: (text: string) => text }));
 vi.mock('@/shared/api', () => ({ api: { providers: { saveVoiceMessages: mocks.save } } }));
 vi.mock('@/modules/voice-live/liveSession', () => ({
   LiveSession: class {
     note = mocks.note; close = mocks.close; open = mocks.open;
-    constructor(_microphone: unknown, _speaker: unknown, handlers: unknown) { mocks.handlers = handlers; }
+    isSpeaking = () => mocks.speaking;
+    constructor(_microphone: unknown, speaker: { muted: boolean }, handlers: unknown) { mocks.handlers = handlers; mocks.speaker = speaker; }
   },
 }));
 
@@ -47,6 +49,9 @@ beforeEach(async () => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.open.mockResolvedValue(undefined);
+  mocks.speaking = false;
+  mocks.player.getSnapshot.mockReturnValue({ state: 'playing', error: null });
+  mocks.player.subscribe.mockImplementation((listener: () => void) => { mocks.playerChanged = listener; return () => {}; });
   mocks.save.mockResolvedValue({ ok: true, status: 200 });
   shown = new Map();
   localStorage.clear();
@@ -109,7 +114,7 @@ test('a finished answer is read aloud only with spoken replies on', async () => 
   await finish('버튼을 **고쳤습니다**.');
   assert.deepEqual(conversation(), [], 'the chat shows the answer itself');
   assert.equal(mocks.player.toggle.mock.calls.length, 0);
-  assert.deepEqual(mocks.note.mock.calls, [['answer', '[작업 결과] 버튼을 고쳤습니다.']]);
+  assert.equal(mocks.note.mock.calls.length, 0, 'the live voice would say it too');
 
   voiceChat.setSpokenReplies(true);
   await finish('테스트를 통과했습니다.');
@@ -121,6 +126,58 @@ test('a finished answer is read aloud only with spoken replies on', async () => 
   await vi.advanceTimersByTimeAsync(3000);
   live().onHeard('잠깐만');
   assert.equal(mocks.player.stop.mock.calls.length, 1);
+});
+
+test('one voice at a time: the reading waits for the live voice, which is silent until the reading is over', async () => {
+  voiceChat.setSpokenReplies(true);
+  assert.equal(mocks.speaker?.muted, false);
+  await command('버튼 색을 바꿔 줘');
+  live().onReply('전달했어요.');
+  mocks.speaking = true;
+  voiceChat.setHost(host({ busy: true }));
+  rows = [{ kind: 'user' }, { kind: 'agent', text: '버튼을 고쳤습니다.' }];
+  voiceChat.setHost(host());
+  await vi.advanceTimersByTimeAsync(8000);
+  assert.equal(mocks.player.toggle.mock.calls.length, 0, 'still speaking, though its words came long ago');
+  mocks.speaking = false;
+  await vi.advanceTimersByTimeAsync(2000);
+  assert.equal(mocks.player.toggle.mock.calls.length, 1);
+  assert.equal(mocks.speaker?.muted, true);
+
+  // it answered the reading it heard: that stays silent to its end
+  mocks.speaking = true;
+  mocks.player.getSnapshot.mockReturnValue({ state: 'idle', error: null });
+  mocks.playerChanged();
+  await vi.advanceTimersByTimeAsync(3000);
+  assert.equal(mocks.speaker?.muted, true);
+  mocks.speaking = false;
+  await vi.advanceTimersByTimeAsync(2000);
+  assert.equal(mocks.speaker?.muted, false);
+});
+
+test('the user speaking over the reading gets the live voice back at once, and ending the voice chat leaves none', async () => {
+  voiceChat.setSpokenReplies(true);
+  const finish = async () => {
+    voiceChat.setHost(host({ busy: true }));
+    rows = [{ kind: 'user' }, { kind: 'agent', text: '버튼을 고쳤습니다.' }];
+    voiceChat.setHost(host());
+    await vi.advanceTimersByTimeAsync(4000);
+  };
+  await finish();
+  assert.equal(mocks.speaker?.muted, true);
+  live().onHeard('잠깐만');
+  assert.equal(mocks.speaker?.muted, false);
+  assert.equal(mocks.player.stop.mock.calls.length, 1);
+  await finish();
+  voiceChat.end();
+  assert.equal(mocks.player.stop.mock.calls.length, 2);
+  // an answer still waiting for its turn is dropped with the voice chat
+  await voiceChat.start();
+  mocks.speaking = true;
+  await finish();
+  voiceChat.end();
+  await vi.advanceTimersByTimeAsync(30_000);
+  assert.equal(mocks.player.toggle.mock.calls.length, 2);
 });
 
 test('a question and its reply become messages of the chat, the reply whole before it is spoken', async () => {

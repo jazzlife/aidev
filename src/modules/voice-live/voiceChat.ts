@@ -20,7 +20,12 @@ const HEARD_WITHIN_MS = 45_000;
 const REPEAT_MS = 20_000;
 // Every call must be answered within about five seconds, so an earlier send may take this long to clear.
 const SEND_WAIT_MS = 4_000;
-const QUIET_MS = 1_200;
+// The live voice is waited for before an answer is read aloud: it pauses this long between sentences, and starts this
+// long after the user's last words, after taking them on and after its reply arrived as text (measured 12-24).
+const PAUSE_MS = 1_200;
+const TAKES_ON_MS = 3_000;
+const REPLIES_MS = 4_000;
+const STARTS_TO_SPEAK_MS = 2_500;
 const QUIET_WAIT_MS = 20_000;
 // The session costs money while nobody speaks, too.
 const UNUSED_MS = 10 * 60_000;
@@ -79,10 +84,13 @@ class VoiceChat {
   private unkept: Array<{ chatId: string; message: SpokenMessage }> = [];
   private keepTimer: ReturnType<typeof setTimeout> | undefined;
   private heardAt = 0;
-  private saidAt = 0;
+  // until then the live voice may speak, or still be speaking
+  private liveVoiceUntil = 0;
   private lastCommand = { key: '', at: 0 };
   // the answer being read aloud, to stop it and to know it when the microphone hears it
   private reading: string | null = null;
+  // the live voice is silenced while an answer is read: one voice at a time
+  private hushed = false;
 
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   readonly getSnapshot = () => this.snapshot;
@@ -94,11 +102,11 @@ class VoiceChat {
     this.set({ phase: 'connecting', standby: false, micBlocked: false, unplaced: [], notice: null });
     this.lastCommand = { key: '', at: 0 };
     this.heardAt = 0;
-    this.saidAt = 0;
+    this.liveVoiceUntil = 0;
     voicePlayer.unlock();
     const speaker = new Audio();
-    speaker.muted = !this.snapshot.spokenReplies;
     this.speaker = speaker;
+    this.applySound();
     try {
       const microphone = await openMicrophone();
       if (run !== this.run) { microphone.getTracks().forEach((track) => track.stop()); return; }
@@ -107,8 +115,8 @@ class VoiceChat {
       this.applyMicBlock();
       const session = new LiveSession(microphone, speaker, {
         onHeard: (piece) => { if (run === this.run) this.heard(piece); },
-        onHandled: () => { if (run === this.run && this.exchange) this.exchange.handled = true; },
-        onReply: (text) => { if (run === this.run) this.reply(text); },
+        onHandled: () => { if (run === this.run) { this.expectLiveVoice(REPLIES_MS); if (this.exchange) this.exchange.handled = true; } },
+        onReply: (text) => { if (run === this.run) { this.expectLiveVoice(STARTS_TO_SPEAK_MS); this.reply(text); } },
         onSaid: (piece) => { if (run === this.run) this.said(piece); },
         onCall: (name, args) => (run === this.run ? this.call(name, args) : Promise.resolve({ result: 'ended' })),
         onStandby: (standby) => { if (run === this.run) this.set({ standby }); },
@@ -164,8 +172,8 @@ class VoiceChat {
   readonly setSpokenReplies = (spokenReplies: boolean) => {
     try { localStorage.setItem(SPOKEN_REPLIES_KEY, spokenReplies ? '1' : '0'); } catch { /* storage off: for this visit only */ }
     this.set({ spokenReplies });
-    if (this.speaker) this.speaker.muted = !spokenReplies;
     if (!spokenReplies) this.stopReading();
+    this.applySound();
   };
 
   /** The open chat, as it is after each render; null when it leaves the screen. */
@@ -201,6 +209,10 @@ class VoiceChat {
     this.microphone?.getAudioTracks().forEach((track) => { track.enabled = !this.snapshot.micBlocked; });
   }
 
+  private applySound() {
+    if (this.speaker) this.speaker.muted = !this.snapshot.spokenReplies || this.hushed;
+  }
+
   // ---- what was said ----
 
   private heard(piece: string) {
@@ -208,6 +220,7 @@ class VoiceChat {
     const current = this.exchange;
     const goesOn = current !== null && !current.reply && !current.words.sent && now - this.heardAt < SAME_MESSAGE_MS;
     this.heardAt = now;
+    this.expectLiveVoice(TAKES_ON_MS);
     if (this.snapshot.notice) this.set({ notice: null });
     if (goesOn) current.words = { ...current.words, content: current.words.content + piece };
     else {
@@ -236,7 +249,7 @@ class VoiceChat {
 
   /** The voice's own words count only when it answered by itself, with no finished text. */
   private said(piece: string) {
-    this.saidAt = Date.now();
+    this.expectLiveVoice(PAUSE_MS);
     const { exchange } = this;
     if (!exchange || (exchange.reply && exchange.reply.content !== exchange.spoken.trim())) return;
     if (!exchange.spoken) {
@@ -333,6 +346,7 @@ class VoiceChat {
   // ---- what the voice asks the app to do ----
 
   private async call(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.expectLiveVoice(REPLIES_MS);
     const { host } = this;
     if (!host) return { result: 'no_open_chat', tell_user: '화면에서 채팅을 먼저 열어야 한다' };
     const where = { chat: host.title, engine: host.engine };
@@ -390,35 +404,59 @@ class VoiceChat {
     if (run !== this.run || !host || host.busy || host.chatId !== chatId) return;
     const answer = answerToLastCommand(host.rows());
     if (!answer) return;
-    this.session?.note('answer', `[작업 결과] ${plainAnswer(answer)}`);
+    // The live voice is not told: given the answer even as silent context, it said it as well (12-24). It asks for it
+    // with read_answer.
     this.tell(spokenSummary(answer));
   }
 
   /** Reads aloud what the chat already shows, when spoken replies are on. */
   private tell(spoken: string) {
-    if (this.snapshot.spokenReplies && spoken) void this.readAloud(spoken, this.run);
+    if (this.snapshot.spokenReplies) void this.readAloud(spoken, this.run);
   }
 
   /** The app reads results itself: a sleeping session cannot be woken by us to say them. */
   private async readAloud(text: string, run: number) {
     this.stopReading();
+    if (!text) return;
     this.reading = text;
-    for (let waited = 0; Date.now() - Math.max(this.saidAt, this.heardAt) < QUIET_MS && waited < QUIET_WAIT_MS; waited += 200) await wait(200);
-    if (run !== this.run || this.reading !== text || !this.snapshot.spokenReplies) return;
+    await this.liveVoiceQuiet(() => this.reading === text);
+    if (run !== this.run || this.reading !== text) return;
+    this.hushed = true;
+    this.applySound();
     const id = voiceId(text);
-    const unsubscribe = voicePlayer.subscribe(() => {
-      const { state, error } = voicePlayer.getSnapshot(id);
-      if (state !== 'idle') return;
-      unsubscribe();
-      if (this.reading === text) this.reading = null;
-      if (error && run === this.run) this.set({ notice: `소리로 읽지 못했습니다: ${error}` });
+    await new Promise<void>((resolve) => {
+      const unsubscribe = voicePlayer.subscribe(() => {
+        const { state, error } = voicePlayer.getSnapshot(id);
+        if (state !== 'idle') return;
+        unsubscribe();
+        if (error && run === this.run) this.set({ notice: `소리로 읽지 못했습니다: ${error}` });
+        resolve();
+      });
+      voicePlayer.toggle(text);
     });
-    voicePlayer.toggle(text);
+    // what the live voice began meanwhile, perhaps answering the reading it heard, stays silent to its end
+    await this.liveVoiceQuiet(() => this.reading === text);
+    if (this.reading === text) this.stopReading();
+  }
+
+  private expectLiveVoice(ms: number) {
+    this.liveVoiceUntil = Math.max(this.liveVoiceUntil, Date.now() + ms);
+  }
+
+  /** Waits until the live voice has finished, while `wanted` holds. */
+  private async liveVoiceQuiet(wanted: () => boolean) {
+    for (let waited = 0; waited < QUIET_WAIT_MS && wanted(); waited += 200) {
+      if (this.session?.isSpeaking()) this.expectLiveVoice(PAUSE_MS);
+      if (Date.now() >= this.liveVoiceUntil) return;
+      await wait(200);
+    }
   }
 
   private stopReading() {
     const { reading } = this;
     this.reading = null;
+    this.hushed = false;
+    this.applySound();
     // only what the voice chat plays: a message the user had read aloud goes on
     if (reading && voicePlayer.getSnapshot(voiceId(reading)).state !== 'idle') voicePlayer.stop();
   }

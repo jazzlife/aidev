@@ -33,6 +33,7 @@ const START_TIMEOUT_MS = 15_000;
 const GATHER_TIMEOUT_MS = 1_500;
 // The service allows 500 tokens; Korean takes about one per character.
 const NOTE_LENGTH = 450;
+const SPEAKING_LEVEL = 0.005;
 // Without it the model went on checking the command it had just sent, call after call, before it answered (12-24).
 const AFTER_RESULT = '이 결과만 사용자에게 한 문장으로 알리고 끝낸다. 함수를 더 부르지 않는다.';
 
@@ -94,6 +95,11 @@ export class LiveSession {
   note(topic: string, text: string) {
     if (this.paused) { this.heldNotes.set(topic, text); return; }
     this.send({ type: 'session.thinking.append', delegation_id: null, content: text.slice(0, NOTE_LENGTH) });
+  }
+
+  /** Whether its voice is sounding right now. Its words cannot tell: they arrive seconds ahead of the sound (12-24). */
+  isSpeaking(): boolean {
+    return this.peer.getReceivers().some((receiver) => (receiver.getSynchronizationSources()[0]?.audioLevel ?? 0) > SPEAKING_LEVEL);
   }
 
   /** Ends the session. The microphone and the speaker belong to the caller. */
