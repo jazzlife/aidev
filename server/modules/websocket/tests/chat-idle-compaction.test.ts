@@ -43,8 +43,8 @@ test('every turn ends a running compaction first, carries the memory, and hands 
     exitCode = 1;
     await send('또');
     assert.deepEqual(log, ['stop chat', 'run 다음', 'after chat true', 'stop chat', 'run 또'], 'a failed turn is not followed by a compaction');
-    assert.match(String(memories[0]), /커밋은 한글로 쓴다/);
-    assert.equal(memories[1], memories[0]);
+    assert.match(JSON.stringify(memories[0]), /커밋은 한글로 쓴다/);
+    assert.deepEqual(memories[1], memories[0]);
   } finally {
     Object.assign(idleCompactionService, { stop, afterTurn });
     chatRunRegistry.clearAll();

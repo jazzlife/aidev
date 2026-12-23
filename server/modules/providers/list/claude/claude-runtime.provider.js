@@ -247,7 +247,7 @@ export function modeAfterPlan(toolsSettings) {
  */
 function applyAidevRouting(sdkOptions, rawAidev) {
   const aidev = sanitizeAidevOptions(rawAidev);
-  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation) } : undefined);
+  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation), memorySessionId: aidev.sessionMemory?.sessionId } : undefined);
   if (platformMcp) {
     sdkOptions.mcpServers = { ...(sdkOptions.mcpServers || {}), 'aidev-tools': platformMcp };
     // the platform's own tools are gated server-side (remote_exec: risk + policy + the user's approval

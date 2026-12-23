@@ -14,6 +14,7 @@ import {
   isAllowedImageSourcePath,
   normalizeImageDescriptors,
   parseFilesInputTag,
+  recalledMemoryTag,
   parseImagesInputTag,
   resolveImageMediaType,
   toImageAttachments,
@@ -350,4 +351,12 @@ test('provider builders refuse descriptors outside the allowed roots', async () 
     cwd,
   );
   assert.deepEqual(claudeContent, [{ type: 'text', text: 'prompt' }]);
+});
+
+test('recalled memory behind a command never shows in the history, with or without attached files', () => {
+  const prompt = `다시 확인해${recalledMemoryTag('3. 포트는 8443이다.')}`;
+  assert.equal(parseFilesInputTag(prompt).text, '다시 확인해');
+  const withFile = parseFilesInputTag(appendFilesInputTag(prompt, [{ path: '/store/notes.txt', name: 'notes.txt' }]));
+  assert.equal(withFile.text, '다시 확인해');
+  assert.equal(withFile.filePaths.length, 1);
 });

@@ -329,7 +329,7 @@ function buildCodexOptions(rawAidev: unknown): ConstructorParameters<typeof Code
   const config: Record<string, unknown> = codexSandboxConfig();
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const aidev = sanitizeAidevOptions(rawAidev);
-  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation) } : undefined);
+  const platformMcp = aidevToolsService.getMcpServerConfig(aidev ? { runId: aidev.runId, targetId: aidev.target?.id ?? null, agent: aidev.agent.name, delegation: Boolean(aidev.delegation), memorySessionId: aidev.sessionMemory?.sessionId } : undefined);
   if (platformMcp) {
     // remote_exec may wait for the user's approval and a long build: well past Codex's 60 s tool default.
     // The platform's tools are gated server-side (remote_exec: risk + the PC's policy + the approval card), like

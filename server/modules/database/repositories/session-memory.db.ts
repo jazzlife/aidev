@@ -28,13 +28,17 @@ export const sessionMemoryDb = {
     `).run(sessionId);
   },
 
-  state(sessionId: string): { pending: boolean; text: string | null } | null {
-    const row = getConnection().prepare('SELECT pending, text FROM session_memory WHERE session_id = ?').get(sessionId) as { pending: number; text: string | null } | undefined;
-    return row ? { pending: row.pending === 1, text: row.text } : null;
+  state(sessionId: string): { pending: boolean; text: string | null; through: number; recalled: string } | null {
+    const row = getConnection().prepare('SELECT pending, text, through, recalled FROM session_memory WHERE session_id = ?').get(sessionId) as { pending: number; text: string | null; through: number; recalled: string } | undefined;
+    return row ? { ...row, pending: row.pending === 1 } : null;
   },
 
-  saveText(sessionId: string, text: string): void {
-    getConnection().prepare('UPDATE session_memory SET pending = 0, text = ? WHERE session_id = ?').run(text, sessionId);
+  saveText(sessionId: string, text: string, through: number): void {
+    getConnection().prepare("UPDATE session_memory SET pending = 0, text = ?, through = ?, recalled = '' WHERE session_id = ?").run(text, through, sessionId);
+  },
+
+  addRecalled(sessionId: string, facts: string): void {
+    getConnection().prepare("UPDATE session_memory SET recalled = recalled || ? || char(10) WHERE session_id = ?").run(facts, sessionId);
   },
 
   clear(sessionId: string): void {
@@ -47,6 +51,6 @@ export const sessionMemoryDb = {
   copy(fromSessionId: string, toSessionId: string): void {
     const db = getConnection();
     db.prepare('INSERT OR IGNORE INTO session_memory_turns SELECT ?, turn_key, position, title, facts FROM session_memory_turns WHERE session_id = ?').run(toSessionId, fromSessionId);
-    db.prepare('INSERT OR IGNORE INTO session_memory SELECT ?, pending, text FROM session_memory WHERE session_id = ?').run(toSessionId, fromSessionId);
+    db.prepare('INSERT OR IGNORE INTO session_memory SELECT ?, pending, text, through, recalled FROM session_memory WHERE session_id = ?').run(toSessionId, fromSessionId);
   },
 };

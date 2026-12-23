@@ -424,6 +424,7 @@ async function dispatchRun(
   // leaves this row behind and the user is told at start-up (2026-12-11 Lakmon: background work died silently).
   const liveRunId = recordLiveRun(sessionId, userId, provider);
   let failure: string | null = null;
+  let prompt = command;
   try {
     // Runs only now that the session is reserved, because an edit rewinds the
     // conversation here and a rewind for a run that was never admitted cannot
@@ -435,9 +436,11 @@ async function dispatchRun(
     // stopped while waiting: there was no provider process to abort yet, and none may start now
     if (run.status !== 'running') return { started: true, error: null };
     if (runtimeOptions.aidev && typeof runtimeOptions.aidev === 'object') {
-      runtimeOptions.aidev = { ...runtimeOptions.aidev, sessionMemory: sessionMemoryService.textFor(sessionId, command) };
+      const text = sessionMemoryService.textFor(sessionId, command);
+      runtimeOptions.aidev = { ...runtimeOptions.aidev, sessionMemory: text ? { sessionId, text } : undefined };
+      prompt += sessionMemoryService.recalledFor(sessionId, command);
     }
-    run.processEnded = dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    run.processEnded = dependencies.runtime.run(provider, prompt, runtimeOptions, run.writer);
     await run.processEnded;
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

@@ -23,7 +23,10 @@ test('every listed platform tool is dispatched', () => {
 });
 
 test('tools/list adds the delegate tools only for an orchestration turn (AIDEV_DELEGATE=1)', () => {
-  assert.match(source, /tools: process\.env\.AIDEV_DELEGATE === '1' \? \[\.\.\.tools, \.\.\.delegateTools\] : tools/);
+  assert.ok(source.includes("...(process.env.AIDEV_DELEGATE === '1' ? delegateTools : [])"));
   const plainList = source.slice(source.indexOf('const tools: ToolDefinition[] = ['), source.indexOf('const delegateTools: ToolDefinition[] = ['));
   assert.doesNotMatch(plainList, /name: 'delegate_/);
+  // recall likewise: only for a chat whose earlier turns were compacted away
+  assert.ok(source.includes('...(turnContext.memorySession ? memoryTools : [])'));
+  assert.doesNotMatch(plainList, /name: 'recall'/);
 });

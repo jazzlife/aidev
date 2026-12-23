@@ -11,6 +11,7 @@ import https from 'node:https';
  * platform runtime; forwards every tool call to the runtime's local HTTP endpoint
  * (/api/aidev-tools-mcp), which talks to the aidev gateway. Tools:
  *   aidev_decide    — ask the Laya decision model (choice / score / yes-no) through the gateway registry
+ *   recall          — a compacted chat's earlier turns: search its memory or read a turn's original text
  *   remote_targets  — list the user's registered remote machines
  *   remote_exec     — run a shell command on one of them (gateway gate: safe → runs, risky → user approval)
  *   remote_logs     — state + last output of a remote run (optionally wait for it)
@@ -39,6 +40,7 @@ type ToolDefinition = {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 };
 
 const textResponse = (text: string) => ({ content: [{ type: 'text', text }] });
@@ -61,6 +63,8 @@ const turnContext = {
   agent: process.env.AIDEV_AGENT || undefined,
   // the engine this process serves (set for OpenCode, whose turns must not hand work to OpenCode)
   engine: process.env.AIDEV_ENGINE || undefined,
+  // the chat `recall` reads (set for a chat whose earlier turns were compacted away)
+  memorySession: process.env.AIDEV_MEMORY_SESSION || undefined,
   // the engine starts this process in the session's project folder: remote_sync's default source
   cwd: process.cwd(),
 };
@@ -626,6 +630,29 @@ const delegateTools: ToolDefinition[] = [
   },
 ];
 
+/** Listed only for a chat whose earlier turns were compacted away (AIDEV_MEMORY_SESSION): what its memory left out. */
+const memoryTools: ToolDefinition[] = [
+  {
+    name: 'recall',
+    description: [
+      'Look up the earlier part of THIS conversation, which was compacted out of your context.',
+      '`turn`: the number of a turn in the table of contents of your instructions ("이 대화의 기억") → what the user and you actually said then (`offset` continues a long one).',
+      '`query`: words to search the memory for → matching facts with their turn numbers.',
+      'Use it instead of guessing or asking the user again when a detail (a value, a path, a reason, a decision) is not in what you have. For things that change (deployed version, test results, file contents) check the current state instead.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        turn: { type: 'integer', description: 'A turn number from the table of contents: returns its original text.' },
+        query: { type: 'string', description: 'Words to search for (Korean or English); names and terms work best.' },
+        offset: { type: 'integer', description: 'With turn: where to continue (nextOffset of the previous answer).' },
+      },
+    },
+    // Claude Code otherwise hides it behind its tool search, one more step for every lookup
+    _meta: { 'anthropic/alwaysLoad': true },
+  },
+];
+
 async function callTool(name: string, args: Record<string, unknown>) {
   switch (name) {
     case 'aidev_decide':
@@ -659,6 +686,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
     case 'remote_agent_result':
     case 'delegate_task':
     case 'delegate_result':
+    case 'recall':
       return jsonResponse(await callApi(name, args));
     case 'remote_screenshot':
     case 'remote_device_shot':
@@ -673,7 +701,7 @@ async function handleMessage(message: JsonRpcRequest) {
     return { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'aidev-tools', version: '1.0.0' } };
   }
   if (message.method === 'tools/list') {
-    return { tools: process.env.AIDEV_DELEGATE === '1' ? [...tools, ...delegateTools] : tools };
+    return { tools: [...tools, ...(process.env.AIDEV_DELEGATE === '1' ? delegateTools : []), ...(turnContext.memorySession ? memoryTools : [])] };
   }
   if (message.method === 'tools/call') {
     const params = message.params || {};

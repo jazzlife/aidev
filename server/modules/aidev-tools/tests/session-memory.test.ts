@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { createSessionMemoryService, memoryTurns, parseTurnMemory, pickMemory } from '@/modules/aidev-tools/session-memory.service.js';
 import { closeConnection, initializeDatabase, sessionMemoryDb, sessionsDb } from '@/modules/database/index.js';
+import { parseFilesInputTag } from '@/shared/image-attachments.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 const say = (role: 'user' | 'assistant', content: string, extra: Record<string, unknown> = {}) => ({ kind: 'text', role, content, ...extra }) as unknown as NormalizedMessage;
@@ -86,6 +87,13 @@ test('collect reads each turn once and textFor stays the same until the next com
     assert.match(text ?? '', /색은 초록이다/);
     assert.equal(memory.textFor('chat', '전혀 다른 질문'), text);
 
+    assert.deepEqual((await memory.recall('chat', { query: '무슨 색' })).facts, ['1. 색은 파랑이다. (나중에 바뀜)', '2. 색은 초록이다.']);
+    const original = await memory.recall('chat', { turn: 2 });
+    assert.match(String(original.text), /^사용자: 아니 초록으로 해\n\n에이전트: 초록으로 바꿨습니다/);
+    await assert.rejects(memory.recall('chat', { turn: 3 }), /not in the memory \(1-2\)/);
+    messages = [];
+    assert.deepEqual((await memory.recall('chat', { turn: 2 })).facts, ['2. 색은 초록이다.'], 'an engine that dropped the turn: what is remembered');
+
     sessionsDb.createAppSession('fork', 'claude', directory, 'fork');
     memory.copy('chat', 'fork');
     assert.equal(memory.textFor('fork', '다음'), text);
@@ -95,6 +103,36 @@ test('collect reads each turn once and textFor stays the same until the next com
     assert.deepEqual(sessionMemoryDb.turns('fork'), [], 'a deleted chat leaves no memory');
   } finally {
     sessionsService.fetchHistory = fetchHistory;
+    closeConnection();
+    if (previousDatabasePath === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = previousDatabasePath;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('recalledFor gives a later command only what it is about and was not given, once, and not what is still in the context', async () => {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'session-recalled-'));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(directory, 'auth.db');
+  await initializeDatabase();
+  try {
+    sessionsDb.createAppSession('chat', 'claude', directory, 'chat');
+    const memory = createSessionMemoryService(async () => '');
+    const save = (position: number, title: string, t: string, imp = 2) => sessionMemoryDb.saveTurn('chat', { key: `k${position}`, position, title, facts: [{ t, imp }] });
+    save(0, '전시', '남산 풍등 전시는 60프레임으로 맞췄다.');
+    for (let i = 1; i < 60; i += 1) save(i, `정리 ${i}`, `과정 기록 ${i}: 파일을 읽고 비교했다 ${'가'.repeat(200)}`, 3);
+    assert.equal(memory.recalledFor('chat', '남산 풍등 프레임 확인'), '', 'a chat never compacted has everything in its context');
+    memory.activate('chat');
+    assert.doesNotMatch(memory.textFor('chat', '다음 진행해') ?? '', /60프레임/);
+    save(60, '전시', '남산 풍등 색은 주황이다.');
+    assert.equal(memory.recalledFor('chat', '다음 진행해'), '');
+    assert.equal(memory.recalledFor('chat', '/남산 풍등 프레임'), '');
+    const block = memory.recalledFor('chat', '남산 풍등 프레임 다시 확인해');
+    assert.match(block, /1\. 남산 풍등 전시는 60프레임으로 맞췄다/);
+    assert.doesNotMatch(block, /주황/, 'said after the compaction');
+    assert.equal(memory.recalledFor('chat', '남산 풍등 프레임 다시 확인해'), '', 'not twice');
+    assert.equal(parseFilesInputTag(`남산 풍등 프레임${block}`).text, '남산 풍등 프레임');
+  } finally {
     closeConnection();
     if (previousDatabasePath === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = previousDatabasePath;
     await rm(directory, { recursive: true, force: true });

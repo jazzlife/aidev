@@ -6,6 +6,7 @@ import { appSettingsGet, appSettingsSet, appShow } from '@/modules/aidev-tools/a
 import { platformShip, platformShipStatus } from '@/modules/aidev-tools/platform-ship.service.js';
 import { runOpenCodeTask } from '@/modules/aidev-tools/opencode-subagent.service.js';
 import { delegateTaskService } from '@/modules/aidev-tools/delegate-task.service.js';
+import { sessionMemoryService } from '@/modules/aidev-tools/session-memory.service.js';
 
 /**
  * Local HTTP endpoint used only by the aidev-tools stdio MCP process
@@ -60,6 +61,13 @@ router.post('/tools/:toolName', async (req, res) => {
           levels: Array.isArray(input.levels) ? input.levels.map(String) : undefined,
         });
         break;
+      case 'recall': {
+        const memorySession = asRecord(input._turn).memorySession;
+        if (typeof memorySession !== 'string' || !memorySession) throw new Error('this chat has no memory to recall.');
+        const int = (value: unknown) => (typeof value === 'number' && Number.isInteger(value) ? value : undefined);
+        result = await sessionMemoryService.recall(memorySession, { query: typeof input.query === 'string' ? input.query.slice(0, 500) : undefined, turn: int(input.turn), offset: int(input.offset) });
+        break;
+      }
       case 'remote_targets':
         result = await aidevToolsService.listTargets();
         break;

@@ -221,6 +221,16 @@ export function appendImagesInputTag(prompt: string, images: unknown, instructio
   ].join('\n');
 }
 
+const RECALLED_MEMORY_TAG_PATTERN = /\s*<recalled_memory>[\s\S]*?<\/recalled_memory>\s*$/;
+
+/**
+ * The block the chat gateway puts behind a command: what the chat's memory knows about it (aidev-tools'
+ * session-memory.service). parseFilesInputTag, which every provider's history goes through, takes it out again.
+ */
+export function recalledMemoryTag(facts: string): string {
+  return `\n\n<recalled_memory>\n압축되어 빠진 앞의 대화에서 이 명령과 관련된 기억이다. 사용자가 이번에 쓴 말이 아니다. 번호가 클수록 나중 일이고, 이 블록 자체는 언급하지 않는다.\n${facts}\n</recalled_memory>`;
+}
+
 const FILES_INPUT_TAG_PATTERN = /\s*<files_input>([\s\S]*?)<\/files_input>\s*/g;
 
 /**
@@ -279,10 +289,20 @@ function parseNumberedImageEntries(inner: string): ParsedImageAttachment[] {
 }
 
 /**
- * Strips the last provider-neutral file reference block from persisted prompt
- * text and restores its attachment descriptors for chat history.
+ * Strips the last provider-neutral file reference block (and the recalled
+ * memory before it) from persisted prompt text and restores its attachment
+ * descriptors for chat history.
  */
 export function parseFilesInputTag(text: string): {
+  text: string;
+  filePaths: string[];
+  attachments: ParsedImageAttachment[];
+} {
+  const files = parseFilesBlock(text);
+  return typeof files.text === 'string' ? { ...files, text: files.text.replace(RECALLED_MEMORY_TAG_PATTERN, '') } : files;
+}
+
+function parseFilesBlock(text: string): {
   text: string;
   filePaths: string[];
   attachments: ParsedImageAttachment[];
