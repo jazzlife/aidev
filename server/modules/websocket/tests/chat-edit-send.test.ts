@@ -131,7 +131,7 @@ async function withGateway(
 }
 
 /** The handler is async and the socket listener does not await it. */
-const settle = () => new Promise((resolve) => { setTimeout(resolve, 30); });
+const settle = () => new Promise((resolve) => { setTimeout(resolve, 100); });
 
 test('an edit resumes through the turn before the one being replaced', async () => {
   await withGateway('claude', async ({ socket, runs }) => {

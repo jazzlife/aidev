@@ -95,7 +95,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
     sessionsDb.createSession(
       'older-session',
       'claude',
-      '/tmp/recent-project',
+      '/workspace/recent-project',
       'Older conversation',
       '2026-08-01T08:00:00.000Z',
       '2026-08-01T09:00:00.000Z',
@@ -103,14 +103,14 @@ test('recent sessions map project metadata and preserve database pagination', { 
     sessionsDb.createSession(
       'newer-session',
       'codex',
-      '/tmp/recent-project',
+      '/workspace/recent-project',
       'Newer conversation',
       '2026-08-01T10:00:00.000Z',
       '2026-08-01T11:00:00.000Z',
     );
-    projectsDb.updateCustomProjectName('/tmp/recent-project', 'Recent Project');
+    projectsDb.updateCustomProjectName('/workspace/recent-project', 'Recent Project');
 
-    const project = projectsDb.getProjectPath('/tmp/recent-project');
+    const project = projectsDb.getProjectPath('/workspace/recent-project');
     const page = sessionsService.listRecentSessions(1, 0);
 
     assert.deepEqual(page, {
@@ -163,7 +163,7 @@ test('history pages are sliced from the cached full transcript and see appended 
       sessionsDb.createSession(
         sessionId,
         'claude',
-        '/tmp/history-cache-project',
+        '/workspace/history-cache-project',
         'History cache conversation',
         '2026-01-01T00:00:00.000Z',
         '2026-01-01T00:00:10.000Z',

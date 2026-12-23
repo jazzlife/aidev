@@ -54,7 +54,7 @@ async function withIsolatedDatabase(runTest: (workspace: string) => Promise<void
   }
 }
 
-const PROJECT_PATH = '/tmp/session-prune-project';
+const PROJECT_PATH = '/workspace/session-prune-project';
 
 test('synchronizeSessions drops indexed sessions whose transcript file was deleted', async () => {
   await withIsolatedDatabase(async (workspace) => {
