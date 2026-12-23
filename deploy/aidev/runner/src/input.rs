@@ -100,6 +100,23 @@ pub fn key_of(key: &str, code: &str) -> Option<Key> {
     Some(named)
 }
 
+/// macOS virtual key codes of a US keyboard: `MAC_KEYS[code]` = the key's character, plain and with Shift.
+#[cfg(any(target_os = "macos", test))]
+const MAC_KEYS: [&str; 51] = [
+    "aA", "sS", "dD", "fF", "hH", "gG", "zZ", "xX", "cC", "vV", "", "bB", "qQ", "wW", "eE", "rR", "yY", "tT", "1!", "2@", "3#", "4$",
+    "6^", "5%", "=+", "9(", "7&", "-_", "8*", "0)", "]}", "oO", "uU", "[{", "iI", "pP", "", "lL", "jJ", "'\"", "kK", ";:", "\\|", ",<",
+    "/?", "nN", "mM", ".>", "", "", "`~",
+];
+
+/// A character key as its key code. enigo looks a character up through the keyboard layout API (TIS), which macOS
+/// allows on the main thread only: on the input thread it now and then aborted the whole runner (SIGTRAP in
+/// islGetInputSourceListWithAdditions, 2026-12-23). None: no key types it (enigo pressed "a" for those).
+#[cfg(any(target_os = "macos", test))]
+fn mac_key(key: Key) -> Option<Key> {
+    let Key::Unicode(c) = key else { return Some(key) };
+    MAC_KEYS.iter().position(|k| k.contains(c)).map(|code| Key::Other(code as u32))
+}
+
 struct Session {
     enigo: Option<Enigo>,
     failed: bool,
@@ -236,6 +253,8 @@ impl Session {
                 let key = ev.get("key").and_then(Value::as_str).unwrap_or("");
                 let code = ev.get("code").and_then(Value::as_str).unwrap_or("");
                 let Some(k) = key_of(key, code) else { return };
+                #[cfg(target_os = "macos")]
+                let Some(k) = mac_key(k) else { return };
                 let m = ev.get("mods").cloned().unwrap_or(Value::Null);
                 let held: Vec<Key> = [("ctrl", Key::Control), ("alt", Key::Alt), ("shift", Key::Shift), ("meta", Key::Meta)]
                     .into_iter()
@@ -316,6 +335,18 @@ mod tests {
         assert_eq!(key_of("ArrowLeft", "ArrowLeft"), Some(Key::LeftArrow));
         assert_eq!(key_of("/", "Slash"), Some(Key::Unicode('/')));
         assert_eq!(key_of("Unidentified", ""), None);
+    }
+
+    #[test]
+    fn mac_keys_never_need_the_layout_api() {
+        for c in ' '..='~' {
+            let key = if c == ' ' { key_of(" ", "Space") } else { key_of(&c.to_string(), "") }.unwrap();
+            assert!(!matches!(mac_key(key), None | Some(Key::Unicode(_))), "{c:?}");
+        }
+        assert_eq!(mac_key(Key::Unicode('c')), Some(Key::Other(8)));
+        assert_eq!(mac_key(Key::Unicode('?')), Some(Key::Other(44)));
+        assert_eq!(mac_key(Key::Return), Some(Key::Return));
+        assert_eq!(mac_key(Key::Unicode('÷')), None);
     }
 
     #[test]
