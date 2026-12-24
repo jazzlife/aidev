@@ -112,7 +112,6 @@
     "speak": "Read aloud",
     "stopSpeaking": "Stop",
     "loading": "Loading…",
-    "tooShort": "Hold the button while you speak, then release",
     "noSpeech": "No speech detected (microphone: {{mic}})",
     "failed": "Transcription failed: {{reason}}",
     "silent": "No sound is coming in. Current microphone: {{mic}}",

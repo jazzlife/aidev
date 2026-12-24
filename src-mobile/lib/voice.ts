@@ -71,8 +71,6 @@ function pickMime(): string {
 
 export type DictationState = 'idle' | 'recording' | 'transcribing';
 
-const HOLD_HINT = '버튼을 누르고 있는 동안 말해 주세요';
-
 /** Used by the mic button: records from press() to release(); the speech comes back as text. */
 export function useDictation(onText: (text: string) => void) {
   // idle → recording → transcribing → idle
@@ -94,7 +92,7 @@ export function useDictation(onText: (text: string) => void) {
     setError(null);
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      if (!held.current) { stopTracks(); if (!gone.current) setError(HOLD_HINT); return; }
+      if (!held.current) { stopTracks(); return; }
       const mimeType = pickMime();
       const rec = mimeType ? new MediaRecorder(stream.current, { mimeType }) : new MediaRecorder(stream.current);
       const chunks: Blob[] = [];
@@ -106,7 +104,7 @@ export function useDictation(onText: (text: string) => void) {
         const heldMs = Date.now() - startedAt;
         const type = rec.mimeType || 'audio/webm';
         const blob = new Blob(chunks, { type });
-        if (heldMs < MIN_DICTATION_HOLD_MS || blob.size < 800) { setState('idle'); setError(HOLD_HINT); return; }
+        if (heldMs < MIN_DICTATION_HOLD_MS || blob.size < 800) { setState('idle'); return; }
         setState('transcribing');
         try {
           const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';

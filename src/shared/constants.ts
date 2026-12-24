@@ -259,5 +259,5 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
 
 //----------------- DICTATION ------------
 
-/** The shortest press of a microphone button taken as speech, in ms; a shorter one is a tap and gets the "hold it" hint. */
+/** The shortest press of a microphone button taken as speech, in ms; a shorter one is ignored. */
 export const MIN_DICTATION_HOLD_MS = 300;

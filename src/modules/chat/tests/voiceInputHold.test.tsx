@@ -94,16 +94,16 @@ test('let go before the microphone opened: nothing is recorded and it closes aga
   await act(async () => { open(stream); });
   assert.ok(!recording());
   assert.equal(stopTrack.mock.calls.length, 1);
-  assert.deepEqual(onError.mock.calls, [['voice.tooShort']]);
+  assert.equal(onError.mock.calls.length, 0);
 });
 
-test('a tap says to hold the button instead of transcribing', async () => {
+test('a tap is ignored: nothing is transcribed and nothing is said', async () => {
   render(<Harness />);
   await down();
   await hold(100);
   await up();
   assert.equal(transcribeVoice.mock.calls.length, 0);
-  assert.deepEqual(onError.mock.calls, [['voice.tooShort']]);
+  assert.equal(onError.mock.calls.length, 0);
 });
 
 test('Space held on the keyboard works the same, its repeats ignored', async () => {

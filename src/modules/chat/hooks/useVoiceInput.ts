@@ -75,7 +75,6 @@ export function useVoiceInput(
       }
       if (!heldRef.current) {
         stream.getTracks().forEach((track) => track.stop());
-        onError?.(t('voice.tooShort'));
         return;
       }
       streamRef.current = stream;
@@ -97,7 +96,6 @@ export function useVoiceInput(
         const blob = new Blob(chunksRef.current, { type });
         if (heldMs < MIN_DICTATION_HOLD_MS || blob.size < 800) {
           setState('idle');
-          onError?.(t('voice.tooShort'));
           return;
         }
         setState('transcribing');
