@@ -225,7 +225,7 @@ gateway exposes it to signed-in users as `POST /api/aidev/route`, `POST /api/aid
 
 ### Scoped API keys (a game or tool that only needs decisions)
 
-A session token lives 8 hours, which is useless for a program that must keep deciding — a game asking
+A session token lives 8 hours (30 days on a phone or tablet), which is useless for a program that must keep deciding — a game asking
 Laya what an NPC should do, a tool, a device. `api-keys.ts` adds a long-lived credential for exactly
 that, and for nothing else:
 

@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { IS_PLATFORM } from '@/shared/utils';
 import { api } from '@/shared/api';
 import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
+import { getPasskeyAssertion, forgetDevicePasskey, holdPasskeyPrompt } from '@/modules/auth/passkey';
 import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
 import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
 /** The signed-in account held by AuthContext - a required `username` plus an optional id and any additional fields the auth API returns - and should be read through `useAuth()` rather than re-derived from raw auth responses. */
@@ -36,6 +37,9 @@ type AuthSessionPayload = {
   message?: string;
 };
 
+/** Waits between tries to reach the server when the app opens: 1, 2, 4, then every 5 s. */
+const RETRY_MAX_MS = 5000;
+
 type AuthStatusPayload = {
   needsSetup?: boolean;
 };
@@ -61,6 +65,8 @@ type AuthContextValue = {
   hasCompletedOnboarding: boolean;
   error: string | null;
   login: (username: string, password: string) => Promise<AuthActionResult>;
+  /** Signs in with this device's fingerprint, face or screen lock; an empty `error` means the person dismissed it. */
+  loginWithPasskey: () => Promise<AuthActionResult>;
   /** Sets a new password (the account's current one proves who it is) and signs in with it. */
   changePassword: (username: string, password: string, newPassword: string) => Promise<AuthActionResult>;
   register: (username: string, password: string) => Promise<AuthActionResult>;
@@ -215,8 +221,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setIsLoading(true);
       setError(null);
 
-      const statusResponse = await api.auth.status();
-      const statusPayload = await parseJsonSafely<AuthStatusPayload>(statusResponse);
+      const statusPayload = await api.auth.status().then((response) => parseJsonSafely<AuthStatusPayload>(response), () => null);
 
       if (statusPayload?.needsSetup) {
         setNeedsSetup(true);
@@ -226,10 +231,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setNeedsSetup(false);
 
       if (!token) {
+        if (!statusPayload) {
+          setError(t(AUTH_ERROR_MESSAGES.authStatusCheckFailed));
+        }
         return;
       }
 
-      const userResponse = await api.auth.user();
+      // Only the server's refusal ends a stored login. A phone back from sleep has no network for a moment and a
+      // deploy answers 5xx for a few seconds; both used to land on the sign-in screen with a login that was still good.
+      let userResponse = await api.auth.user().catch(() => null);
+      for (let wait = 1000; !userResponse || userResponse.status >= 500 || userResponse.status === 429; wait = Math.min(wait * 2, RETRY_MAX_MS)) {
+        setError(t(AUTH_ERROR_MESSAGES.authStatusCheckFailed));
+        await new Promise((resolve) => { window.setTimeout(resolve, wait); });
+        userResponse = await api.auth.user().catch(() => null);
+        if (userResponse?.ok) {
+          setError(null);
+        }
+      }
       if (!userResponse.ok) {
         clearSession();
         return;
@@ -336,6 +354,31 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [checkOnboardingStatus, setSession, t],
   );
 
+  const loginWithPasskey = useCallback<AuthContextValue['loginWithPasskey']>(async () => {
+    try {
+      const assertion = await getPasskeyAssertion();
+      if (!assertion) {
+        return { success: false, error: '' };
+      }
+      const response = await api.auth.passkeys.login(assertion.state, assertion.response);
+      const payload = await parseJsonSafely<AuthSessionPayload>(response);
+      if (!response.ok || !payload?.token || !payload.user) {
+        if (payload?.code === 'passkey_unknown') {
+          forgetDevicePasskey();
+        }
+        return { success: false, error: resolveApiErrorMessage(payload, t(AUTH_ERROR_MESSAGES.loginFailed)) };
+      }
+      setError(null);
+      setSession(payload.user, payload.token);
+      setNeedsSetup(false);
+      await checkOnboardingStatus();
+      return { success: true };
+    } catch (caughtError) {
+      console.error('Passkey login error:', caughtError);
+      return { success: false, error: t(AUTH_ERROR_MESSAGES.networkError) };
+    }
+  }, [checkOnboardingStatus, setSession, t]);
+
   const changePassword = useCallback<AuthContextValue['changePassword']>(
     async (username, password, newPassword) => {
       try {
@@ -389,6 +432,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
     void api.auth.logout().then((response) => {
       if (!response.ok) console.warn('[Auth] Server logout failed');
     }).catch(() => console.warn('[Auth] Server logout unavailable'));
+    // signing out must not be answered with a request to sign in again
+    holdPasskeyPrompt();
     clearSession();
   }, [clearSession]);
 
@@ -401,6 +446,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       hasCompletedOnboarding,
       error,
       login,
+      loginWithPasskey,
       changePassword,
       register,
       logout,
@@ -412,6 +458,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       hasCompletedOnboarding,
       isLoading,
       login,
+      loginWithPasskey,
       logout,
       needsSetup,
       refreshOnboardingStatus,

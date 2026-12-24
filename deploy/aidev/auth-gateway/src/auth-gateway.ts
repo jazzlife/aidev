@@ -22,6 +22,7 @@ import { createPlatformShip } from './platform-ship.js';
 import { createGithubOauth } from './github-oauth.js';
 import { createVoice } from './voice.js';
 import { createVoiceLive } from './voice-live.js';
+import { createPasskeys } from './passkeys.js';
 import { createAdmin, INITIAL_PASSWORD } from './admin.js';
 import { allows as apiKeyAllows, isApiKey, rateOk, MAX_BODY_BYTES } from './api-keys.js';
 import { createAiAnalyze, isAiAnalyzePath } from './ai-analyze.js';
@@ -49,8 +50,12 @@ const store = openStore(process.env.DATABASE_PATH ?? '/data/auth.db');
 const laya = new LayaClient(layaUrl);
 const cookieName = '__Host-aidev-session';
 // A login lasts this long after the app was last open: the apps refresh at half of it while open and on coming back
-// (AuthContext), and each refresh starts it over.
-const ttl = 8 * 3600;
+// (AuthContext), and each refresh starts it over. A phone or tablet — a personal device behind its own lock, and an app
+// that is left for hours at a time — keeps its login 30 days; the client says so (`x-aidev-device: handheld`,
+// src/shared/api.ts), because an iPad's user agent is a Mac's.
+const DESKTOP_TTL = 8 * 3600;
+const HANDHELD_TTL = 30 * 86400;
+const sessionTtl = (req: IncomingMessage) => req.headers['x-aidev-device'] === 'handheld' ? HANDHELD_TTL : DESKTOP_TTL;
 const inflight = new Map<string, Promise<{ target: string; token: string }>>();
 const readyCache = new Map<string, { value: { target: string; token: string }; expires: number }>();
 const limits = new Map<string, { count: number; until: number }>();
@@ -80,7 +85,7 @@ function authenticate(req: IncomingMessage) {
     return user ? { user, token, sid: claims.sid } : null;
   } catch { return null; }
 }
-function setCookie(token: string, age = ttl) {
+function setCookie(token: string, age: number) {
   return `${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}`;
 }
 async function body(req: IncomingMessage) {
@@ -249,13 +254,16 @@ const aiAnalyze = createAiAnalyze({
 // /admin: user administration with its own sign-in (admin.ts)
 const admin = createAdmin({ store, secret, origin, json, provision: (runtime) => managerRequest(runtime, 'provision'), removeRuntime: (runtime) => managerRequest(runtime, 'delete') });
 /** A signed-in session for `user`: the token in the body and the host-only cookie. */
-async function signIn(res: ServerResponse, user: { id: number; username: string; runtime: string }) {
+async function signIn(req: IncomingMessage, res: ServerResponse, user: { id: number; username: string; runtime: string }) {
   await ready(user.runtime);
   if (!store.account(user.username)?.active) return json(res, 401, { error: 'Account disabled' });
+  const ttl = sessionTtl(req);
   const sid = store.issue(user.id, Date.now() + ttl * 1000);
   const token = jwt.sign({ sid, userId: user.id, username: user.username }, secret, { expiresIn: ttl, issuer: 'aidev', audience: origin, algorithm: 'HS256' });
-  return json(res, 200, { success: true, user: { id: user.id, username: user.username }, token }, { 'set-cookie': setCookie(token) });
+  return json(res, 200, { success: true, user: { id: user.id, username: user.username }, token }, { 'set-cookie': setCookie(token, ttl) });
 }
+// /api/auth/passkey*: sign-in with the device's fingerprint or face (passkeys.ts)
+const passkeys = createPasskeys({ store, secret, origin, json, signIn });
 startTierPolicySchedule(store);
 startBackupSchedule(store);   // B-17: daily DB backup, 7 days kept
 // The SPA is served by the gateway for every user, signed in or not, from STATIC_ROOT.
@@ -512,12 +520,12 @@ const server = http.createServer(async (req, res) => {
         await store.setPassword(user.id, next, false);
         limits.delete(key);
         console.log(`[auth] ${user.username} changed the password`);
-        return await signIn(res, user);
+        return await signIn(req, res, user);
       }
       // a new or reset account (/admin) chooses its own password before it gets a session
       if (user.must_change_password) return json(res, 403, { error: '처음 로그인하거나 비밀번호가 초기화된 계정입니다 — 새 비밀번호를 정하세요', code: 'password_change_required' });
       limits.delete(key);
-      return await signIn(res, user);
+      return await signIn(req, res, user);
     }
     // Scoped API keys (api-keys.ts): the long-lived credential for a program that only needs Laya
     // decisions — a game, a tool, a device — where an 8-hour session cannot work. Resolved here and
@@ -536,14 +544,16 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { error: 'Not found' });
     }
     const session = authenticate(req);
+    if (await passkeys.handle(req, res, url, session?.user ?? null)) return;
     if (url.pathname.startsWith('/api/auth/')) {
       if (!session) return json(res, 401, { error: 'Session expired' }, { 'x-auth-error': 'invalid-token' });
       if (url.pathname === '/api/auth/user' && req.method === 'GET') return json(res, 200, { user: { id: session.user.id, username: session.user.username } });
       if (url.pathname === '/api/auth/refresh' && req.method === 'POST') {
-        // sliding expiry: a fresh token, session row and cookie, each good for another `ttl` from now
+        // sliding expiry: a fresh token, session row and cookie, each good for this device's full time from now
+        const ttl = sessionTtl(req);
         store.extend(session.sid, Date.now() + ttl * 1000);
         const token = jwt.sign({ sid: session.sid, userId: session.user.id, username: session.user.username }, secret, { expiresIn: ttl, issuer: 'aidev', audience: origin, algorithm: 'HS256' });
-        return json(res, 200, { token }, { 'set-cookie': setCookie(token) });
+        return json(res, 200, { token }, { 'set-cookie': setCookie(token, ttl) });
       }
       if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
         store.revoke(session.sid);

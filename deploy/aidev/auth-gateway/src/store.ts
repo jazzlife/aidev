@@ -19,6 +19,11 @@ export function openStore(filename: string) {
       active INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE IF NOT EXISTS gateway_sessions (
       sid TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES accounts(id), expires INTEGER NOT NULL);
+    -- Fingerprint / face sign-in (passkeys.ts): one row = one registered device's public key.
+    CREATE TABLE IF NOT EXISTS passkeys (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      public_key BLOB NOT NULL, counter INTEGER NOT NULL, transports TEXT NOT NULL, name TEXT NOT NULL,
+      created_at INTEGER NOT NULL, last_used_at INTEGER);
     -- Scoped API keys (api-keys.ts): a long-lived credential for a program that only needs Laya
     -- decisions. Never a session; only the routes in allows() there are reachable with one.
     CREATE TABLE IF NOT EXISTS api_keys (
@@ -199,13 +204,15 @@ export function openStore(filename: string) {
       if (!/^[a-z0-9_.-]{3,64}$/.test(username) || password.length < 4 || password.length > 256) throw new Error('Use a lowercase username and a password of 4–256 characters');
       db.prepare('INSERT INTO accounts(username,password_hash,runtime,active,must_change_password,engines) VALUES(?,?,?,?,?,?)').run(username, await hashPassword(password), runtime, active, mustChange ? 1 : 0, DEFAULT_ENGINES.join(','));
     },
-    /** A new password (the user's own change, or the administrator's reset with `mustChange`); every session ends. */
+    /** A new password (the user's own change, or the administrator's reset with `mustChange`); every session ends
+     *  and every registered device (passkeys) is forgotten — a reset must lock out whoever had the account. */
     async setPassword(userId: number, password: string, mustChange: boolean) {
       if (password.length < 4 || password.length > 256) throw new Error('password of 4–256 characters');
       const encoded = await hashPassword(password);
       db.transaction(() => {
         db.prepare('UPDATE accounts SET password_hash=?, must_change_password=? WHERE id=?').run(encoded, mustChange ? 1 : 0, userId);
         db.prepare('DELETE FROM gateway_sessions WHERE user_id=?').run(userId);
+        db.prepare('DELETE FROM passkeys WHERE user_id=?').run(userId);
       })();
     },
     /** The administrator page's sign-in (app_kv `admin.login`, never in the repository): username + scrypt hash. */

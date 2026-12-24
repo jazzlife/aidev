@@ -7,6 +7,7 @@ import { useTheme } from '@/shared/context/ThemeContext';
 import { useQuickSettingsDrag } from '@/modules/quick-settings-panel/hooks/useQuickSettingsDrag';
 import { useQuickSettingsOpen } from '@/modules/quick-settings-panel/hooks/useQuickSettingsOpen';
 import type { PreferenceToggleKey, QuickSettingsPreferences } from '@/shared/types';
+import QuickSettingsPasskeys from '@/modules/quick-settings-panel/QuickSettingsPasskeys';
 import QuickSettingsAccount from '@/modules/quick-settings-panel/QuickSettingsAccount';
 import QuickSettingsContent from '@/modules/quick-settings-panel/QuickSettingsContent';
 import QuickSettingsHandle from '@/modules/quick-settings-panel/QuickSettingsHandle';
@@ -86,6 +87,8 @@ function QuickSettingsPanelView({ showHandle = true }: QuickSettingsPanelViewPro
             preferences={quickSettingsPreferences}
             onPreferenceChange={handlePreferenceChange}
           />
+          {/* the panel stays mounted while closed: opening it loads the list as it is now */}
+          {isOpen ? <QuickSettingsPasskeys /> : null}
           <QuickSettingsAccount />
         </div>
       </div>

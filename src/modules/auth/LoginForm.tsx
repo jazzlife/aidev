@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Lock, User } from 'lucide-react';
+import { Fingerprint, Loader2, Lock, User } from 'lucide-react';
 
 import { useAuth } from '@/modules/auth/context/AuthContext';
+import { usePasskeyLogin } from '@/modules/auth/hooks/usePasskeyLogin';
 import AuthErrorAlert from '@/modules/auth/AuthErrorAlert';
 import AuthInputField from '@/modules/auth/AuthInputField';
 import AuthScreenLayout from '@/modules/auth/AuthScreenLayout';
@@ -33,6 +34,7 @@ const initialState: LoginFormState = {
 export default function LoginForm() {
   const { t } = useTranslation('auth');
   const { error: sessionError, login, changePassword } = useAuth();
+  const passkey = usePasskeyLogin();
 
   const [formState, setFormState] = useState<LoginFormState>(initialState);
   const [errorMessage, setErrorMessage] = useState('');
@@ -131,7 +133,7 @@ export default function LoginForm() {
           </>
         )}
 
-        <AuthErrorAlert errorMessage={errorMessage || sessionError || ''} />
+        <AuthErrorAlert errorMessage={errorMessage || passkey.error || sessionError || ''} />
 
         <button
           type="submit"
@@ -147,6 +149,18 @@ export default function LoginForm() {
             mustChange ? t('login.changePassword.submit') : t('login.submit')
           )}
         </button>
+        {passkey.available && !mustChange ? (
+          <button
+            type="button"
+            disabled={isSubmitting || passkey.busy}
+            onClick={() => { void passkey.signIn(); }}
+            data-testid="passkey-login"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Fingerprint className="h-5 w-5 text-primary" />
+            {passkey.busy ? t('login.passkey.waiting') : t('login.passkey.submit')}
+          </button>
+        ) : null}
         {mustChange ? (
           <button type="button" onClick={() => { setMustChange(false); setErrorMessage(''); setFormState(initialState); }} className="w-full text-center text-sm text-muted-foreground underline">
             {t('login.changePassword.back')}

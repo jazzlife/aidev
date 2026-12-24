@@ -4,6 +4,7 @@ import { IS_PLATFORM } from '@/shared/utils';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 import AuthLoadingScreen from '@/modules/auth/AuthLoadingScreen';
 import LoginForm from '@/modules/auth/LoginForm';
+import PasskeyOffer from '@/modules/auth/PasskeyOffer';
 import SetupForm from '@/modules/auth/SetupForm';
 
 // Onboarding is a one-time flow with a large import graph; loading it lazily keeps it out of the
@@ -18,10 +19,10 @@ type ProtectedRouteProps = {
 
 /** Used by App to gate the routed application behind setup, login and onboarding. */
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { user, isLoading, needsSetup, hasCompletedOnboarding, refreshOnboardingStatus } = useAuth();
+  const { user, isLoading, error, needsSetup, hasCompletedOnboarding, refreshOnboardingStatus } = useAuth();
 
   if (isLoading) {
-    return <AuthLoadingScreen />;
+    return <AuthLoadingScreen note={error} />;
   }
 
   if (IS_PLATFORM) {
@@ -44,5 +45,5 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     return <Suspense fallback={<AuthLoadingScreen />}><Onboarding onComplete={refreshOnboardingStatus} /></Suspense>;
   }
 
-  return <>{children}</>;
+  return <>{children}<PasskeyOffer /></>;
 }

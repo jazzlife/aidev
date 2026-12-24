@@ -9,6 +9,7 @@ import { ProviderPolicySection } from '@m/components/ProviderPolicySection';
 import { ClaudeLoginSheet } from '@m/components/ClaudeLoginSheet';
 import { KnowledgeSection } from '@m/components/KnowledgeSection';
 import { DefaultPermissionSection, GithubSection, PermissionRulesSection, VoiceSection } from '@m/components/SettingsSections';
+import { PasskeySection } from '@m/components/PasskeySection';
 import { takeGithubReturn } from '@m/lib/githubReturn';
 import { disablePush, enablePush, pushState, type PushState } from '@m/lib/push';
 
@@ -127,6 +128,7 @@ export function SettingsScreen() {
           </div>
           {pushNote ? <div className="text-[12px] text-muted mt-2">{pushNote}</div> : null}
         </section>
+        <PasskeySection />
         <KnowledgeSection />
         <section>
           <div className="text-[12px] uppercase tracking-wide text-muted mb-2">화면</div>

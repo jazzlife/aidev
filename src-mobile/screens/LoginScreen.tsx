@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { Fingerprint } from 'lucide-react';
 
-import { useAuth } from '@/modules/chat-core';
+import { useAuth, usePasskeyLogin } from '@/modules/chat-core';
 
 /** Mobile sign-in against the gateway session (same account as the workbench). A new or reset account (gateway /admin)
  *  is asked for a new password after its initial one, and signs in with that. */
 export function LoginScreen() {
   const { user, login, changePassword, isLoading } = useAuth();
+  const passkey = usePasskeyLogin();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -58,12 +60,18 @@ export function LoginScreen() {
               <input className={field} placeholder="비밀번호" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
             </>
           )}
-          {error ? <div className="text-danger text-sm">{error}</div> : null}
+          {error || passkey.error ? <div className="text-danger text-sm">{error || passkey.error}</div> : null}
           <button type="submit" disabled={busy || isLoading || !username || !password || (mustChange && (!newPassword || !confirmPassword))} className="w-full h-12 rounded-xl bg-accent text-accent-ink font-semibold disabled:opacity-50">
             {busy ? '확인 중…' : mustChange ? '비밀번호 변경하고 로그인' : '로그인'}
           </button>
           {mustChange ? <button type="button" onClick={() => { setMustChange(false); setPassword(''); setNewPassword(''); setConfirmPassword(''); setError(null); }} className="block w-full text-center text-muted text-xs underline">로그인으로 돌아가기</button> : null}
         </form>
+        {passkey.available && !mustChange ? (
+          <button type="button" disabled={busy || passkey.busy} onClick={() => { void passkey.signIn(); }} data-testid="passkey-login"
+            className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface font-semibold disabled:opacity-50">
+            <Fingerprint size={20} className="text-accent" /> {passkey.busy ? '기기에서 확인하는 중…' : '지문·얼굴로 로그인'}
+          </button>
+        ) : null}
         <a href="/?ui=workbench" className="block text-center text-muted text-xs mt-6 underline">데스크탑 작업대로 열기</a>
       </div>
     </div>

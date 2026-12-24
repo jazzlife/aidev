@@ -234,6 +234,21 @@ export function isIosHomeScreenApp(): boolean {
 
 // ---------------------------
 
+//----------------- PHONES AND TABLETS ------------
+
+/**
+ * True on a phone or a tablet, whatever its browser calls itself: an iPad's user agent is a Mac's and an Android
+ * tablet's is often desktop Linux's, so the touch points decide between those. A touch-screen Windows PC is not one.
+ * Used by the API helper to ask for the longer login, and by the auth module to offer fingerprint / face sign-in.
+ */
+export function isHandheldDevice(): boolean {
+  return typeof navigator !== 'undefined'
+    && /Android|iPhone|iPad|iPod|Macintosh|X11; Linux/.test(navigator.userAgent)
+    && navigator.maxTouchPoints > 1;
+}
+
+// ---------------------------
+
 //----------------- NOTIFICATION SOUND ------------
 
 /** localStorage key holding the user's completion-sound preference. Private to the sound helpers. */

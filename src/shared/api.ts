@@ -3,7 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
-import { IS_PLATFORM } from '@/shared/utils';
+import { IS_PLATFORM, isHandheldDevice } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 import type { VoiceConfig } from '@/shared/voiceConfig';
 import type { RemoteDebugLaunch } from '@/shared/types';
@@ -154,6 +154,16 @@ const fileContentPath = (projectId: string, filePath: string) =>
 const pluginAssetPath = (pluginName: string, assetFile: string) =>
   `/api/plugins/${encodeURIComponent(pluginName)}/assets/${encodeURIComponent(assetFile)}`;
 
+// Sent with every request that starts or renews a login: the gateway keeps a phone or tablet signed in for 30 days
+// instead of 8 hours (auth-gateway.ts, sessionTtl).
+const deviceHeaders = (): Record<string, string> => (isHandheldDevice() ? { 'x-aidev-device': 'handheld' } : {});
+
+const signInRequest = (url: string, body: unknown) => fetch(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...deviceHeaders() },
+  body: JSON.stringify(body),
+});
+
 // ─── API endpoints ──────────────────────────────────────────────────────────
 // Every `/api/...` path the frontend talks to is declared here; components
 // import a named method instead of assembling URLs of their own.
@@ -162,25 +172,27 @@ export const api = {
   // Auth endpoints (no token required)
   auth: {
     status: () => fetch('/api/auth/status'),
-    login: (username: string, password: string) => fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    }),
+    login: (username: string, password: string) => signInRequest('/api/auth/login', { username, password }),
     /** A new or reset account (gateway /admin) chooses its password before it gets a session; answers like login. */
-    changePassword: (username: string, password: string, newPassword: string) => fetch('/api/auth/change-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, newPassword }),
-    }),
+    changePassword: (username: string, password: string, newPassword: string) =>
+      signInRequest('/api/auth/change-password', { username, password, newPassword }),
     register: (username: string, password: string) => fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     }),
-    refresh: () => post('/api/auth/refresh'),
+    refresh: () => post('/api/auth/refresh', undefined, { headers: deviceHeaders() }),
     logout: () => post('/api/auth/logout'),
     user: () => get('/api/auth/user'),
+    /** Fingerprint / face sign-in (gateway passkeys.ts): the browser's part of each step is in the auth module's passkey.ts. */
+    passkeys: {
+      loginOptions: () => signInRequest('/api/auth/passkey/login/options', {}),
+      login: (state: string, response: unknown) => signInRequest('/api/auth/passkey/login', { state, response }),
+      list: () => get('/api/auth/passkey'),
+      registerOptions: () => post('/api/auth/passkey/register/options'),
+      register: (state: string, response: unknown, name: string) => post('/api/auth/passkey/register', { state, response, name }),
+      remove: (id: string) => del(`/api/auth/passkey/${encodeURIComponent(id)}`),
+    },
   },
 
   // Protected endpoints

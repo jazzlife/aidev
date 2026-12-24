@@ -5,7 +5,7 @@ import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
 const loadingDotAnimationDelays = ['0s', '0.15s', '0.3s'];
 
 /** Rendered by the auth module's ProtectedRoute while the initial auth status check is in flight. */
-export default function AuthLoadingScreen() {
+export default function AuthLoadingScreen({ note }: { /** why it is taking long, e.g. the server cannot be reached */ note?: string | null }) {
   const { t } = useTranslation('auth');
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background p-4">
@@ -34,6 +34,7 @@ export default function AuthLoadingScreen() {
             />
           ))}
         </div>
+        {note ? <p className="mt-4 text-sm text-muted-foreground">{note}</p> : null}
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import { Splash } from '@m/components/Splash';
 import { ApprovalSheet } from '@m/components/ApprovalSheet';
 import { BackController } from '@m/lib/nav';
 import { DrawerProvider } from '@m/components/AppDrawer';
+import { PasskeyOffer } from '@m/components/PasskeyOffer';
 import { UiCommandBridge } from '@m/components/UiCommandBridge';
 import { UpdateBanner } from '@m/components/UpdateBanner';
 import { RouteProgress } from '@m/components/RouteProgress';
@@ -57,9 +58,9 @@ function usePrefetchScreens() {
  * the first download of a cold-start deep link.
  */
 function Gate() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, error } = useAuth();
   if (isLoading) {
-    return <Splash />;
+    return <Splash note={error ? '서버에 연결하지 못해 다시 시도하고 있습니다…' : undefined} />;
   }
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -72,6 +73,7 @@ function Gate() {
         <Prefetch />
         <ScreenErrorBoundary><Suspense fallback={<Splash />}><Outlet /></Suspense></ScreenErrorBoundary>
         <ApprovalSheet />
+        <PasskeyOffer />
         <UiCommandBridge />
         <DesignHoldWatcher />
       </DrawerProvider>
