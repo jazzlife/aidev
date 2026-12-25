@@ -249,6 +249,26 @@ async fn session(cfg: &Config, hub: &ExecHub) -> Result<(), SessionError> {
     result
 }
 
+/// Requests that read many files, run other programs or download take as long as they take (a sync of a Unity project
+/// hashed 2.7 GB for 80 s, 2026-12-25). Answered inside the read loop they kept it from answering pings, and the gateway
+/// dropped the PC after 25 s. They run beside the loop instead. What must stay in order (exec, tunnel, screen) does not.
+fn runs_long(method: &str) -> bool {
+    method.starts_with("sync.") || method.starts_with("device.") || matches!(method, "fs.pull" | "dap.start" | "dev.scan")
+}
+
+/// `handle` for a `runs_long` request. Syncs still take turns (they share sync-state.json and the .aidev-part files), and
+/// so do debug starts (they share the adapter downloads).
+async fn handle_long(cfg: &Config, hub: &ExecHub, method: &str, text: &str) -> Option<Value> {
+    static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static DEBUG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = match method {
+        m if m.starts_with("sync.") => Some(SYNC.lock().await),
+        "dap.start" => Some(DEBUG.lock().await),
+        _ => None,
+    };
+    handle(cfg, hub, text).await
+}
+
 /// Detaches the modules from a session and stops its writer (closing the socket) however the session ends.
 struct SessionGuard {
     hub: ExecHub,
@@ -289,6 +309,16 @@ where
                 last_seen = Instant::now();
                 match frame {
                     Message::Text(text) => {
+                        let method = serde_json::from_str::<Value>(&text).ok().and_then(|m| m.get("method")?.as_str().map(String::from)).unwrap_or_default();
+                        if runs_long(&method) {
+                            let (cfg, hub, out) = (cfg.clone(), hub.clone(), out.clone());
+                            tokio::spawn(async move {
+                                if let Some(reply) = handle_long(&cfg, &hub, &method, &text).await {
+                                    let _ = out.send(Message::Text(reply.to_string())).await;
+                                }
+                            });
+                            continue;
+                        }
                         if let Some(reply) = handle(cfg, hub, &text).await {
                             send(Message::Text(reply.to_string())).await?;
                         }
@@ -404,6 +434,36 @@ mod tests {
     fn urls() {
         assert_eq!(ws_url("https://dev.nado.work"), "wss://dev.nado.work/_runner/ws");
         assert_eq!(ws_url("http://127.0.0.1:18080"), "ws://127.0.0.1:18080/_runner/ws");
+    }
+
+    /// 2026-12-25: a sync kept the read loop busy, pings went unanswered and the gateway dropped the PC.
+    #[tokio::test]
+    async fn answers_pings_during_a_long_request() {
+        let root = std::env::temp_dir().join(format!("aidev-conn-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        let file = std::fs::File::create(root.join("proj/big.bin")).unwrap();
+        file.set_len(256 * 1024 * 1024).unwrap();   // sparse, but hashed in full
+        let cfg = Config { allowed_roots: vec![root.clone()], ..Default::default() };
+        let (out, mut sent) = mpsc::channel::<Message>(16);
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "sync.manifest", "params": { "root": root.join("proj").display().to_string() } });
+        let frames = futures_util::stream::iter([Ok(Message::Text(request.to_string())), Ok(Message::Ping(vec![7])), Ok(Message::Text(r#"{"jsonrpc":"2.0","id":2,"method":"runner.ping"}"#.into()))]);
+        let mut rx = Box::pin(frames.chain(futures_util::stream::pending()));
+        let hub = ExecHub::default();
+        let mut order = Vec::new();
+        tokio::select! {
+            _ = read_loop(&cfg, &hub, &out, &mut rx) => panic!("the session ended"),
+            _ = async {
+                while order.len() < 3 {
+                    match tokio::time::timeout(Duration::from_secs(60), sent.recv()).await.expect("no answer").unwrap() {
+                        Message::Pong(p) => { assert_eq!(p, vec![7]); order.push(0) }
+                        Message::Text(t) => order.push(serde_json::from_str::<Value>(&t).unwrap()["id"].as_i64().unwrap()),
+                        _ => {}
+                    }
+                }
+            } => {}
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(order, [0, 2, 1], "the pong and the short request do not wait for the sync");
     }
 
     #[tokio::test]

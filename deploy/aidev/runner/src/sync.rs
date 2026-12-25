@@ -1,6 +1,8 @@
 //! `sync.*` (IMPLEMENTATION-PLAN §3.12, F-04): the platform copies a project from the user's runtime to
 //! this PC (`<allowed root>/<project>`), sending only what changed.
-//!   sync.manifest {root}                → {root, exists, files:[{path,size,mtime,sha256,synced}], truncated}
+//!   sync.manifest {root, paths?}        → {root, exists, files:[{path,size,mtime,sha256,synced}], truncated}
+//!     with `paths` (0.23.4: the project's files) only those are read, plus the names of earlier synced files that are
+//!     still here (sha256 ""). Without, every file under root — on a PC that builds the project that is its caches too
 //!   sync.write    {root, files:[{path, b64, offset?, last?, mode?}]} → {written, bytes}
 //!   sync.delete   {root, paths}         → {deleted}   (only files an earlier sync wrote)
 //! `root` must lie inside allowed_roots; every `path` is relative, without `..`, and stays under root.
@@ -98,6 +100,37 @@ fn save_state(root: &Path, files: &BTreeSet<String>) -> Result<(), String> {
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
+/// One file as the manifest lists it; `hash` false leaves sha256 empty.
+fn entry(path: &Path, rel: String, hash: bool, synced: bool) -> Value {
+    let meta = std::fs::metadata(path).ok();
+    json!({
+        "path": rel, "size": meta.as_ref().map(|m| m.len()).unwrap_or(0),
+        "mtime": meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
+        "sha256": if hash { sha256_file(path).unwrap_or_default() } else { String::new() }, "synced": synced,
+    })
+}
+
+/// The manifest of the files a sync is about: `paths`, and what earlier syncs wrote (to delete what the project no longer has).
+fn manifest_of(root: &Path, paths: &[Value]) -> Value {
+    let synced = load_state(root);
+    let asked: BTreeSet<&str> = paths.iter().filter_map(Value::as_str).collect();
+    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut files = Vec::new();
+    for rel in asked.iter().copied().chain(synced.iter().map(String::as_str).filter(|p| !asked.contains(p))) {
+        let Ok(clean) = rel_path(rel) else { continue };
+        let path = root.join(&clean);
+        // like the walk: symlinks are never followed, neither the file nor a folder on the way to it
+        if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        if !std::fs::canonicalize(path.parent().unwrap_or(root)).is_ok_and(|p| p.starts_with(&real_root)) {
+            continue;
+        }
+        files.push(entry(&path, rel.to_string(), asked.contains(rel), synced.contains(rel)));
+    }
+    json!({ "root": root.display().to_string(), "exists": root.is_dir(), "files": files, "truncated": false })
+}
+
 fn manifest(root: &Path) -> Value {
     if !root.is_dir() {
         return json!({ "root": root.display().to_string(), "exists": false, "files": [], "truncated": false });
@@ -127,13 +160,8 @@ fn manifest(root: &Path) -> Value {
             let path = entry.path();
             let Ok(rel) = path.strip_prefix(root) else { continue };
             let rel = rel.to_string_lossy().replace('\\', "/");
-            let meta = entry.metadata().ok();
-            let sha = sha256_file(&path).unwrap_or_default();
-            files.push(json!({
-                "path": rel, "size": meta.as_ref().map(|m| m.len()).unwrap_or(0),
-                "mtime": meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
-                "sha256": sha, "synced": synced.contains(&rel),
-            }));
+            let known = synced.contains(&rel);
+            files.push(self::entry(&path, rel, true, known));
         }
     }
     json!({ "root": root.display().to_string(), "exists": true, "files": files, "truncated": truncated })
@@ -264,7 +292,10 @@ pub async fn rpc(cfg: &Config, method: &str, params: &Value) -> Option<RpcResult
     // file IO off the connection task
     Some(
         tokio::task::spawn_blocking(move || match method.as_str() {
-            "sync.manifest" => Ok(manifest(&root)),
+            "sync.manifest" => Ok(match params.get("paths").and_then(Value::as_array) {
+                Some(paths) => manifest_of(&root, paths),
+                None => manifest(&root),
+            }),
             "sync.write" => write_files(&root, params.get("files").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])),
             "sync.delete" => delete_files(&root, params.get("paths").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])),
             other => Err((-32601, format!("method not found: {other}"))),
@@ -341,6 +372,26 @@ mod tests {
         assert_eq!(d["deleted"], 1);
         assert!(!base.join("proj/src").exists(), "empty folder pruned");
         assert!(base.join("proj/mine.txt").exists(), "user's own file kept");
+    }
+
+    #[tokio::test]
+    async fn manifest_of_the_projects_files_only() {
+        let (c, base) = cfg();
+        let root = base.join("proj").display().to_string();
+        rpc(&c, "sync.write", &json!({ "root": root, "files": [{ "path": "src/a.txt", "b64": b64("hello") }, { "path": "old.txt", "b64": b64("old") }] })).await.unwrap().unwrap();
+        std::fs::create_dir_all(base.join("proj/Library")).unwrap();
+        std::fs::write(base.join("proj/Library/cache.bin"), "made on this PC").unwrap();
+        std::fs::write(base.join("proj/mine.txt"), "x").unwrap();
+        std::fs::write(base.join("secret.txt"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&base, base.join("proj/link")).unwrap();
+        let m = rpc(&c, "sync.manifest", &json!({ "root": root, "paths": ["src/a.txt", "mine.txt", "new.txt", "../secret.txt", "link/secret.txt"] })).await.unwrap().unwrap();
+        assert_eq!(m["exists"], true);
+        let files: Vec<_> = m["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap(), f["sha256"] != "", f["synced"] == true)).collect();
+        assert_eq!(files, [("mine.txt", true, false), ("src/a.txt", true, true), ("old.txt", false, true)]);
+        let m = rpc(&c, "sync.manifest", &json!({ "root": base.join("none").display().to_string(), "paths": ["a"] })).await.unwrap().unwrap();
+        assert_eq!((&m["exists"], m["files"].as_array().unwrap().len()), (&json!(false), 0));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[tokio::test]

@@ -117,7 +117,8 @@ export async function remoteSync(input: SyncInput, turn: SyncTurn = {}) {
   }
 
   // remote side
-  const manifest = await rpc(target.id, 'sync.manifest', { root: dest });
+  // `paths` (runner ≥ 0.23.4) keeps it to the project's files; an older runner ignores it and hashes the whole folder
+  const manifest = await rpc(target.id, 'sync.manifest', { root: dest, paths: local.map((f) => f.path) });
   const remoteRoot = String(manifest.root ?? dest);
   const remote = new Map(((manifest.files ?? []) as RemoteFile[]).map((f) => [f.path, f]));
   const changed = local.filter((f) => remote.get(f.path)?.sha256 !== f.sha256);
