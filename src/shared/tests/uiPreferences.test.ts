@@ -36,7 +36,7 @@ test('a fresh install gets the documented defaults', () => {
     showThinking: true,
     sendByCtrlEnter: false,
     sidebarVisible: true,
-    voiceEnabled: false,
+    voiceEnabled: true,
   });
 });
 
@@ -55,6 +55,14 @@ test('values stored as strings are coerced, as older versions wrote them', () =>
   const preferences = readStoredUiPreferences();
   assert.equal(preferences.showThinking, false);
   assert.equal(preferences.voiceEnabled, true);
+});
+
+test('voice stays off only when it was turned off since it is on by default', () => {
+  storeUiPreferences({ showThinking: false, voiceEnabled: false });
+  assert.equal(readStoredUiPreferences().voiceEnabled, true, 'an old blob stored the old default');
+
+  storeUiPreferences({ voiceEnabled: false, voiceChosen: true });
+  assert.equal(readStoredUiPreferences().voiceEnabled, false);
 });
 
 test('a stored value of the wrong type falls back instead of throwing', () => {
@@ -93,11 +101,11 @@ test('a cross-tab update applies every changed key at once', () => {
   const state = baseline();
   const next = uiPreferencesReducer(state, {
     type: 'set_many',
-    value: { showThinking: false, voiceEnabled: true },
+    value: { showThinking: false, voiceEnabled: false },
   });
 
   assert.equal(next.showThinking, false);
-  assert.equal(next.voiceEnabled, true);
+  assert.equal(next.voiceEnabled, false);
 });
 
 test('a cross-tab update with nothing new keeps the same object', () => {

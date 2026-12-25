@@ -50,7 +50,8 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
       return;
     }
     lastPersistedRef.current = serialized;
-    writeUserPreference('uiPreferences', preferences);
+    // `voiceChosen`: this `voiceEnabled` was written with voice on by default (isVoiceEnabled)
+    writeUserPreference('uiPreferences', { ...preferences, voiceChosen: true });
   }, [preferences]);
 
   useEffect(() => subscribeToUserPreferences(() => {

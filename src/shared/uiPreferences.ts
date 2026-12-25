@@ -28,7 +28,7 @@ const DEFAULTS: UiPreferences = {
   showThinking: true,
   sendByCtrlEnter: false,
   sidebarVisible: true,
-  voiceEnabled: false,
+  voiceEnabled: true,
 };
 
 const PREFERENCE_KEYS = Object.keys(DEFAULTS) as UiPreferenceKey[];
@@ -50,6 +50,14 @@ const parseBoolean = (value: unknown, fallback: boolean): boolean => {
 };
 
 /**
+ * Voice is on unless the user turned it off (2026-12-25). Until then it was off by default, and every toggle of any
+ * preference stored the whole blob, so an older `voiceEnabled: false` says nothing about what the user wants: only one
+ * stored with `voiceChosen` counts. Used by the reader below and by the mobile app's voice switch.
+ */
+export const isVoiceEnabled = (stored: Record<string, unknown>): boolean =>
+  stored.voiceChosen !== true || parseBoolean(stored.voiceEnabled, DEFAULTS.voiceEnabled);
+
+/**
  * Reads the stored preferences, filling in a default for anything the user has
  * never toggled. Synchronous, because the sidebar's visibility and the composer's
  * send-key are needed on the very first render.
@@ -57,10 +65,11 @@ const parseBoolean = (value: unknown, fallback: boolean): boolean => {
 export const readStoredUiPreferences = (): UiPreferences => {
   const stored = readUserPreference<Record<string, unknown>>('uiPreferences', {});
 
-  return PREFERENCE_KEYS.reduce((acc, key) => {
+  const preferences = PREFERENCE_KEYS.reduce((acc, key) => {
     acc[key] = parseBoolean(stored[key], DEFAULTS[key]);
     return acc;
   }, { ...DEFAULTS });
+  return { ...preferences, voiceEnabled: isVoiceEnabled(stored) };
 };
 
 export function uiPreferencesReducer(

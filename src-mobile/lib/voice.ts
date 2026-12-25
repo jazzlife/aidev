@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, readUserPreference, subscribeToUserPreferences, writeUserPreference } from '@/modules/chat-core';
 import { transcribeVoice } from '@/shared/api';
 import { MIN_DICTATION_HOLD_MS } from '@/shared/constants';
+import { isVoiceEnabled } from '@/shared/uiPreferences';
 import { readVoiceConfig, VOICE_CONFIG_STORAGE_KEY, VOICE_CONFIG_SYNC_EVENT, type VoiceConfig } from '@/shared/voiceConfig';
 
 /**
@@ -10,15 +11,15 @@ import { readVoiceConfig, VOICE_CONFIG_STORAGE_KEY, VOICE_CONFIG_SYNC_EVENT, typ
  * context: the `voiceEnabled` UI preference (server-synced, shared with the workbench) and a voice backend — the user's
  * own OpenAI-compatible endpoint on this device, or the runtime's proxy when `/api/voice/health` says it is configured.
  */
-type UiPreferences = Record<string, unknown> & { voiceEnabled?: boolean };
+type UiPreferences = Record<string, unknown>;
 
 export function readVoiceEnabled(): boolean {
-  return Boolean(readUserPreference<UiPreferences>('uiPreferences', {}).voiceEnabled);
+  return isVoiceEnabled(readUserPreference<UiPreferences>('uiPreferences', {}));
 }
 
 /** Used by the settings screen: turns voice on or off for this account (the workbench's switch too). */
 export function writeVoiceEnabled(enabled: boolean) {
-  writeUserPreference('uiPreferences', { ...readUserPreference<UiPreferences>('uiPreferences', {}), voiceEnabled: enabled });
+  writeUserPreference('uiPreferences', { ...readUserPreference<UiPreferences>('uiPreferences', {}), voiceEnabled: enabled, voiceChosen: true });
 }
 
 let healthRequest: Promise<boolean> | null = null;

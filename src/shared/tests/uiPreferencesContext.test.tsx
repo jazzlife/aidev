@@ -9,6 +9,7 @@ import {
   useSetUiPreference,
   useUiPreferences,
 } from '@/shared/context/UiPreferencesContext';
+import { readStoredUiPreferences } from '@/shared/uiPreferences';
 import { readUserPreference, writeUserPreference, resetUserPreferences } from '@/shared/userSettings';
 
 /**
@@ -45,11 +46,12 @@ test('a toggle persists to the single stored blob', () => {
   const { result } = renderHook(() => useSetUiPreference(), { wrapper });
 
   act(() => {
-    result.current('voiceEnabled', true);
+    result.current('voiceEnabled', false);
   });
 
   const stored = readUserPreference<Record<string, unknown>>('uiPreferences', {});
-  assert.equal(stored.voiceEnabled, true);
+  assert.equal(stored.voiceEnabled, false);
+  assert.equal(readStoredUiPreferences().voiceEnabled, false, 'turned off by the user: stays off after a reload');
 });
 
 test('a change made elsewhere is picked up', () => {

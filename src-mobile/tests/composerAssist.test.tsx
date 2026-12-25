@@ -82,7 +82,7 @@ describe('the suggestion list', () => {
 
 describe('dictation', () => {
   it('is hidden while voice is off', async () => {
-    prefs.uiPreferences = { voiceEnabled: false };
+    prefs.uiPreferences = { voiceEnabled: false, voiceChosen: true };
     render(<MicButton onText={vi.fn()} onError={vi.fn()} />);
     await settle();
     expect(screen.queryByTestId('voice-input')).toBeNull();

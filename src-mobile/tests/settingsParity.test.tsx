@@ -48,12 +48,12 @@ describe('permission rules', () => {
 
 describe('voice', () => {
   it('turns voice on in the shared UI preferences, shows the backend, and sets the read-aloud voice', async () => {
-    store.prefs.uiPreferences = { voiceEnabled: false, theme: 'x' };
+    store.prefs.uiPreferences = { voiceEnabled: false, voiceChosen: true, theme: 'x' };
     render(<VoiceSection />);
     await settle();
     expect(screen.getByTestId('voice-settings').textContent).toContain('서버 음성 연결됨');
     fireEvent.click(screen.getByRole('switch', { name: '음성' }));
-    expect(writeUserPreference).toHaveBeenCalledWith('uiPreferences', { voiceEnabled: true, theme: 'x' });
+    expect(writeUserPreference).toHaveBeenCalledWith('uiPreferences', { voiceEnabled: true, voiceChosen: true, theme: 'x' });
     await settle();
     expect(screen.getByRole('switch', { name: '음성' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.change(screen.getByLabelText('읽어 주기 목소리'), { target: { value: 'cedar' } });
