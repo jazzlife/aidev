@@ -10,7 +10,11 @@ import { useGo } from '@m/lib/nav';
 
 const DEPTH_LABEL = ['즉답', '한 파일', '기능', '심층', '설계'];
 
-/** Used by ChatScreen: one collapsed chip summarising this chat's last routing decision; tapping opens the detail sheet. */
+/**
+ * Used by ChatScreen: one collapsed chip summarising this chat's last routing decision; tapping opens the detail sheet.
+ * A new chat of an account allowed to orchestrate has the orchestration switch in front of it, until its first command is
+ * routed (2026-12-26: inside the sheet nobody found it).
+ */
 export function RouterChip({ sessionId = null }: { sessionId?: string | null }) {
   const state = useRoutingState();
   const [open, setOpen] = useState(false);
@@ -31,31 +35,28 @@ export function RouterChip({ sessionId = null }: { sessionId?: string | null }) 
   const needsLogin = (last?.plan.engine_error && last.plan.engine === 'claude') || auth.expired;
   const loginNotice = needsLogin ? 'Claude 로그인 만료 · 다시 로그인' : auth.renewSoon ? `Claude 로그인 D-${auth.daysLeft} · 갱신` : null;
   if (state.mode === 'off') return <ClaudeLoginSheet />;
+  const showSwitch = orchestration.allowed && !orchestration.locked;
   const label = state.busy ? '판정 중…' : last ? `${last.agent.name} · ${last.plan.engine ?? '-'} ${last.plan.model ?? ''} · D${last.scope.depth}${last.plan.target ? ` · ⇢ ${last.plan.target.name}` : ''}`
-    : lastRun ? `${lastRun.agent ? `${lastRun.agent} · ` : ''}${lastRun.engine ?? '-'} ${lastRun.model ?? ''}`.trim() : '자동 라우팅';
+    : lastRun ? `${lastRun.agent ? `${lastRun.agent} · ` : ''}${lastRun.engine ?? '-'} ${lastRun.model ?? ''}`.trim() : showSwitch && orchestration.enabled ? '지휘자가 나눠 맡깁니다' : '자동 라우팅';
   return (
     <>
       <ClaudeLoginSheet />
       {loginNotice ? <button type="button" onClick={() => claudeAuth.openDialog()} className={`mx-3 mb-1 self-start rounded-full border px-3 h-8 text-[12px] ${needsLogin ? 'border-danger/40 text-danger' : 'border-warn/40 text-warn'}`}>{loginNotice}</button> : null}
-      <button type="button" onClick={() => setOpen(true)} className="mx-3 mb-1 self-start max-w-[calc(100%-24px)] flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 h-8 text-[12px] text-muted">
-        <Sparkles size={13} className={state.busy ? 'm-pulse text-accent' : 'text-accent'} />
-        <span className="truncate">{label}</span>
-        {last?.fallback ? <span className="text-warn">· fallback</span> : null}
-        {orchestration.enabled ? <span className="shrink-0 text-accent">· 오케스트레이션</span> : null}
-      </button>
-      <BottomSheet open={open} onClose={() => setOpen(false)} title="라우팅">
-        {orchestration.allowed && !orchestration.locked ? (
-          <div className="mb-4" data-testid="orchestration-toggle-row">
-            <button type="button" role="switch" aria-checked={orchestration.enabled} onClick={() => orchestration.set(!orchestration.enabled)} className={`w-full flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left ${orchestration.enabled ? 'border-accent' : 'border-line'}`}>
-              <Workflow size={16} className={orchestration.enabled ? 'text-accent' : 'text-muted'} />
-              <span className="flex-1 min-w-0">
-                <span className="block text-[14px]">오케스트레이션</span>
-                <span className="block text-[12px] text-muted">지휘자가 전문 에이전트에게 나눠 맡깁니다 — 시작할 때만 정할 수 있어요</span>
-              </span>
-              <span className={`shrink-0 w-10 h-6 rounded-full p-0.5 transition-colors ${orchestration.enabled ? 'bg-accent' : 'bg-line'}`}><span className={`block w-5 h-5 rounded-full bg-surface transition-transform ${orchestration.enabled ? 'translate-x-4' : ''}`} /></span>
-            </button>
-          </div>
+      <div className="mx-3 mb-1 flex items-center gap-1.5">
+        {showSwitch ? (
+          <button type="button" role="switch" aria-checked={orchestration.enabled} disabled={state.busy} data-testid="orchestration-toggle" onClick={() => orchestration.set(!orchestration.enabled)} className={`shrink-0 flex items-center gap-1.5 rounded-full border bg-surface px-3 h-8 text-[12px] disabled:opacity-60 ${orchestration.enabled ? 'border-accent text-accent' : 'border-line text-muted'}`}>
+            <Workflow size={13} />오케스트레이션
+            <span aria-hidden="true" className={`w-7 h-4 rounded-full p-0.5 transition-colors ${orchestration.enabled ? 'bg-accent' : 'bg-line'}`}><span className={`block w-3 h-3 rounded-full bg-surface transition-transform ${orchestration.enabled ? 'translate-x-3' : ''}`} /></span>
+          </button>
         ) : null}
+        <button type="button" onClick={() => setOpen(true)} className="min-w-0 flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 h-8 text-[12px] text-muted">
+          <Sparkles size={13} className={`shrink-0 text-accent ${state.busy ? 'm-pulse' : ''}`} />
+          <span className="truncate">{label}</span>
+          {last?.fallback ? <span className="shrink-0 text-warn">· fallback</span> : null}
+          {orchestration.enabled && !showSwitch ? <span className="shrink-0 text-accent">· 오케스트레이션</span> : null}
+        </button>
+      </div>
+      <BottomSheet open={open} onClose={() => setOpen(false)} title="라우팅">
         {orchestration.locked && orchestration.enabled ? (
           <div className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-accent px-3 h-8 text-[12px] text-accent" data-testid="orchestration-badge"><Workflow size={14} />오케스트레이션 세션</div>
         ) : null}
