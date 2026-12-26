@@ -354,9 +354,18 @@ async function readTranscriptRows(jsonlPath: string, providerSessionId: string):
   return rows;
 }
 
-/** True for a row the user typed, as opposed to a tool result or an injected note. */
+/**
+ * True for a row the user typed, as opposed to a tool result or an injected note.
+ *
+ * The CLI also writes prompts of its own, named by `origin`: a background task's `<task-notification>` is a `user` row
+ * with text. Two of them can share a parent (a resumed chat reports the task stopped while the process that ran it
+ * reports it done), and read as an edit that hid the whole conversation after the first one (2026-12-26, blocker).
+ */
 function isUserPromptRow(row: AnyRecord): boolean {
   if (row.type !== 'user' || row.isMeta === true || row.isCompactSummary === true) {
+    return false;
+  }
+  if (row.origin && row.origin.kind !== 'human') {
     return false;
   }
 

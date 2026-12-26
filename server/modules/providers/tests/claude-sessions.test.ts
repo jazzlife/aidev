@@ -448,6 +448,48 @@ test('an edited prompt replaces the one it superseded instead of stacking on it'
   }
 });
 
+test('two notifications of one background task are not mistaken for an edit', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-notification-fork-'));
+  const sessionId = 'claude-notification-fork';
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${sessionId}.jsonl`);
+    const row = (type: 'user' | 'assistant', uuid: string, parentUuid: string | null, second: number, text: string, origin?: { kind: string }) => ({
+      type, uuid, parentUuid, sessionId, ...(origin ? { origin } : {}),
+      timestamp: `2026-12-26T08:00:${String(second).padStart(2, '0')}.000Z`,
+      message: { role: type, content: type === 'user' && origin ? text : [{ type: 'text', text }] },
+    });
+    const notification = (status: string) => `<task-notification>\n<task-id>t1</task-id>\n<status>${status}</status>\n<summary>watch ${status}</summary>\n</task-notification>`;
+    // The chat was resumed while the process that ran the task was still up: both report it under the same row, and
+    // the conversation goes on under the first report.
+    const rows = [
+      row('user', 'u1', null, 0, 'watch the print'),
+      row('assistant', 'a1', 'u1', 1, 'watching'),
+      row('user', 'n1', 'a1', 2, notification('stopped'), { kind: 'task-notification' }),
+      row('user', 'u2', 'n1', 3, 'sent from the phone'),
+      row('assistant', 'a2', 'u2', 4, 'answer to the phone'),
+      row('user', 'n2', 'a1', 5, notification('completed'), { kind: 'task-notification' }),
+      row('assistant', 'a3', 'n2', 6, 'the old process reports'),
+      row('user', 'u3', 'a2', 7, 'sent later', { kind: 'human' }),
+    ];
+    await writeFile(transcriptPath, `${rows.map((entry) => JSON.stringify(entry)).join('\n')}\n`, 'utf8');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
+      sessionsDb.createSession(sessionId, 'claude', tempRoot, 'Notification fork', now, now, transcriptPath);
+
+      const history = await new ClaudeSessionsProvider().fetchHistory(sessionId, { providerSessionId: sessionId });
+      const texts = history.messages.map((message) => message.content);
+      for (const text of ['watch the print', 'watching', 'sent from the phone', 'answer to the phone', 'the old process reports', 'sent later']) {
+        assert.ok(texts.includes(text), `"${text}" is shown`);
+      }
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('parallel tool calls are not mistaken for an edit', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-parallel-tools-'));
   const sessionId = 'claude-parallel-session';

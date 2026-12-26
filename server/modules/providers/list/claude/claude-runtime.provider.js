@@ -79,6 +79,10 @@ const TOOLS_REQUIRING_INTERACTION = new Set(['AskUserQuestion', 'ExitPlanMode'])
 // A stop of a process held for background work: the background tasks are stopped first, and if the CLI is still up
 // this long after its stdin closed (it waits on background agents up to the ceiling), it is closed.
 const BACKGROUND_STOP_GRACE_MS = 10_000;
+// How long a stop waits for the CLI to answer a control request (`stopTask`, `interrupt`). Once stdin is closed the SDK
+// drops them silently and they settle only when the process exits, which held the user's next messages for 55 minutes
+// (2026-12-26, blocker).
+const CONTROL_ANSWER_TIMEOUT_MS = 5_000;
 // Per query: whether its process is held open for background work after the turn, and the background tasks it
 // started that have not reported back (`task_started` / `task_notification`), so a stop can end them.
 const backgroundWork = new WeakMap();
@@ -375,6 +379,53 @@ function mapCliOptionsToSDK(options = {}) {
   return sdkOptions;
 }
 
+/** Closes a CLI that is still up a while after its stdin closed: it waits on its background work up to the ceiling. */
+function closeAfterGrace(instance) {
+  setTimeout(() => {
+    try {
+      instance.close();
+    } catch {
+      // already gone
+    }
+  }, BACKGROUND_STOP_GRACE_MS).unref?.();
+}
+
+/** Whether the CLI answered a control request in time; a refusal rejects. */
+async function isAnswered(request, timeoutMs) {
+  let timer;
+  const unanswered = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+  try {
+    return await Promise.race([request.then(() => true), unanswered]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Stops a query: its background tasks, then the turn, then its stdin. A CLI that does not answer is closed at once.
+ * Used by abortClaudeSDKSession; exported for its test.
+ *
+ * @param {Object} instance - SDK query instance
+ * @param {{ tasks?: Iterable<string>, releaseInput?: Function | null, answerTimeoutMs?: number }} options
+ */
+export async function stopQuery(instance, { tasks = [], releaseInput = null, answerTimeoutMs = CONTROL_ANSWER_TIMEOUT_MS } = {}) {
+  let answering = true;
+  for (const taskId of tasks) {
+    answering = await isAnswered(instance.stopTask(taskId), answerTimeoutMs).catch((error) => {
+      console.warn(`[Claude SDK] background task ${taskId} not stopped: ${error?.message || error}`);
+      return true;
+    });
+    if (!answering) break;
+  }
+  if (answering) answering = await isAnswered(instance.interrupt(), answerTimeoutMs);
+  // Without this the CLI stays up for the rest of the post-turn hold even though the user cancelled.
+  releaseInput?.();
+  if (!answering) {
+    console.warn('[Claude SDK] the CLI does not answer a stop; closing it');
+    instance.close();
+  }
+}
+
 /**
  * Adds a session to the active sessions map
  * @param {string} sessionId - Session identifier
@@ -402,6 +453,9 @@ function addSession(sessionId, queryInstance, writer = null, releaseInput = null
         console.error(`Error interrupting superseded run for session ${sessionId}:`, error?.message || error);
       });
     existing.releaseInput?.();
+    // One held for background work goes on with it after its stdin closed, then runs a turn of its own beside the new
+    // one, in the same transcript and on the same machines — while the new one was told that work had stopped.
+    closeAfterGrace(existing.instance);
   }
   const carried = superseding ? null : existing;
   activeSessions.set(sessionId, {
@@ -1522,37 +1576,16 @@ async function abortClaudeSDKSession(sessionId) {
     // them, so the worker shells and agents end with the stop instead of being left to the ceiling.
     const work = backgroundWork.get(session.instance);
     const held = work?.held === true;
-    if (held) {
-      for (const taskId of work.tasks) {
-        await session.instance.stopTask(taskId).catch((error) => console.warn(`[Claude SDK] background task ${taskId} not stopped: ${error?.message || error}`));
-      }
-      work.held = false;
-    }
+    if (held) work.held = false;
 
-    // Call interrupt() on the query instance
-    await session.instance.interrupt();
-
-    // Release the held stdin stream; without this the CLI stays up for the rest
-    // of the post-turn hold even though the user cancelled.
-    session.releaseInput?.();
-
-    if (held) {
-      // the CLI waits on background agents after its stdin closes: one still up after the grace is closed
-      const instance = session.instance;
-      setTimeout(() => {
-        try {
-          instance.close();
-        } catch {
-          // already gone
-        }
-      }, BACKGROUND_STOP_GRACE_MS).unref?.();
-    }
+    await stopQuery(session.instance, { tasks: held ? [...work.tasks] : [], releaseInput: session.releaseInput });
+    if (held) closeAfterGrace(session.instance);
 
     // Update session status
     session.status = 'aborted';
 
-    // Clean up session
-    removeSession(sessionId);
+    // Clean up session — unless a newer run took the entry over while this stop waited
+    if (getSession(sessionId) === session) removeSession(sessionId);
 
     return true;
   } catch (error) {
