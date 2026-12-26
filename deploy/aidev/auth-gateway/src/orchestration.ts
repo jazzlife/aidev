@@ -174,11 +174,32 @@ function usable(engines: EngineAvailability, spec: RoleSpec, label: string, note
 }
 const effortOf = (engine: Engine, effort: string | null | undefined) => (effort && EFFORT_LADDER[engine].includes(effort) ? effort : null);
 
+/** The model part of a per-model role (`계획(opus)` → `(opus)`), '' for any other role. */
+const modelPart = (role: string) => /\([^()]+\)$/.exec(role)?.[0] ?? '';
+/**
+ * One job per group of models: of the jobs the same two or more models share, only the first is kept. "기능과 UI 등 모든
+ * 부분을 opus와 astra가 상의해" was read as four jobs, so every agent stood there twice, four times over (2026-12-27).
+ */
+function onePerGroup(roles: Record<string, RoleSpec>): Record<string, RoleSpec> {
+  const groups = new Map<string, string[]>();
+  for (const role of Object.keys(roles)) if (modelPart(role)) { const job = role.slice(0, -modelPart(role).length); groups.set(job, [...(groups.get(job) ?? []), role]); }
+  const kept = { ...roles };
+  const seen = new Set<string>();
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const models = members.map((role) => `${roles[role].engine}:${roles[role].model ?? ''}`).sort().join(' ');
+    if (seen.has(models)) for (const role of members) delete kept[role];
+    seen.add(models);
+  }
+  return kept;
+}
+
 /**
  * Stage 3 (§4.1): the role-assign turn's reading → the chat's conductor and roles. Roles accumulate within the chat (a role
  * named again is replaced, `clear` drops it); a conductor on another engine than an ongoing chat's is left out (§4.0).
  * One role several models were named for ("opus, astra, neon이 상의해서 계획") is one role per model — `계획(opus)`,
- * `계획(astra)`, `계획(neon)` — so every named model works on it (12-21: one key per role kept only the last, neon).
+ * `계획(astra)`, `계획(neon)` — so every named model works on it (12-21: one key per role kept only the last, neon). The
+ * same models sharing several jobs share one (onePerGroup): the job this command names, before an earlier one's.
  */
 export function applyAssignment(store: Store, userId: number, engines: EngineAvailability, before: Orchestration | null, assignment: RoleAssignment | null, chatEngine: Engine | null): Orchestration & { notes: string[] } {
   const notes: string[] = [];
@@ -203,6 +224,7 @@ export function applyAssignment(store: Store, userId: number, engines: EngineAva
       if (spec) conductor = { engine: spec.engine, model: spec.model ?? null, effort: effortOf(spec.engine, assignment.conductor.effort) };
     }
   }
+  const assigned: Record<string, RoleSpec> = {};
   for (const item of assignment?.roles ?? []) {
     const base = item.role.trim().slice(0, 40);
     if (!base || !item.name) continue;
@@ -210,9 +232,9 @@ export function applyAssignment(store: Store, userId: number, engines: EngineAva
     const resolved = resolveName(store, userId, item.name, item.engine);
     if ('note' in resolved) { notes.push(`${role}: ${resolved.note}`); continue; }
     const spec = usable(engines, resolved.spec, role, notes);
-    if (spec) roles[role] = { engine: spec.engine, model: spec.model ?? null, effort: effortOf(spec.engine, item.effort) };
+    if (spec) assigned[role] = { engine: spec.engine, model: spec.model ?? null, effort: effortOf(spec.engine, item.effort) };
   }
-  return { conductor, roles, notes };
+  return { conductor, roles: onePerGroup({ ...assigned, ...roles }), notes };
 }
 
 /** Fable named by the user: its weekly share running out pauses the turn instead of falling back to Opus (§7.4). */
@@ -266,7 +288,10 @@ export async function routeSubtask(store: Store, userId: number, engines: Engine
 
   const reason: string[] = [];
   const roleName = input.role?.trim() || null;
-  const named = roleName ? Object.entries(orchestration.roles).find(([key]) => key.toLowerCase() === roleName.toLowerCase())?.[1] ?? null : null;
+  // a per-model role of a job since merged into another one (`기능 설계(astra)`) still runs on its model
+  const entries = Object.entries(orchestration.roles).map(([key, spec]) => ({ key: key.toLowerCase(), spec }));
+  const asked = roleName?.toLowerCase() ?? '';
+  const named = (entries.find(({ key }) => key === asked) ?? entries.find(({ key }) => modelPart(asked) && modelPart(key) === modelPart(asked)))?.spec ?? null;
   const engine = (named?.engine ?? (ENGINES.includes(parent.engine as Engine) ? parent.engine as Engine : null));
   if (!engine) return refuse('unavailable', '지휘자의 엔진을 알 수 없습니다');
   reason.push(named ? `role ${roleName}: ${engine}${named.model ? ` ${named.model}` : ''} (named by the user)` : `conductor's engine ${engine}`);

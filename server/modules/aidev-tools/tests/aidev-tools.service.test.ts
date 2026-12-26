@@ -127,6 +127,8 @@ test('an orchestration turn carries the named roles to the conductor\'s instruct
   // one job given to several models: every one of them takes part
   const joint = composeAgentInstructions(sanitizeAidevOptions({ ...validTurn, delegation: true, roles: { '계획(opus)': { engine: 'claude', model: 'opus' }, '계획(astra)': { engine: 'codex', model: 'astra' }, 디자인: { engine: 'gemini' } } })!);
   assert.match(joint, /- 계획\(astra\): Codex astra/);
-  assert.match(joint, /여러 모델에게 함께 맡긴 것이다: 그 일을 그 역할 모두에게 각각 맡겨 모두 참여시킨다/);
+  assert.match(joint, /여러 모델에게 함께 맡긴 것이다: 그 일\(상의·계획\)에는 모두 참여시킨다/);
+  // …in the consultation only: the work that follows goes to one of them, never once per model
+  assert.match(joint, /결정한 뒤의 실행\(구현·작성·수정·검증\)은 작업마다 하나에게만 맡긴다/);
   assert.doesNotMatch(text, /sessionId/);
 });

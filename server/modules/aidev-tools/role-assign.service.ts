@@ -27,6 +27,8 @@ const PROMPT = `사용자의 명령에서 "어떤 모델이 어떤 역할을 맡
 - conductor: 지휘·총괄·감독을 맡는다고 한 모델(예: "fable이 지휘하에" → {"name":"fable"}). 없으면 null.
 - roles: 역할마다 맡는 모델. role은 사용자가 쓴 역할을 짧은 명사로(예: "디자인", "코드작업", "테스트"), name은 사용자가 쓴 모델 이름 그대로(예: "neon", "opus", "sol").
 - 한 일을 여러 모델이 함께 맡으면(예: "opus, astra, neon이 상의해서 계획을 세워") 모델마다 항목을 하나씩, 같은 role로 쓴다(role은 "계획"처럼 맡은 일, "상의" 같은 방식이 아니다). 지휘자로 지정되지 않은 모델은 빠뜨리지 않는다.
+- 같은 모델들이 함께 맡는 일은 role 하나로만 쓴다. 상의할 분야나 단계를 여럿 늘어놓아도("기능과 UI 등 모든 부분을 opus와 astra가 상의해", "opus와 astra가 상의해서 구성을 정하고") 나누지 않고 대표 이름 하나(예: "계획")로 묶는다.
+- 상의 뒤의 진행·구현은 누가 하라고 모델을 따로 말했을 때만 역할로 쓴다("opus와 astra가 상의해서 계획 후 진행해" → "계획"의 opus와 astra 둘뿐).
 - 엔진을 함께 말했으면 engine("claude"|"codex"|"gemini"), 추론 강도를 말했으면 effort("low"|"medium"|"high"|"xhigh"|"max"). 말하지 않았으면 null.
 - clear: 지정을 없애라고 한 역할들. clear_all: 모든 역할 지정을 없애라고 했으면 true.
 - 이름을 바꾸거나 추측해 채우지 않는다. 모델 지정이 없으면 {"conductor":null,"roles":[],"clear":[],"clear_all":false}.

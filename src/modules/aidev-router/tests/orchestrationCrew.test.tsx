@@ -12,9 +12,6 @@ import type { SessionListStatus, SessionWorker } from '@/shared/types';
  */
 let currentStatus: SessionListStatus | null = null;
 vi.mock('@/shared/context/SessionProtectionContext', () => ({ useSessionListStatus: () => currentStatus }));
-// the chat's stored role table (session settings); the crew strip reads it once per chat
-let storedRoles: Record<string, { engine: string; model?: string | null }> | null = null;
-vi.mock('@/modules/aidev-router/api', () => ({ aidevApi: { sessionSettings: async () => ({ orchestration: storedRoles ? { conductor: null, roles: storedRoles } : undefined }) } }));
 
 const NOW = 1_000_000_000;
 const worker = (role: string | null, startedAt: number, extra: Partial<SessionWorker> = {}): SessionWorker => ({
@@ -103,33 +100,9 @@ describe('a person per sub-agent', () => {
   });
 });
 
-const ROLES = { 기획: { engine: 'claude', model: 'opus' }, 설계: { engine: 'claude', model: 'opus' }, 디자인: { engine: 'gemini', model: 'gemini-neon' }, 디자인다듬기: { engine: 'codex', model: 'astra' } };
-
-describe('named roles stay on the strip', () => {
-  it('shows every role the user named, at work when a sub-agent of that role runs and off duty otherwise', () => {
-    const crew = reconcileCrew([], crewFromStatus(running([worker('디자인', NOW - 2000, { engine: 'gemini' }), worker(null, NOW - 1000)]), true, NOW, ROLES)).crew;
-    expect(crew.map((member) => [member.role, member.pose, member.stationed])).toEqual([
-      [null, 'work', false], ['기획', 'off', true], ['설계', 'off', true], ['디자인', 'work', true], ['디자인다듬기', 'off', true], [null, 'work', false],
-    ]);
-    // 기획·설계 look alike (architect), 디자인·디자인다듬기 too (designer): each is its own person
-    expect(crew.slice(1, 5).map((member) => member.variant)).toEqual([0, 1, 0, 1]);
-  });
-  it('tells which named role just finished its task, and keeps it on the strip', () => {
-    const working = reconcileCrew([], crewFromStatus(running([worker('설계', NOW - 2000)]), true, NOW, ROLES)).crew;
-    const next = reconcileCrew(working, crewFromStatus(running([]), true, NOW, ROLES));
-    expect(next.finished).toEqual(['role:설계']);
-    expect(next.gone).toEqual([]);
-    expect(next.crew.find((member) => member.role === '설계')).toMatchObject({ pose: 'off', variant: 1 });
-  });
-  it('lets everyone sleep while the chat is paused on a usage limit', () => {
-    const paused: SessionListStatus = { running: null, stop: { kind: 'paused', detail: null, until: null } };
-    expect(crewFromStatus(paused, true, NOW, ROLES).every((member) => member.pose === 'sleep')).toBe(true);
-  });
-});
-
 describe('the crew strip', () => {
   beforeEach(() => { window.localStorage.clear(); });
-  afterEach(() => { vi.useRealTimers(); currentStatus = null; storedRoles = null; });
+  afterEach(() => { vi.useRealTimers(); currentStatus = null; });
 
   const renderCrew = async (onOpenSession = vi.fn()) => {
     const { OrchestrationCrew } = await import('@/modules/aidev-router/OrchestrationCrew');
@@ -167,20 +140,19 @@ describe('the crew strip', () => {
     expect(screen.getAllByTestId('crew-member')).toHaveLength(2);
   });
 
-  it('draws the named roles off duty at a pastime, and lets a finished one cheer and stay', async () => {
-    storedRoles = ROLES;
-    currentStatus = running([worker('설계', Date.now() - 5000, { lastProgressAt: Date.now() })], { lastProgressAt: Date.now() });
-    const { rerender, OrchestrationCrew, onOpenSession } = await renderCrew();
-    await act(async () => { await Promise.resolve(); });
-    const poses = () => screen.getAllByTestId('crew-member').map((member) => member.getAttribute('data-pose'));
-    expect(poses()).toEqual(['work', 'off', 'work', 'off', 'off']);
-    expect(screen.getAllByTestId('crew-member')[1].getAttribute('data-activity')).toMatch(/^(rest|idle|stroll|play|chat)$/);
+  it('has no one resting between tasks: a role leaves when its task is done and comes back with the next one', async () => {
     vi.useFakeTimers();
-    currentStatus = running([], { lastProgressAt: Date.now() });
-    rerender(React.createElement(OrchestrationCrew, { sessionId: 'chat-o', onOpenSession }));
-    expect(poses()).toEqual(['work', 'off', 'cheer', 'off', 'off']);
+    const task = (startedAt: number) => running([worker('계획(opus)', startedAt, { lastProgressAt: Date.now() })], { lastProgressAt: Date.now() });
+    currentStatus = task(Date.now() - 60_000);
+    const { rerender, OrchestrationCrew, onOpenSession } = await renderCrew();
+    const poll = (status: SessionListStatus) => { currentStatus = status; rerender(React.createElement(OrchestrationCrew, { sessionId: 'chat-o', onOpenSession })); };
+    const poses = () => screen.getAllByTestId('crew-member').map((member) => member.getAttribute('data-pose'));
+    poll(running([worker('계획(astra)', Date.now(), { lastProgressAt: Date.now() })], { lastProgressAt: Date.now() }));
+    expect(poses()).toEqual(['work', 'work', 'cheer']);
     await act(async () => { vi.advanceTimersByTime(CREW_LEAVE_MS + 10); });
-    expect(poses()).toEqual(['work', 'off', 'off', 'off', 'off']);
+    expect(poses()).toEqual(['work', 'work']);
+    poll(task(Date.now()));
+    expect(screen.getAllByTestId('crew-member')[1].getAttribute('title')).toContain('계획(opus)');
   });
 
   it('takes the sub-agents along without a cheer when the chat stops', async () => {

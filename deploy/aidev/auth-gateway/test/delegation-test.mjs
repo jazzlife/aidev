@@ -136,6 +136,17 @@ roleAssignAnswer = { conductor: null, roles: [{ role: '계획', name: 'opus' }, 
 res = await call('POST', '/api/aidev/route', { text: 'opus, astra, neon이 상의해서 계획을 세워', sessionId: 'chat-o', sessionEngine: 'claude' });
 assert.deepEqual(['계획(opus)', '계획(astra)', '계획(neon)'].map((role) => res.body.orchestration.roles[role]?.model), ['opus', 'astra', 'gemini-neon'], JSON.stringify(res.body.orchestration.roles));
 assert.equal('계획' in res.body.orchestration.roles, false);
+// the same models sharing several jobs share one ("기능과 UI 등 모든 부분을 opus와 astra가 상의해": one consultation, two agents)
+const joint = () => Object.keys(res.body.orchestration.roles).filter((role) => role.includes('(')).sort();
+const pair = (...jobs) => jobs.flatMap((role) => [{ role, name: 'opus' }, { role, name: 'astra' }]);
+roleAssignAnswer = { conductor: null, roles: [...pair('설계', '기능 설계', 'UI 설계'), { role: '테스트', name: 'astra' }] };
+res = await call('POST', '/api/aidev/route', { text: '기능과 UI 모두 opus와 astra가 상의하고 테스트는 astra가 해', sessionId: 'chat-o', sessionEngine: 'claude' });
+assert.deepEqual(joint(), ['계획(astra)', '계획(neon)', '계획(opus)', '설계(astra)', '설계(opus)'], 'another set of models keeps its own job');
+assert.equal(res.body.orchestration.roles.테스트.model, 'astra', 'a job of one model stays');
+// a later consultation of the same models takes the earlier one's place
+roleAssignAnswer = { conductor: null, roles: pair('배포 계획') };
+res = await call('POST', '/api/aidev/route', { text: 'opus와 astra가 배포 계획을 상의해', sessionId: 'chat-o', sessionEngine: 'claude' });
+assert.deepEqual(joint(), ['계획(astra)', '계획(neon)', '계획(opus)', '배포 계획(astra)', '배포 계획(opus)']);
 roleAssignAnswer = { conductor: null, roles: [{ role: '계획', name: 'neon' }] };
 res = await call('POST', '/api/aidev/route', { text: '계획은 neon이 해', sessionId: 'chat-o', sessionEngine: 'claude' });
 assert.deepEqual(Object.keys(res.body.orchestration.roles).filter((role) => role.startsWith('계획')), ['계획']);
@@ -206,6 +217,9 @@ assert.equal(res.body.status, 'ok', JSON.stringify(res.body));
 assert.deepEqual([res.body.plan.engine, res.body.plan.model], ['gemini', 'gemini-carbon'], 'the role named by the user');
 assert.equal(res.body.agent.name, 'frontend-react', 'the specialist judge picked it');
 assert.ok(res.body.agent.definition.prompt.length > 0);
+// a per-model role of a job merged into another keeps its model when the conductor still calls it by its old name
+res = await call('POST', '/api/aidev/route', { text: '악보 화면 구현', sessionId: 'chat-o', subtask: { parent_run_id: conductorRun, role: '기능 설계(astra)' } });
+assert.deepEqual([res.body.plan.engine, res.body.plan.model], ['codex', 'astra'], JSON.stringify(res.body));
 res = await call('POST', '/api/aidev/route', { text: '폼 검증 로직 구현', sessionId: 'chat-o', subtask: { parent_run_id: conductorRun, role: '코드작업', agent: 'backend-node' } });
 assert.deepEqual([res.body.plan.engine, res.body.plan.model, res.body.agent.name], ['claude', 'opus', 'backend-node'], 'the conductor\'s pick of specialist');
 res = await call('POST', '/api/aidev/route', { text: '테스트 작성', sessionId: 'chat-o', subtask: { parent_run_id: conductorRun, depth: 1 } });
