@@ -415,11 +415,8 @@ export type ChatMessage = {
   commandArgs?: string;
   isLocalCommand?: boolean;
   isLocalCommandStdout?: boolean;
-  isCompactSummary?: boolean;
-  /** Set on the row that stands in for a compaction, so it is drawn as one. */
+  /** Set on the row of a compaction that is running or failed, so it is drawn as one; a finished one has no row. */
   compact?: CompactionInfo;
-  /** The summary that compaction produced, folded into the row above rather than left loose. */
-  compactSummary?: string;
   isSubagentContainer?: boolean;
   /** The agent this row spawned, when it spawned one. Its presence is what makes a row a subagent container. */
   subagent?: SubagentInfo;

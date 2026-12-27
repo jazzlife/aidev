@@ -604,6 +604,9 @@ const INTERNAL_CONTENT_PREFIXES = [
   'Base directory for this skill:',
 ] as const;
 
+/** How the CLI opens the summary a compacted conversation goes on from. */
+const COMPACT_SUMMARY_OPENING = 'This session is being continued from a previous conversation';
+
 function isInternalContent(content: string): boolean {
   return INTERNAL_CONTENT_PREFIXES.some((prefix) => content.startsWith(prefix));
 }
@@ -869,11 +872,11 @@ export class ClaudeSessionsProvider implements IProviderSessions {
          * Claude stores compact summaries as synthetic "user" rows so the CLI
          * can resume the next session turn with the summary in-context.
          *
-         * For the web UI this is much more useful as assistant-authored summary
-         * text; otherwise it is both filtered by the generic internal-prefix
-         * check and visually mislabeled as a user message.
+         * It is not something the user said, so it is flagged and the UI leaves
+         * it out. On disk the CLI flags the row itself; the live stream only
+         * calls it synthetic, as it does other rows, so its opening tells.
          */
-        if (raw.isCompactSummary === true && text.trim()) {
+        if (raw.isCompactSummary === true || (raw.isSynthetic === true && text.startsWith(COMPACT_SUMMARY_OPENING))) {
           messages.push(createNormalizedMessage({
             id: baseId,
             sessionId,

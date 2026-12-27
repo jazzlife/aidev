@@ -418,10 +418,11 @@ type ClaudeSearchableMessage = {
 /**
  * Claude mixes visible chat, compact summaries, and local command wrappers into
  * the same transcript stream. Search should operate on the user-visible meaning
- * of those rows rather than the raw wrapper syntax.
+ * of those rows rather than the raw wrapper syntax. What the chat does not show
+ * is not found and names no result: the CLI's own notes and a compaction.
  */
 function extractClaudeSearchableMessage(entry: AnyRecord): ClaudeSearchableMessage | null {
-  if (!entry.message?.content || entry.isApiErrorMessage || isClaudeApiRequestRow(entry)) {
+  if (!entry.message?.content || entry.isApiErrorMessage || entry.isMeta === true || entry.isCompactSummary === true || isClaudeApiRequestRow(entry)) {
     return null;
   }
 
@@ -433,17 +434,10 @@ function extractClaudeSearchableMessage(entry: AnyRecord): ClaudeSearchableMessa
   if (typeof entry.message.content === 'string') {
     const content = String(entry.message.content);
 
-    if (entry.isCompactSummary === true && content.trim()) {
-      return {
-        text: content,
-        role: 'assistant',
-      };
-    }
-
     const localCommand = parseClaudeLocalCommandPayload(content);
     if (localCommand) {
       const displayText = buildClaudeLocalCommandDisplayText(localCommand);
-      return displayText
+      return displayText && localCommand.commandName.trim() !== '/compact'
         ? {
             text: displayText,
             role: 'user',
@@ -454,7 +448,7 @@ function extractClaudeSearchableMessage(entry: AnyRecord): ClaudeSearchableMessa
     const localCommandStdout = extractTaggedContent(content, 'local-command-stdout');
     if (localCommandStdout !== null) {
       const stdoutText = stripAnsiSequences(localCommandStdout).trim();
-      return stdoutText
+      return stdoutText && stdoutText !== 'Compacted'
         ? {
             text: stdoutText,
             role: 'assistant',
@@ -475,13 +469,6 @@ function extractClaudeSearchableMessage(entry: AnyRecord): ClaudeSearchableMessa
   const text = extractClaudeText(entry.message.content);
   if (!text) {
     return null;
-  }
-
-  if (entry.isCompactSummary === true) {
-    return {
-      text,
-      role: 'assistant',
-    };
   }
 
   if (isInternalContent(text)) {
@@ -1027,16 +1014,6 @@ async function parseClaudeSessionMatches(
         }
 
         const { text, role } = searchableMessage;
-
-        /**
-         * Claude compact summaries are the most faithful session-summary source
-         * after a `/compact` because they describe the post-compaction state that
-         * the resumed session actually continues from. Prefer them over generic
-         * fallback user text when present.
-         */
-        if (entry.isCompactSummary === true) {
-          state.resolvedSummary = text;
-        }
 
         if (role === 'user') {
           state.fallbackUserText = text;

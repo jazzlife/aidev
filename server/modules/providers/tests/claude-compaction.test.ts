@@ -89,7 +89,7 @@ test('a failed compaction says so, with the reason when there is one', () => {
   assert.equal(failed.compact?.error, 'context still too large');
 });
 
-test('the summary keeps its flag, so the client can fold it into the row', () => {
+test('the summary is flagged so the client leaves it out, in the live stream too, where the CLI only calls it synthetic', () => {
   const [row] = provider.normalizeMessage({
     type: 'user',
     isCompactSummary: true,
@@ -98,6 +98,10 @@ test('the summary keeps its flag, so the client can fold it into the row', () =>
 
   assert.equal(row.role, 'assistant');
   assert.equal(row.isCompactSummary, true);
+
+  const live = (content: string) => provider.normalizeMessage({ type: 'user', isSynthetic: true, message: { role: 'user', content } }, SESSION_ID)[0];
+  assert.equal(live('This session is being continued from a previous conversation that ran out of context.').isCompactSummary, true);
+  assert.equal(live('<task-notification>done</task-notification>').isCompactSummary, undefined);
 });
 
 test('the /compact the platform sends to an idle chat is not shown as the user\'s message; other commands are', () => {

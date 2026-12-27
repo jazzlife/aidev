@@ -90,3 +90,28 @@ test('conversation search without any ripgrep binary scans transcripts in Node (
     assert.equal(miss.indexOf('event: result'), -1);
   });
 });
+
+test('a compacted Claude chat is found by what was said, not by its compaction summary, and is not named after it', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const sessionId = 'compacted-session';
+    const transcriptPath = path.join(path.dirname(workspacePath), `${sessionId}.jsonl`);
+    const user = (content: string, extra = {}) => ({ type: 'user', sessionId, timestamp: '2026-12-27T08:00:00.000Z', message: { role: 'user', content }, ...extra });
+    await writeFile(transcriptPath, [
+      user('paint the lantern button'),
+      { type: 'system', subtype: 'compact_boundary', sessionId, compactMetadata: { trigger: 'manual' } },
+      user('This session is being continued from a previous conversation. Summary: lantern, xylophone', { isCompactSummary: true }),
+      user('<local-command-caveat>The command below was run directly</local-command-caveat>', { isMeta: true }),
+      user('<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>'),
+      user('<local-command-stdout>Compacted </local-command-stdout>'),
+    ].map((entry) => JSON.stringify(entry)).join('\n'));
+    projectsDb.createProjectPath(workspacePath);
+    sessionsDb.createSession(sessionId, 'claude', workspacePath, undefined, undefined, undefined, transcriptPath);
+    const search = async (query: string) => (await fetch(`${baseUrl}/api/providers/search/sessions?q=${query}&limit=50`)).text();
+
+    const hit = await search('lantern');
+    assert.ok(hit.includes('event: result'), hit.slice(0, 300));
+    assert.ok(hit.includes('paint the lantern button'));
+    assert.doesNotMatch(hit, /being continued|\/compact/);
+    assert.doesNotMatch(await search('xylophone'), /event: result/);
+  });
+});

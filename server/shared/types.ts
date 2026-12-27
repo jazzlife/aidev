@@ -417,7 +417,7 @@ export type NormalizedMessage = {
    *
    * Current Claude usage:
    * - local slash commands expose parsed command fields
-   * - compact summaries are flagged so the UI can treat them differently later
+   * - compact summaries are flagged so the UI leaves them out
    */
   displayText?: string;
   commandName?: string;
@@ -426,7 +426,7 @@ export type NormalizedMessage = {
   isLocalCommand?: boolean;
   isLocalCommandStdout?: boolean;
   isCompactSummary?: boolean;
-  /** Set on the row that stands in for a compaction, so the UI can draw it as one. */
+  /** Set on the row that stands in for a compaction; the UI draws it only while it runs or when it failed. */
   compact?: CompactionInfo;
   images?: unknown;
   /** Non-image files attached to a user turn after provider history normalization. */
