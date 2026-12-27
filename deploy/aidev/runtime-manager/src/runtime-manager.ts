@@ -25,7 +25,9 @@ const labels = (name: string) => ({ [label]: name, [managedLabel]: 'true' });
 // One user's runaway stays inside their runtime: 2026-12-11 a script that kept re-spawning itself started 569 node
 // processes (18 GB) and the host's OOM killer took down runtimes, laya and supabase with it. Busiest runtime so far:
 // 348 processes, 3.2 GB. Given at create, and applied in place to a runtime made before (no restart).
-const RUNTIME_LIMITS = { Memory: 10 * 1024 ** 3, MemorySwap: 12 * 1024 ** 3, PidsLimit: 2048 };
+// PidsLimit counts threads, and tools start some per core (24): a few chats running tests reached 1,645 of the 2,048 it was
+// until 2026-12-27, with nothing left behind. Memory is what stops a runaway: those 569 processes were 18 GB.
+const RUNTIME_LIMITS = { Memory: 10 * 1024 ** 3, MemorySwap: 12 * 1024 ** 3, PidsLimit: 8192 };
 fs.mkdirSync(keyDir, { recursive: true, mode: 0o700 });
 if (!/^v1\.\d+$/.test(apiVersion)) throw new Error('Invalid Docker API version');
 
