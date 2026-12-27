@@ -110,7 +110,9 @@ probe() { docker exec "$1" node -e "fetch('http://127.0.0.1:3001/health',{signal
 # cannot be read the runtime counts as busy — 2026-11-09 a drain restart read "no live sessions" while a queued turn the
 # server had started ran with no browser attached, and cut it off mid-work. Only a runtime too old to have the endpoint
 # (404) is judged by its open browser connections. `--force` restarts regardless.
-busy_count() { docker exec "$1" node -e '
+# Each look has a time limit: in a runtime at its process limit the command starts and never ends (2026-12-27: a ship's
+# drain hung on one for 8 hours, holding the release lock). No answer counts as busy.
+busy_count() { timeout -k 5 30 docker exec "$1" node -e '
   const fs = require("fs");
   const open = () => { let n = 0; for (const l of fs.readFileSync("/proc/net/tcp", "utf8").split("\n").slice(1)) { const f = l.trim().split(/\s+/); if (f.length > 3 && f[1].endsWith(":0BB9") && f[3] === "01") n++; } return n; };
   (async () => {
@@ -124,7 +126,7 @@ busy_count() { docker exec "$1" node -e '
       console.log(sessions.length);
     } catch { console.log(1); }
   })()' 2>/dev/null || echo 1; }
-running_release() { docker exec "$1" cat /tmp/aidev-release 2>/dev/null || echo '?'; }
+running_release() { timeout -k 5 15 docker exec "$1" cat /tmp/aidev-release 2>/dev/null || echo '?'; }
 restart_one() { # <container> <want>  (runs in a subshell under xargs)
   local c="$1" want="$2" t0; t0=$(date +%s)
   docker restart -t 10 "$c" >/dev/null 2>&1 || { echo "FAIL $c: docker restart failed"; return 1; }

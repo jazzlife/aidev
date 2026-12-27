@@ -7,6 +7,17 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
+// As the container's first process this only starts the server under bash and waits. What an agent's tools leave behind
+// when they end (Chrome, vitest, esbuild …) goes to the first process, which has to collect it; Node never does. 2026-12-27:
+// 1,774 such leftovers filled a runtime's 2,048-process limit and no agent could start any more. bash collects them, passes
+// a stop on to the server and ends with the server's exit code.
+const SUPERVISE = `"$@" & server=$!
+trap 'kill -TERM $server 2>/dev/null' TERM
+trap 'kill -INT $server 2>/dev/null' INT
+while kill -0 $server 2>/dev/null; do wait $server; code=$?; done
+exit $code`;
+if (process.pid === 1 && fs.existsSync('/bin/bash')) process.execve('/bin/bash', ['bash', '-c', SUPERVISE, 'aidev-init', process.execPath, ...process.argv.slice(1)], process.env);
+
 const APP = fs.realpathSync('/srv/app/current');
 const release = fs.readFileSync(`${APP}/RELEASE`, 'utf8').trim();
 console.log(`[aidev] runtime starting release ${release} from ${APP}`);
