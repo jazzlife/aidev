@@ -17,6 +17,7 @@ import {
   SESSION_MEMORY_TURNS_TABLE_SCHEMA_SQL,
   VOICE_MESSAGES_TABLE_SCHEMA_SQL,
   HIDDEN_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL,
+  UNATTENDED_RUNS_TABLE_SCHEMA_SQL,
   SESSIONS_TABLE_SCHEMA_SQL,
   USER_PREFERENCES_TABLE_SCHEMA_SQL,
   USER_NOTIFICATION_PREFERENCES_TABLE_SCHEMA_SQL,
@@ -568,6 +569,8 @@ export const runMigrations = (db: Database) => {
     db.exec(SESSION_MEMORY_TABLE_SCHEMA_SQL);
     db.exec(VOICE_MESSAGES_TABLE_SCHEMA_SQL);
     db.exec(HIDDEN_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);
+    db.exec(UNATTENDED_RUNS_TABLE_SCHEMA_SQL);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_unattended_runs_project ON unattended_runs(project_path)');
 
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');

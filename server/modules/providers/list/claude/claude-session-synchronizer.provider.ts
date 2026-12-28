@@ -12,10 +12,14 @@ import {
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 import { findAgentCliParent } from '@/modules/providers/services/agent-cli-launches.service.js';
+import { fileUnattendedRun } from '@/modules/providers/services/unattended-runs.service.js';
+import type { EngineEntry } from '@/modules/providers/services/unattended-runs.service.js';
 
 type ParsedSession = {
   sessionId: string;
   projectPath: string;
+  /** How the engine was started, as its transcript tells. */
+  entry: EngineEntry;
   sessionName?: string;
 };
 
@@ -65,18 +69,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         continue;
       }
 
-      const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
-        parsed.sessionId,
-        this.provider,
-        parsed.projectPath,
-        parsed.sessionName,
-        timestamps.createdAt,
-        timestamps.updatedAt,
-        filePath,
-        findAgentCliParent(this.provider, parsed.projectPath, timestamps.createdAt, timestamps.updatedAt)
-      );
-      processed += 1;
+      if (await this.indexSession(filePath, parsed)) {
+        processed += 1;
+      }
     }
 
     return processed;
@@ -99,16 +94,33 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const timestamps = await readFileTimestamps(filePath);
+    return this.indexSession(filePath, parsed);
+  }
+
+  /** Upserts the session row; null for a run a program started on its own, which is filed instead (unattended-runs). */
+  private async indexSession(filePath: string, parsed: ParsedSession): Promise<string | null> {
+    const { createdAt, updatedAt } = await readFileTimestamps(filePath);
+    if (fileUnattendedRun({
+      provider: this.provider,
+      providerSessionId: parsed.sessionId,
+      folder: parsed.projectPath,
+      jsonlPath: filePath,
+      entry: parsed.entry,
+      createdAt,
+      updatedAt,
+    })) {
+      return null;
+    }
+
     return sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
       parsed.sessionName,
-      timestamps.createdAt,
-      timestamps.updatedAt,
+      createdAt,
+      updatedAt,
       filePath,
-      findAgentCliParent(this.provider, parsed.projectPath, timestamps.createdAt, timestamps.updatedAt)
+      findAgentCliParent(this.provider, parsed.projectPath, createdAt, updatedAt)
     );
   }
 
@@ -131,6 +143,9 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       return {
         sessionId,
         projectPath,
+        // `claude -p` and the Python SDK are never this server's; the TypeScript SDK runs its chats too
+        entry: data.entrypoint === 'sdk-cli' || data.entrypoint === 'sdk-py' ? 'program' as const
+          : data.entrypoint === 'sdk-ts' ? 'sdk' as const : 'person' as const,
       };
     });
 

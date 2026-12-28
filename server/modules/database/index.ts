@@ -40,3 +40,6 @@ export type { MemoryFact, MemoryTurn } from './repositories/session-memory.db.js
 // voiceMessagesDb: used by providers (sessions.service) to keep and show what was said in a chat's voice chat.
 export { voiceMessagesDb } from './repositories/voice-messages.db.js';
 export type { VoiceMessageRow } from './repositories/voice-messages.db.js';
+// unattendedRunsDb: used by providers (unattended-runs.service) to keep the conversations programs ran on their own with the project and folder they belong to.
+export { unattendedRunsDb } from './repositories/unattended-runs.db.js';
+export type { UnattendedRunRow } from './repositories/unattended-runs.db.js';

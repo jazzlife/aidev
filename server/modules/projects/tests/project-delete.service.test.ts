@@ -11,7 +11,7 @@ const workspaceRoot = await mkdtemp(path.join(process.cwd(), '.project-delete-te
 process.env.WORKSPACES_ROOT = workspaceRoot;
 process.env.PROJECTS_HOME = workspaceRoot;
 
-const { projectsDb, sessionsDb } = await import('@/modules/database/index.js');
+const { projectsDb, sessionsDb, unattendedRunsDb } = await import('@/modules/database/index.js');
 const { deleteOrArchiveProject } = await import('@/modules/projects/services/project-delete.service.js');
 const { AppError } = await import('@/shared/utils.js');
 
@@ -35,6 +35,7 @@ projectsDb.updateProjectIsArchivedById = (projectId: string, isArchived: boolean
 };
 sessionsDb.getSessionsByProjectPathIncludingArchived = () => [];
 sessionsDb.deleteSessionsByProjectPath = () => undefined as never;
+unattendedRunsDb.listByProject = () => [];
 
 beforeEach(() => { rows = []; });
 after(async () => { await rm(workspaceRoot, { recursive: true, force: true }); });

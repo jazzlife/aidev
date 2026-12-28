@@ -381,6 +381,28 @@ CREATE TABLE IF NOT EXISTS hidden_provider_sessions (
 );
 `;
 
+/**
+ * Conversations of engine CLIs that a program ran on its own (a scheduled job, a
+ * service that runs `claude -p` in a fresh folder each time), in a folder that is
+ * no project. They are no chats and are never listed, but none is left behind:
+ * each belongs to the project whose program ran it (`project_path`, NULL while
+ * unknown) and to the folder it ran in, and its transcript is deleted with either.
+ */
+export const UNATTENDED_RUNS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS unattended_runs (
+    provider_session_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    run_folder TEXT NOT NULL,
+    jsonl_path TEXT NOT NULL,
+    project_path TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (provider_session_id, provider),
+    FOREIGN KEY (project_path) REFERENCES projects(project_path)
+    ON DELETE SET NULL
+    ON UPDATE CASCADE
+);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -436,4 +458,6 @@ ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
 
 ${HIDDEN_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${UNATTENDED_RUNS_TABLE_SCHEMA_SQL}
 `;
