@@ -78,11 +78,13 @@ function WorkbenchLayout(props: WorkbenchLayoutProps) {
   const compactLive = useDeviceTier() === 'mobile';
   const live = useLiveWindows();
   const liveOn = (id: string) => Boolean(live[id]?.open && live[id].mode !== 'min');
-  // Tablet drawer for sessions; closes itself once a session is picked.
+  // Tablet drawer for sessions; closes itself once a chat is opened or a new one is started. Opening a folder also
+  // selects its project (and clears the chat), but that is still looking through the list: the drawer stays.
   const [drawerOpen, setDrawerOpen] = useState(false);
   // no project yet: which tool fills the main area beside the sessions list (PC pairing or the agent catalog), if any
   const [emptyView, setEmptyView] = useState<'targets' | 'catalog' | null>(null);
-  useEffect(() => { setDrawerOpen(false); }, [selectedSession?.id, selectedProject?.projectId]);
+  useEffect(() => { if (selectedSession?.id) setDrawerOpen(false); }, [selectedSession?.id]);
+  useEffect(() => { setDrawerOpen(false); }, [newSessionTrigger]);
   useEffect(() => {
     if (!drawerOpen) return undefined;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setDrawerOpen(false); };
@@ -244,7 +246,8 @@ function WorkbenchLayout(props: WorkbenchLayoutProps) {
     );
     return (
       <div className="relative flex h-full min-h-0">
-        <div className="aidev-chrome shrink-0 border-r border-border overflow-hidden" style={{ width: layout.sideWidth }}>{sessionsPanel}</div>
+        {/* opening a folder here selects its project, and a tablet's list then moves into the drawer: keep it open */}
+        <div className="aidev-chrome shrink-0 border-r border-border overflow-hidden" style={{ width: layout.sideWidth }} onClick={isTablet ? () => setDrawerOpen(true) : undefined}>{sessionsPanel}</div>
         <SplitHandle edge="right" size={layout.sideWidth} min={200} max={isTablet ? 480 : 600} onSize={(size) => layoutStore.patch(tier, { sideWidth: size })} />
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="aidev-chrome flex h-10 shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-2" data-testid="workbench-empty-bar">
@@ -317,7 +320,7 @@ function WorkbenchLayout(props: WorkbenchLayoutProps) {
         <div className={`absolute inset-0 z-40 transition-[visibility] duration-150 ${drawerOpen ? 'visible' : 'invisible pointer-events-none'}`} aria-hidden={!drawerOpen}>
           <button type="button" aria-label="세션 닫기" tabIndex={drawerOpen ? 0 : -1} onClick={() => setDrawerOpen(false)} className={`absolute inset-0 bg-background/60 transition-opacity duration-150 ${drawerOpen ? 'opacity-100' : 'opacity-0'}`} />
           <div className={`aidev-chrome absolute left-0 top-0 bottom-0 max-w-[85vw] bg-background shadow-xl transition-transform duration-150 ease-out flex ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`} style={{ width: layout.sideWidth }}>
-            {/* closes on backdrop tap, Escape, or once a session is picked */}
+            {/* closes on backdrop tap, Escape, or once a chat is opened or started */}
             <div className="flex-1 min-w-0 min-h-0">{sessionsPanel}</div>
             <SplitHandle edge="right" size={layout.sideWidth} min={200} max={480} onSize={(size) => layoutStore.patch('tablet', { sideWidth: size })} />
           </div>
