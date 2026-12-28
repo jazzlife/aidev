@@ -15,9 +15,9 @@ import {
   owningProject,
 } from '@/modules/providers/services/unattended-runs.service.js';
 
-/** A home of its own, with the project "study" registered. */
+/** A home of its own, with the project "study" registered. Not in the temp folder, whose runs are never listed. */
 async function withHome(run: (home: string, project: string) => Promise<void>): Promise<void> {
-  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'unattended-')));
+  const home = await realpath(await mkdtemp(path.join(process.cwd(), '.unattended-test-')));
   const previous = { database: process.env.DATABASE_PATH, homedir: os.homedir };
   closeConnection();
   process.env.DATABASE_PATH = path.join(home, 'auth.db');
