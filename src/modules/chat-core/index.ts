@@ -18,6 +18,7 @@ export { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 export type { SessionStore, SessionSlot, SessionStatus } from '@/modules/chat/hooks/useSessionStore';
 export { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
 export { parseToolPayload, summarizeDiff, calculateDiff } from '@/modules/chat/utils/messageTransforms';
+export { withoutCompactions } from '@/modules/chat/utils/compactionRows';
 export { splitStreamingMarkdown } from '@/modules/chat/utils/streamingMarkdown';
 export { normalizeInlineCodeFences, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 export { WebSocketProvider, useWebSocket } from '@/shared/context/WebSocketContext';

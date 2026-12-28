@@ -42,9 +42,11 @@ const api = {
 
 vi.mock('@/modules/chat-core', async () => {
   const permissions = await vi.importActual<typeof import('@/modules/chat/utils/chatPermissions')>('@/modules/chat/utils/chatPermissions');
+  const { withoutCompactions } = await vi.importActual<typeof import('@/modules/chat/utils/compactionRows')>('@/modules/chat/utils/compactionRows');
   hoisted.sendMessage = vi.fn();
   return {
     api,
+    withoutCompactions,
     parseToolPayload: (value: unknown) => value,
     buildClaudeToolPermissionEntry: permissions.buildClaudeToolPermissionEntry,
     // no Settings default in these tests: the engine's own default decides
@@ -149,6 +151,27 @@ describe('chat screen', () => {
     act(() => voiceHost.current!.holdInComposer('저장소 초기화해'));
     expect((screen.getByPlaceholderText('명령을 입력하세요') as HTMLTextAreaElement).value).toBe('쓰던 글 저장소 초기화해');
     expect(sent()).toHaveLength(1);
+  });
+
+  it('never shows the summary of a compaction, nor gives it to the voice; one that runs or failed is a short note', async () => {
+    const row = (id: string, over: Partial<NormalizedMessage>) => userTurn({ id, role: 'assistant', transcriptAnchorId: undefined, ...over });
+    const history = [
+      userTurn(),
+      row('a1', { content: '고쳤습니다.' }),
+      row('c1', { content: 'Compacted · manual · 335k → 10k tokens', compact: { phase: 'done' } }),
+      row('c2', { content: 'This session is being continued from a previous conversation. Summary: everything', isCompactSummary: true }),
+    ];
+    act(() => store.set('s1', history));
+    open();
+    await settle();
+    expect(screen.getByText('고쳤습니다.')).toBeTruthy();
+    expect(screen.queryByText(/being continued|Compacted/)).toBeNull();
+    expect(voiceHost.current!.rows()).toEqual([{ kind: 'user' }, { kind: 'agent', text: '고쳤습니다.' }]);
+
+    act(() => store.set('s1', [...history, row('c3', { content: 'Compacting conversation…', compact: { phase: 'running' } })]));
+    expect(screen.getByTestId('compaction-note').textContent).toBe('대화를 압축하는 중…');
+    act(() => store.set('s1', [...history, row('c3', { content: 'Compacting conversation…', compact: { phase: 'running' } }), row('c4', { content: 'Compaction failed', compact: { phase: 'failed' } })]));
+    expect(screen.getByTestId('compaction-note').textContent).toBe('대화를 압축하지 못했습니다');
   });
 
   it('reads the conversation again after the socket reconnects, so turns another device ran meanwhile show up', async () => {

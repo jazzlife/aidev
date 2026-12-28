@@ -5,6 +5,7 @@
 
 import type { ChatMessage,NormalizedMessage,SubagentActivity } from '@/shared/types';
 import { formatUsageLimitText } from '@/modules/chat/utils/chatFormatting';
+import { withoutCompactions } from '@/modules/chat/utils/compactionRows';
 
 function formatToolResultContent(content: unknown): string {
   const text = typeof content === 'string' ? content : JSON.stringify(content);
@@ -78,41 +79,8 @@ function parseTaskNotification(content: string): ParsedTaskNotification | null {
  * transcript artifacts such as local slash commands are
  * intentionally preserved and annotated so they can render like normal chat.
  */
-/**
- * Keeps a compaction out of the conversation: its numbers and its summary are the engine's bookkeeping, and most run in
- * the background after a turn. A row is drawn only while one keeps the reader waiting in the middle of a turn, or when
- * it failed; the end of the compaction takes the waiting row away.
- *
- * Returns true when the row was handled here and the caller should move on.
- */
-function handleCompactionRow(
-  msg: NormalizedMessage,
-  converted: ChatMessage[],
-  sharedMetadata: Partial<ChatMessage>,
-): boolean {
-  if (msg.isCompactSummary) {
-    return true;
-  }
-  if (!msg.compact) {
-    return false;
-  }
-
-  const waiting = converted.map((row) => row.compact?.phase).lastIndexOf('running');
-  if (waiting !== -1) {
-    converted.splice(waiting, 1);
-  }
-  if (msg.compact.phase !== 'done') {
-    converted.push({
-      type: 'assistant',
-      content: msg.content || '',
-      timestamp: msg.timestamp,
-      ...sharedMetadata,
-    });
-  }
-  return true;
-}
-
-export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMessage[] {
+export function normalizedToChatMessages(allMessages: NormalizedMessage[]): ChatMessage[] {
+  const messages = withoutCompactions(allMessages);
   const converted: ChatMessage[] = [];
 
   // First pass: collect tool results for attachment, and fold live subagent
@@ -231,10 +199,6 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       voice: msg.voice,
       compact: msg.compact,
     };
-
-    if (handleCompactionRow(msg, converted, sharedMetadata)) {
-      continue;
-    }
 
     switch (msg.kind) {
       case 'text': {

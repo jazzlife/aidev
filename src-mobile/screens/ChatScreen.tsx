@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { Clock, Download, Gauge, GitBranch, MoreHorizontal, Search } from 'lucide-react';
 
-import { api, grantClaudeToolPermission, buildClaudeToolPermissionEntry, useChatRealtimeHandlers, useSessionStore, useWebSocket, type LLMProvider, type NormalizedMessage, type PendingPermissionRequest, type ProjectSession } from '@/modules/chat-core';
+import { api, grantClaudeToolPermission, buildClaudeToolPermissionEntry, useChatRealtimeHandlers, useSessionStore, useWebSocket, withoutCompactions, type LLMProvider, type NormalizedMessage, type PendingPermissionRequest, type ProjectSession } from '@/modules/chat-core';
 import { aidevApi, chatRouteOf, designHoldFor, GENERALIST, isOrchestrationChat, routingStore, sessionKey, shouldAskClarify, useAidevRouting, useDelegatePauses, useDesignHolds, useEscalation, usePrejudge, useReturnFromHandoff, useRoutingState, ReturnCard, VerificationCard, type AidevSendDecoration, type Engine } from '@/modules/aidev-router';
 import { isAidevEngine, parseProviderUsageLimit } from '@/shared/utils';
 import { hydrateChatDrafts, readQueuedMessages, subscribeToChatDrafts, writeQueuedMessages, type StoredQueuedMessage } from '@/shared/chatDrafts';
@@ -52,6 +52,8 @@ type DispatchOptions = { interrupt?: boolean; options?: Record<string, unknown>;
 const attachmentLabel = (names: string[]) => `첨부 ${names.length}개 (${names.slice(0, 3).join(', ')}${names.length > 3 ? ' …' : ''})`;
 const isImage = (a: { mimeType?: string; name?: string; path?: string }) => Boolean(a.mimeType?.startsWith('image/')) || /\.(gif|jpe?g|png|webp|heic)$/i.test(a.name || a.path || '');
 const PROVIDER_KEY = 'm.provider';
+/** One array for "no chat yet", so the transcript does not re-render for it. */
+const NO_MESSAGES: NormalizedMessage[] = [];
 const createQueuedId = () => `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 /** The session's command queue (shared with the workbench); a turn queued by an older client gets its place as id. */
 const readQueue = (sessionId: string | null): StoredQueuedMessage[] => (sessionId ? readQueuedMessages(sessionId).map((turn, index) => ({ ...turn, id: turn.id ?? `queued-${index}` })) : []);
@@ -522,7 +524,9 @@ export function ChatScreen() {
     }
   };
 
-  const messages = sessionId ? sessionStore.getMessages(sessionId) : [];
+  const storedMessages = sessionId ? sessionStore.getMessages(sessionId) : NO_MESSAGES;
+  // a compaction's summary is not part of the conversation: not in the list, the export or what is read aloud
+  const messages = useMemo(() => withoutCompactions(storedMessages), [storedMessages]);
   const todos = useMemo(() => latestTodos(messages), [messages]);
   // an echo's image previews go once the server's copy has replaced it
   useEffect(() => {

@@ -69,6 +69,10 @@ export const MessageBubble = memo(function MessageBubble({ message, result, onLo
       </div>
     );
   }
+  // a compaction the reader is waiting for, or one that failed: a note, not something the agent said
+  if (message.compact) {
+    return <div className={`px-4 py-1 text-[12px] ${message.compact.phase === 'failed' ? 'text-danger' : 'text-muted m-pulse'}`} data-testid="compaction-note">{message.compact.phase === 'failed' ? `대화를 압축하지 못했습니다${message.compact.error ? `: ${message.compact.error}` : ''}` : '대화를 압축하는 중…'}</div>;
+  }
   if (message.kind === 'text' || message.kind === 'stream_delta') {
     return (
       <div className="m-selectable px-3 py-1" {...press}>
