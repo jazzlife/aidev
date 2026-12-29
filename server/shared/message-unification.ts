@@ -1,5 +1,5 @@
 import type { AnyRecord, NormalizedMessage } from '@/shared/types.js';
-import { readObjectRecord } from '@/shared/utils.js';
+import { readObjectRecord, truncateToolOutput } from '@/shared/utils.js';
 
 /**
  * Cross-provider unification of the two interaction surfaces that Claude and
@@ -305,15 +305,6 @@ function readChecklistSignature(message: NormalizedMessage): string {
  */
 const MAX_TOOL_RESULT_CONTENT = 40_000;
 
-function truncateOutput(value: string): string {
-  if (value.length <= MAX_TOOL_RESULT_CONTENT) {
-    return value;
-  }
-
-  const omitted = value.length - MAX_TOOL_RESULT_CONTENT;
-  return `${value.slice(0, MAX_TOOL_RESULT_CONTENT)}\n… ${omitted} more characters`;
-}
-
 /**
  * Applies the same cap to every string inside a provider's structured result.
  *
@@ -324,7 +315,7 @@ function truncateOutput(value: string): string {
  */
 function truncateNestedOutput(value: unknown): unknown {
   if (typeof value === 'string') {
-    return truncateOutput(value);
+    return truncateToolOutput(value, MAX_TOOL_RESULT_CONTENT);
   }
 
   if (Array.isArray(value)) {
@@ -350,7 +341,7 @@ function capToolResult(message: NormalizedMessage): void {
   }
 
   if (typeof result.content === 'string') {
-    result.content = truncateOutput(result.content);
+    result.content = truncateToolOutput(result.content, MAX_TOOL_RESULT_CONTENT);
   }
   if (result.toolUseResult !== undefined) {
     result.toolUseResult = truncateNestedOutput(result.toolUseResult);

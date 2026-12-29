@@ -548,6 +548,59 @@ test('parallel tool calls are not mistaken for an edit', { concurrency: false },
   }
 });
 
+test('images a tool returned are not kept, live or from the transcript; an attached one is', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-tool-images-'));
+  const sessionId = 'claude-tool-images-session';
+  const picture = 'QUJD'.repeat(50_000);
+  const image = () => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: picture } });
+  const call = (id: string, parentUuid: string) => ({
+    type: 'assistant', uuid: `call-${id}`, parentUuid, sessionId, timestamp: '2026-12-29T10:00:01.000Z',
+    message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: {} }] },
+  });
+  const result = (id: string, toolUseResult: unknown) => ({
+    type: 'user', uuid: `result-${id}`, parentUuid: `call-${id}`, sessionId, timestamp: '2026-12-29T10:00:02.000Z',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'shot 1' }, image()] }] },
+    toolUseResult,
+  });
+
+  try {
+    const transcriptPath = path.join(tempRoot, `${sessionId}.jsonl`);
+    const rows = [
+      {
+        type: 'user', uuid: 'q1', parentUuid: null, sessionId, timestamp: '2026-12-29T10:00:00.000Z',
+        message: { role: 'user', content: [{ type: 'text', text: 'like this' }, image()] },
+      },
+      call('read', 'q1'),
+      result('read', { type: 'image', file: { base64: picture, type: 'image/png' } }),
+      call('shot', 'result-read'),
+      result('shot', [image()]),
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      projectsDb.createProjectPath(tempRoot);
+      sessionsDb.createSession(sessionId, 'claude', tempRoot, 'Tool images', now, now, transcriptPath);
+
+      const provider = new ClaudeSessionsProvider();
+      const { messages } = await provider.fetchHistory(sessionId, { providerSessionId: sessionId });
+      assert.deepEqual(messages.find((message) => message.role === 'user')?.images, [{ data: `data:image/png;base64,${picture}` }]);
+      const calls = messages.filter((message) => message.kind === 'tool_use');
+      assert.equal(calls.length, 2);
+      for (const message of calls) {
+        assert.match(String(message.toolResult?.content), /shot 1/);
+        assert.equal(JSON.stringify(message).includes('QUJD'), false);
+      }
+
+      const live = provider.normalizeMessage(result('live', undefined), sessionId);
+      assert.match(String(live[0]?.content), /shot 1/);
+      assert.equal(JSON.stringify(live).includes('QUJD'), false);
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('API request rows Claude Code writes beside the conversation are not read as chat', { concurrency: false }, async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-api-request-rows-'));
   const sessionId = 'claude-api-request-session';

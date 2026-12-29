@@ -326,6 +326,31 @@ function replaceAgentToolResultContent(message: AnyRecord, replacement: string):
 }
 
 /**
+ * Empties the images a tool returned (a `Read` of a picture, a screenshot), which the CLI writes twice per row: in the
+ * result and in `toolUseResult`. The chat draws neither, but a chat that looks at its own work holds hundreds of them;
+ * kept until the page was cut, 1,200 filled the runtime's 2 GB heap, and its crash stopped every chat of the account
+ * (2026-12-29). A picture the user attached is a block of the message itself and stays.
+ */
+function dropToolImages(row: AnyRecord): void {
+  const content = row.message?.content;
+  if (row.type !== 'user' || !Array.isArray(content)) {
+    return;
+  }
+
+  const results = content.filter((part: AnyRecord) => part?.type === 'tool_result').map((part: AnyRecord) => part.content);
+  for (const blocks of [...results, row.toolUseResult]) {
+    for (const block of Array.isArray(blocks) ? blocks : []) {
+      if (typeof block?.source?.data === 'string') {
+        block.source.data = '';
+      }
+    }
+  }
+  if (typeof row.toolUseResult?.file?.base64 === 'string') {
+    row.toolUseResult.file.base64 = '';
+  }
+}
+
+/**
  * Reads a Claude transcript's rows as a graph keyed by `uuid`.
  *
  * The file is append-only and every row names its predecessor in `parentUuid`,
@@ -344,6 +369,7 @@ async function readTranscriptRows(jsonlPath: string, providerSessionId: string):
     try {
       const entry = JSON.parse(line) as AnyRecord;
       if (entry.sessionId === providerSessionId && !isClaudeApiRequestRow(entry)) {
+        dropToolImages(entry);
         rows.push(entry);
       }
     } catch {
@@ -682,10 +708,12 @@ export class ClaudeSessionsProvider implements IProviderSessions {
    * of them would show up as a message the user silently cannot edit.
    */
   normalizeMessage(rawMessage: unknown, sessionId: string | null): NormalizedMessage[] {
+    const raw = readObjectRecord(rawMessage);
+    // Live events too: a run keeps up to 5,000 of them for a client that reconnects.
+    if (raw) dropToolImages(raw);
     const messages = this.normalizeMessageRows(rawMessage, sessionId);
     // A synthesized id is useless as an anchor — it changes on every read — so
     // a row without its own uuid produces messages with no anchor at all.
-    const raw = readObjectRecord(rawMessage);
     const anchorId = typeof raw?.uuid === 'string' && raw.uuid ? raw.uuid : null;
     if (anchorId) {
       for (const message of messages) {

@@ -566,6 +566,23 @@ export function createCompleteMessage(opts: {
 }
 
 // ---------------------------
+//----------------- TOOL OUTPUT SIZE UTILITIES ------------
+/**
+ * Cuts a tool output to `maxLength` characters and says how many it left out; a shorter one is returned as it is.
+ *
+ * The kept part is copied. V8's `slice` only points into the original, so a cut output held in the history cache kept
+ * the whole of it in memory (2026-12-29: 669 MB for a page of 0.8 MB). Used by the transcript pass
+ * (message-unification) and the subagent timeline below.
+ */
+export function truncateToolOutput(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  const kept = Buffer.from(value.slice(0, maxLength), 'utf8').toString('utf8');
+  return `${kept}\n… ${value.length - maxLength} more characters`;
+}
+
+// ---------------------------
 //----------------- SUBAGENT TIMELINE UTILITIES ------------
 /**
  * Longest tool output kept on one subagent activity.
@@ -578,11 +595,7 @@ export function createCompleteMessage(opts: {
 const MAX_SUBAGENT_ACTIVITY_CONTENT = 4000;
 
 function truncateForPreview(value: string | undefined): string | undefined {
-  if (typeof value !== 'string' || value.length <= MAX_SUBAGENT_ACTIVITY_CONTENT) {
-    return value;
-  }
-  const omitted = value.length - MAX_SUBAGENT_ACTIVITY_CONTENT;
-  return `${value.slice(0, MAX_SUBAGENT_ACTIVITY_CONTENT)}\n… ${omitted} more characters`;
+  return typeof value === 'string' ? truncateToolOutput(value, MAX_SUBAGENT_ACTIVITY_CONTENT) : value;
 }
 
 /**
