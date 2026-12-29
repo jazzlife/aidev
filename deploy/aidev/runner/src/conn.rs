@@ -6,8 +6,8 @@
 //! 0.20.0: the target was deleted in the workbench (close 4410, or 410 + `x-aidev-runner: removed` at the handshake
 //! when it was offline then): the runner removes itself from this PC (service::purge).
 //! F-18 (0.18.2): the gateway may name an address of itself that skips the CDN (`runner.realtime {url}`, see
-//! docs/aidev/CONNECTIVITY.md): the runner reconnects there, and after two failed connects in a row goes back to
-//! its own gateway address (which names it again — tried at most every 10 minutes after such a failure).
+//! docs/aidev/CONNECTIVITY.md): the runner reconnects there once that address answered it, and after two failed connects
+//! in a row goes back to its own gateway address (which names it again — tried at most every 10 minutes after a failure).
 
 use crate::{caps, config::Config, exec::ExecHub};
 use futures_util::{SinkExt, StreamExt};
@@ -25,6 +25,7 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(45);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 const REALTIME_RETRY: Duration = Duration::from_secs(600);
+const REALTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The gateway's CDN-free address: the URL, failed connects in a row, the last failure.
 struct Realtime {
@@ -47,20 +48,32 @@ pub fn notify(method: &str, params: Value) {
     }
 }
 
-/// `runner.realtime {url}` (a notification): use that address from the next connect.
+/// `runner.realtime {url}` (a notification): move to that address if it answers from here. The session stays up while it
+/// is tried: a PC that cannot reach it (the server's own runner behind a router without hairpin NAT, 2026-12-29) used to
+/// leave a working connection for over a minute every time the gateway named it.
 fn realtime_named(params: &Value) {
     // https only (a local development gateway aside), as for pairing
     let Some(url) = params.get("url").and_then(Value::as_str).and_then(|u| crate::pair::check_gateway(u).ok()) else { return };
-    let url = url.as_str();
-    let mut g = REALTIME.lock().unwrap();
     // it failed here lately: stay on the gateway address for now
-    if g.as_ref().is_some_and(|r| r.url == url && r.failures >= 2 && r.failed_at.is_some_and(|t| t.elapsed() < REALTIME_RETRY)) {
+    if REALTIME.lock().unwrap().as_ref().is_some_and(|r| r.url == url && r.failures >= 2 && r.failed_at.is_some_and(|t| t.elapsed() < REALTIME_RETRY)) {
         return;
     }
-    *g = Some(Realtime { url: url.to_string(), failures: 0, failed_at: None });
-    if *CURRENT.lock().unwrap() != ws_url(url) {
-        MOVE.store(true, Ordering::Relaxed);
+    if *CURRENT.lock().unwrap() == ws_url(&url) {
+        return;
     }
+    tokio::task::spawn_blocking(move || {
+        let answer = ureq::AgentBuilder::new().timeout(REALTIME_PROBE_TIMEOUT).build().get(&format!("{url}/_gateway/health")).call();
+        if let Err(e) = answer {
+            log(&format!("CDN을 거치지 않는 주소({url})에 닿지 않아 지금 연결을 그대로 씁니다: {e}"));
+            *REALTIME.lock().unwrap() = Some(Realtime { url, failures: 2, failed_at: Some(Instant::now()) });
+            return;
+        }
+        let elsewhere = *CURRENT.lock().unwrap() != ws_url(&url);
+        *REALTIME.lock().unwrap() = Some(Realtime { url, failures: 0, failed_at: None });
+        if elsewhere {
+            MOVE.store(true, Ordering::Relaxed);
+        }
+    });
 }
 
 pub enum Exit {
@@ -296,6 +309,11 @@ where
     heartbeat.tick().await;
     let mut last_seen = Instant::now();
     loop {
+        // set beside the loop (realtime_named), seen at the next frame or heartbeat
+        if MOVE.swap(false, Ordering::Relaxed) {
+            log("게이트웨이가 알려 준 CDN을 거치지 않는 주소로 다시 연결합니다");
+            return Ok(());
+        }
         tokio::select! {
             _ = heartbeat.tick() => {
                 if last_seen.elapsed() > SILENCE_LIMIT {
@@ -321,10 +339,6 @@ where
                         }
                         if let Some(reply) = handle(cfg, hub, &text).await {
                             send(Message::Text(reply.to_string())).await?;
-                        }
-                        if MOVE.swap(false, Ordering::Relaxed) {
-                            log("게이트웨이가 CDN을 거치지 않는 주소를 알려 와 그쪽으로 다시 연결합니다");
-                            return Ok(());
                         }
                     }
                     // tunnel bytes from the platform (F-06): [streamId u32 BE][bytes]
@@ -464,6 +478,42 @@ mod tests {
         }
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(order, [0, 2, 1], "the pong and the short request do not wait for the sync");
+    }
+
+    /// 2026-12-29: the server's own runner cannot reach the CDN-free address and left its connection for 70 s every 12 min.
+    #[tokio::test]
+    async fn moves_only_to_an_address_that_answers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let session = |url: String| async move {
+            let named = json!({ "jsonrpc": "2.0", "method": "runner.realtime", "params": { "url": url } });
+            // the gateway pings all the while
+            let pings = futures_util::stream::unfold((), |()| async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Some((Ok(Message::Ping(vec![])), ()))
+            });
+            let mut rx = Box::pin(futures_util::stream::iter([Ok(Message::Text(named.to_string()))]).chain(pings));
+            let (out, mut sent) = mpsc::channel::<Message>(16);
+            tokio::spawn(async move { while sent.recv().await.is_some() {} });
+            let (cfg, hub) = (Config::default(), ExecHub::default());
+            tokio::time::timeout(Duration::from_secs(3), read_loop(&cfg, &hub, &out, &mut rx)).await
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        assert!(session(url).await.is_err(), "nothing answers there: the session goes on");
+        assert!(REALTIME.lock().unwrap().as_ref().is_some_and(|r| r.failures >= 2), "the next connect uses the gateway address");
+
+        *REALTIME.lock().unwrap() = None;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0u8; 1024]).await;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await.unwrap();
+        });
+        assert!(matches!(session(url.clone()).await, Ok(Ok(()))), "it answers: the session ends to reconnect there");
+        assert!(REALTIME.lock().unwrap().as_ref().is_some_and(|r| r.url == url && r.failures == 0));
+        *REALTIME.lock().unwrap() = None;
     }
 
     #[tokio::test]
