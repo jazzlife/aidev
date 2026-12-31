@@ -105,14 +105,14 @@ test('hold: the row is picked up only after it is held still, and a tap still op
   try {
     render(<List hold groups={[['a', 'b', 'c']]} />);
     // a tap
-    press('b'); vi.advanceTimersByTime(200); drop();
+    press('b'); act(() => { vi.advanceTimersByTime(400); }); drop();
     fireEvent.click(row('b'));
     expect(onOpen).toHaveBeenCalledTimes(1);
     // a swipe: moved before the hold was over
-    press('b'); moveTo(40); act(() => { vi.advanceTimersByTime(1000); }); moveTo(1); drop();
+    press('b'); moveTo(40); act(() => { vi.advanceTimersByTime(2000); }); moveTo(1); drop();
     expect(onReorder).not.toHaveBeenCalled();
     // held: it lifts in place, then follows
-    press('b'); act(() => { vi.advanceTimersByTime(400); });
+    press('b'); act(() => { vi.advanceTimersByTime(500); });
     expect(row('b').dataset.dragging).toBe('true');
     const touch = new Event('touchmove', { bubbles: true, cancelable: true });
     row('b').dispatchEvent(touch);

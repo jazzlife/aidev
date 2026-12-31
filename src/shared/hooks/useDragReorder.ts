@@ -21,7 +21,7 @@ type DragState = { draggingId: string; drop: DropTarget | null };
 /** A press that moves less than this is not a drag. */
 const DRAG_START_PX = 4;
 /** How long a row is held before it is picked up, and how far the press may wander meanwhile. */
-const HOLD_MS = 400;
+const HOLD_MS = 500;
 const HOLD_TOLERANCE_PX = 8;
 /** Holding the drag this close to the list's edge scrolls it. */
 const SCROLL_EDGE_PX = 48;
