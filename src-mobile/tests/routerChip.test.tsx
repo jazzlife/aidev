@@ -2,6 +2,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// The first load transforms the whole module graph (3–5 s on the busy build server): done here, not inside the first
+// case's 5 s limit. Each case still gets its own fresh copy below.
+await import('@m/components/RouterChip');
+
 /** ORCHESTRATION-PLAN §4.0 / OR-33: a new chat's orchestration switch is on the chat screen itself, not inside the routing sheet. */
 const renderChip = async (sessionId: string | null, allowed = true, settings: Record<string, unknown> = {}) => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
