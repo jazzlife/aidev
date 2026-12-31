@@ -67,6 +67,7 @@ export default function SidebarProjectList({
   const { draggingId, drop, containerProps } = useDragReorder({
     groups: [projectIds.filter((id) => isProjectStarred(id)), projectIds.filter((id) => !isProjectStarred(id))],
     onReorder: onReorderProjects,
+    hold: true,
   });
   const canReorder = Boolean(onReorderProjects) && filteredProjects.length > 1;
 
@@ -140,7 +141,8 @@ export default function SidebarProjectList({
                     data-testid="project-drop-line"
                     className={cn(
                       'pointer-events-none absolute inset-x-1 z-20 h-0.5 rounded-full bg-primary',
-                      drop.side === 'before' ? '-top-[3px]' : '-bottom-[3px]',
+                      // inside the row: above the first one the list's edge would cut it off
+                      drop.side === 'before' ? 'top-0' : 'bottom-0',
                     )}
                   />
                 )}

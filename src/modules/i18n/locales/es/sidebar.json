@@ -40,7 +40,6 @@
     "createProject": "Crear proyecto nuevo",
     "refresh": "Actualizar proyectos y sesiones (Ctrl+R)",
     "renameProject": "Renombrar proyecto (F2)",
-    "reorderProject": "Arrastra para reordenar",
     "deleteProject": "Quitar proyecto de la barra lateral (Supr)",
     "addToFavorites": "Añadir a favoritos",
     "removeFromFavorites": "Quitar de favoritos",

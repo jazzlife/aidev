@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { useDragReorder } from '@/shared/hooks/useDragReorder';
@@ -7,8 +7,8 @@ const ROW_HEIGHT = 40;
 const onReorder = vi.fn();
 const onOpen = vi.fn();
 
-function List({ groups, off = false }: { groups: string[][]; off?: boolean }) {
-  const { draggingId, drop, containerProps } = useDragReorder({ groups, onReorder: off ? undefined : onReorder });
+function List({ groups, hold }: { groups: string[][]; hold?: boolean }) {
+  const { draggingId, drop, containerProps } = useDragReorder({ groups, onReorder, hold });
   return (
     <ul {...containerProps}>
       {groups.flat().map((id) => (
@@ -45,11 +45,11 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 test('dragging down shows where the row lands and drops it there', () => {
   render(<List groups={[['a', 'b', 'c', 'd']]} />);
   press('a');
-  moveTo(95); // upper half of c
+  moveTo(85); // just onto c
   expect(row('a').dataset.dragging).toBe('true');
-  expect(row('c').dataset.drop).toBe('before');
+  expect(row('c').dataset.drop).toBe('after');
   drop();
-  expect(onReorder).toHaveBeenCalledExactlyOnceWith(['b', 'a', 'c', 'd']);
+  expect(onReorder).toHaveBeenCalledExactlyOnceWith(['b', 'c', 'a', 'd']);
   expect(row('a').dataset.dragging).toBeUndefined();
 });
 
@@ -57,6 +57,9 @@ test('past the last row it lands at the end, above the first at the start', () =
   render(<List groups={[['a', 'b', 'c']]} />);
   press('a'); moveTo(900); drop();
   expect(onReorder).toHaveBeenLastCalledWith(['b', 'c', 'a']);
+  // the second onto the first: the line shows as soon as it is over it
+  press('b'); moveTo(38); expect(row('a').dataset.drop).toBe('before'); drop();
+  expect(onReorder).toHaveBeenLastCalledWith(['b', 'a', 'c']);
   press('c'); moveTo(1); drop();
   expect(onReorder).toHaveBeenLastCalledWith(['c', 'a', 'b']);
 });
@@ -95,4 +98,39 @@ test('the arrow keys move a row by one, not past the ends of its group', () => {
   fireEvent.keyDown(screen.getByText('a'), { key: 'ArrowUp' });
   fireEvent.keyDown(screen.getByText('star'), { key: 'ArrowDown' });
   expect(onReorder).toHaveBeenCalledTimes(1);
+});
+
+test('hold: the row is picked up only after it is held still, and a tap still opens it', () => {
+  vi.useFakeTimers();
+  try {
+    render(<List hold groups={[['a', 'b', 'c']]} />);
+    // a tap
+    press('b'); vi.advanceTimersByTime(200); drop();
+    fireEvent.click(row('b'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    // a swipe: moved before the hold was over
+    press('b'); moveTo(40); act(() => { vi.advanceTimersByTime(1000); }); moveTo(1); drop();
+    expect(onReorder).not.toHaveBeenCalled();
+    // held: it lifts in place, then follows
+    press('b'); act(() => { vi.advanceTimersByTime(400); });
+    expect(row('b').dataset.dragging).toBe('true');
+    const touch = new Event('touchmove', { bubbles: true, cancelable: true });
+    row('b').dispatchEvent(touch);
+    expect(touch.defaultPrevented).toBe(true); // the list does not scroll under the drag
+    moveTo(10); drop();
+    expect(onReorder).toHaveBeenCalledExactlyOnceWith(['b', 'a', 'c']);
+    fireEvent.click(row('b'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const after = new Event('touchmove', { bubbles: true, cancelable: true });
+    row('b').dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+test('hold: the arrow keys need Alt', () => {
+  render(<List hold groups={[['a', 'b']]} />);
+  fireEvent.keyDown(screen.getByText('a'), { key: 'ArrowDown' });
+  expect(onReorder).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByText('a'), { key: 'ArrowDown', altKey: true });
+  expect(onReorder).toHaveBeenCalledExactlyOnceWith(['b', 'a']);
 });

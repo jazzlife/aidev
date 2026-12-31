@@ -40,7 +40,6 @@
     "createProject": "Yeni proje oluştur",
     "refresh": "Projeleri ve oturumları yenile (Ctrl+R)",
     "renameProject": "Projeyi yeniden adlandır (F2)",
-    "reorderProject": "Sırayı değiştirmek için sürükleyin",
     "deleteProject": "Projeyi kenar çubuğundan kaldır (Delete)",
     "addToFavorites": "Favorilere ekle",
     "removeFromFavorites": "Favorilerden çıkar",

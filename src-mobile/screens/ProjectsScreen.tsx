@@ -75,7 +75,7 @@ function ReorderList({ items }: { items: ProjectItem[] }) {
           <span className="truncate text-[15px]">{p.displayName}</span>
           {p.isStarred ? <Star size={13} className="shrink-0 text-accent" fill="currentColor" /> : null}
           <button type="button" data-reorder-handle aria-label={`${p.displayName} 순서 변경`} className="m-touch ml-auto h-14 w-14 shrink-0 flex items-center justify-center text-muted touch-none"><GripVertical size={20} /></button>
-          {drop?.id === p.projectId ? <span className={`pointer-events-none absolute inset-x-2 h-0.5 rounded-full bg-accent ${drop.side === 'before' ? '-top-px' : '-bottom-px'}`} /> : null}
+          {drop?.id === p.projectId ? <span className={`pointer-events-none absolute inset-x-2 h-0.5 rounded-full bg-accent ${drop.side === 'before' ? 'top-0' : 'bottom-0'}`} /> : null}
         </li>
       ))}
     </ul>

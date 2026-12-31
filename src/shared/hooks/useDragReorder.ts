@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 
 type DragReorderOptions = {
@@ -6,6 +6,11 @@ type DragReorderOptions = {
   groups: readonly (readonly string[])[];
   /** Gets every id in the new order. Absent = reordering is off. */
   onReorder?: (ids: string[]) => void;
+  /**
+   * The handle is the row itself: it is picked up by holding it still, so a tap still opens it and a swipe still
+   * scrolls, and the keys need Alt. Without it the handle is a grip that drags at once.
+   */
+  hold?: boolean;
 };
 
 /** Where the dragged item would land: next to item `id`. */
@@ -15,6 +20,9 @@ type DragState = { draggingId: string; drop: DropTarget | null };
 
 /** A press that moves less than this is not a drag. */
 const DRAG_START_PX = 4;
+/** How long a row is held before it is picked up, and how far the press may wander meanwhile. */
+const HOLD_MS = 400;
+const HOLD_TOLERANCE_PX = 8;
 /** Holding the drag this close to the list's edge scrolls it. */
 const SCROLL_EDGE_PX = 48;
 const MAX_SCROLL_STEP_PX = 14;
@@ -36,29 +44,34 @@ const moveWithinGroup = (groups: DragReorderOptions['groups'], id: string, index
   })
 );
 
-/** The gap of the group's rows closest to `y`, or null where dropping would change nothing. */
-const findDropTarget = (container: HTMLElement, group: readonly string[], id: string, y: number): DropTarget | null => {
-  const rows = [...container.querySelectorAll<HTMLElement>('[data-reorder-id]')]
-    .filter((row) => group.includes(row.dataset.reorderId ?? ''));
-  const below = rows.findIndex((row) => {
-    const box = row.getBoundingClientRect();
-    return y < box.top + box.height / 2;
-  });
-  const gap = below === -1 ? rows.length : below;
-  const from = rows.findIndex((row) => row.dataset.reorderId === id);
-  if (from === -1 || gap === from || gap === from + 1) return null;
-  return gap === rows.length
-    ? { id: rows[gap - 1]!.dataset.reorderId!, side: 'after' }
-    : { id: rows[gap]!.dataset.reorderId!, side: 'before' };
+/** The click that ends a drag must not open the row under it. Call it on pointerup: the click follows at once. */
+const swallowNextClick = () => {
+  const swallow = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation(); };
+  window.addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', swallow, true), 0);
 };
 
 /**
- * Used by the sidebar's project list and the mobile projects tab to reorder rows by dragging a handle (mouse or
- * finger) or with ↑/↓ on it. Spread `containerProps` on the list, mark each row with `data-reorder-id` and its handle
- * with `data-reorder-handle` (give that `touch-action: none`). Rows stay put while dragging — `drop` says where to
+ * Where a drop at `y` lands: a row takes the place of the one it is held over — above it when dragged up, below it
+ * when dragged down. Null over its own place.
+ */
+const findDropTarget = (container: HTMLElement, group: readonly string[], id: string, y: number): DropTarget | null => {
+  const rows = [...container.querySelectorAll<HTMLElement>('[data-reorder-id]')]
+    .filter((row) => group.includes(row.dataset.reorderId ?? ''));
+  const from = rows.findIndex((row) => row.dataset.reorderId === id);
+  const under = rows.findIndex((row) => y < row.getBoundingClientRect().bottom);
+  const over = under === -1 ? rows.length - 1 : under;
+  if (from === -1 || over === from) return null;
+  return { id: rows[over]!.dataset.reorderId!, side: over < from ? 'before' : 'after' };
+};
+
+/**
+ * Used by the sidebar's project list (`hold`: the row itself is held and dragged) and the mobile 순서 변경 view (a grip)
+ * to reorder rows with a mouse, a finger or ↑/↓. Spread `containerProps` on the list, mark each row with
+ * `data-reorder-id` and its handle with `data-reorder-handle` (a grip needs `touch-action: none`). Rows stay put while dragging — `drop` says where to
  * draw the landing line — so rows of very different heights (expanded projects) do not jump under the pointer.
  */
-export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
+export function useDragReorder({ groups, onReorder, hold = false }: DragReorderOptions) {
   // the drag in progress: the row to dim and where to draw the landing line
   const [drag, setDrag] = useState<DragState | null>(null);
   // the list can change during a drag (a websocket update), so a drop is computed from the newest one
@@ -68,18 +81,29 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
 
+  // A held row turns a touch that could still scroll into a drag. Only a touchmove listener that was there before the
+  // touch began, and is not passive (React's are), can stop that scroll.
+  const held = useRef(false);
+  const stopListening = useRef<(() => void) | null>(null);
+  const ref = useCallback((element: HTMLElement | null) => {
+    const keepStill = (touch: TouchEvent) => { if (held.current && touch.cancelable) touch.preventDefault(); };
+    stopListening.current?.();
+    stopListening.current = null;
+    if (!element || !hold) return;
+    element.addEventListener('touchmove', keepStill, { passive: false });
+    stopListening.current = () => element.removeEventListener('touchmove', keepStill);
+  }, [hold]);
+
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     const handle = (event.target as Element).closest<HTMLElement>('[data-reorder-handle]');
     const id = handle?.closest<HTMLElement>('[data-reorder-id]')?.dataset.reorderId;
     if (!handle || !id || event.button !== 0 || cancel.current) return;
     // no text selection
-    event.preventDefault();
-    // keeps the moves coming over an iframe (preview) or outside the window
-    try { handle.setPointerCapture(event.pointerId); } catch { /* the window listeners still work */ }
+    if (!hold) event.preventDefault();
 
     const container = event.currentTarget;
     const scroller = findScroller(container);
-    const { pointerId, clientY: startY } = event;
+    const { pointerId, clientX: startX, clientY: startY } = event;
     let y = startY;
     let active = false;
     let frame = 0;
@@ -96,27 +120,41 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
     const scrollAtEdge = () => {
       const box = scroller.getBoundingClientRect();
       const past = Math.min(0, y - (box.top + SCROLL_EDGE_PX)) || Math.max(0, y - (box.bottom - SCROLL_EDGE_PX));
-      if (past) {
+      // a row picked up near the edge stays put until it is moved
+      if (past && Math.abs(y - startY) >= DRAG_START_PX) {
         scroller.scrollTop += Math.max(-MAX_SCROLL_STEP_PX, Math.min(MAX_SCROLL_STEP_PX, past / 3));
         update();
       }
       frame = requestAnimationFrame(scrollAtEdge);
     };
+    const start = () => {
+      // keeps the moves coming over an iframe (preview) or outside the window
+      try { handle.setPointerCapture(pointerId); } catch { /* the window listeners still work */ }
+      held.current = true;
+      frame = requestAnimationFrame(scrollAtEdge);
+      update();
+    };
+    const holdTimer = hold ? window.setTimeout(() => {
+      try { navigator.vibrate?.(10); } catch { /* not supported */ }
+      start();
+    }, HOLD_MS) : undefined;
     const onMove = (move: PointerEvent) => {
       if (move.pointerId !== pointerId) return;
       y = move.clientY;
-      if (!active) {
-        if (Math.abs(y - startY) < DRAG_START_PX) return;
-        frame = requestAnimationFrame(scrollAtEdge);
-      }
-      update();
+      if (active) update();
+      else if (hold) {
+        // moved before the hold was over: a scroll or a stray press
+        if (Math.hypot(move.clientX - startX, y - startY) > HOLD_TOLERANCE_PX) finish();
+      } else if (Math.abs(y - startY) >= DRAG_START_PX) start();
     };
     const finish = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKey, true);
+      window.clearTimeout(holdTimer);
       cancelAnimationFrame(frame);
+      held.current = false;
       cancel.current = null;
       setDrag(null);
     };
@@ -124,11 +162,7 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
       if (up.pointerId !== pointerId) return;
       finish();
       if (!active) return;
-      // the click that ends a drag must not open the row under it
-      const swallow = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation(); };
-      window.addEventListener('click', swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener('click', swallow, true), 0);
-
+      swallowNextClick();
       const { groups: now, onReorder: commit } = latest.current;
       const rest = now.find((ids) => ids.includes(id))?.filter((other) => other !== id);
       const beside = drop && rest ? rest.indexOf(drop.id) : -1;
@@ -136,10 +170,11 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
     };
     const onCancel = (cancelled: PointerEvent) => { if (cancelled.pointerId === pointerId) finish(); };
     const onKey = (key: KeyboardEvent) => {
-      if (key.key !== 'Escape') return;
+      if (key.key !== 'Escape' || !active) return;
       key.preventDefault();
       key.stopPropagation();
       finish();
+      window.addEventListener('pointerup', swallowNextClick, { once: true });
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -153,11 +188,11 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
     const handle = (event.target as Element).closest<HTMLElement>('[data-reorder-handle]');
     const id = handle?.closest<HTMLElement>('[data-reorder-id]')?.dataset.reorderId;
     const group = id ? groups.find((ids) => ids.includes(id)) : undefined;
-    if (!step || !id || !group) return;
+    if (!step || !id || !group || (hold && !event.altKey)) return;
     event.preventDefault();
     const to = group.indexOf(id) + step;
     if (to >= 0 && to < group.length) onReorder?.(moveWithinGroup(groups, id, to));
   };
 
-  return { draggingId: drag?.draggingId ?? null, drop: drag?.drop ?? null, containerProps: { onPointerDown, onKeyDown } };
+  return { draggingId: drag?.draggingId ?? null, drop: drag?.drop ?? null, containerProps: { ref, onPointerDown, onKeyDown } };
 }
