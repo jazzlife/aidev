@@ -4,6 +4,7 @@ import { AppWindow, Camera, MousePointer2, Pause, Play, RefreshCw } from 'lucide
 import { controlButton, isWholeScreen, RemoteConsole, RemoteSoundControl, screenSocketUrl, streamStatsDetail, streamStatusLine, useRemoteScreen, useScreenSources, type ScreenOptions } from '@/modules/remote-screen';
 import { SCREEN_REQUEST_EVENT, takeScreenRequest } from '@/modules/remote-target/utils/screenRequest';
 import { api, readApiJson } from '@/shared/api';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
 import type { RemoteConsoleSource, RemoteScreenSource, RemoteWindow } from '@/shared/types';
 
@@ -32,6 +33,7 @@ const sourceKey = (s: RemoteScreenSource | null) => (!s ? '' : s.kind === 'windo
 
 /** Used by WorkbenchLayout (desktop bottom panel "화면", tablet pane) to watch and control a program on a remote PC. */
 export function ScreenPane({ isVisible = true }: { isVisible?: boolean }) {
+  const { sort } = useTargetOrder();
   const [targets, setTargets] = useState<Target[]>([]);
   const [targetId, setTargetId] = useState<number | null>(null);
   // the user's pick, remembered per target (another target starts from its focused window)
@@ -123,7 +125,7 @@ export function ScreenPane({ isVisible = true }: { isVisible?: boolean }) {
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
         <AppWindow size={13} className="text-muted-foreground" />
         <select aria-label="원격 대상" value={targetId ?? ''} onChange={(event) => { const id = Number(event.target.value) || null; setTargetId(id); if (id) writeUserPreference('remoteScreenTarget', id); }} className="h-7 rounded border border-border bg-background px-1">
-          {targets.map((t) => <option key={t.id} value={t.id}>{t.name}{t.shared_by ? ` · ${t.shared_by} 공유` : ''}{t.online ? '' : ' (오프라인)'}{t.capabilities?.screen ? '' : ' · 화면 미허용'}</option>)}
+          {sort(targets).map((t) => <option key={t.id} value={t.id}>{t.name}{t.shared_by ? ` · ${t.shared_by} 공유` : ''}{t.online ? '' : ' (오프라인)'}{t.capabilities?.screen ? '' : ' · 화면 미허용'}</option>)}
         </select>
         <select aria-label="프로그램" value={sourceKey(source)} onChange={(event) => setChosen({ targetId, source: parse(event.target.value) })} className="h-7 max-w-[22rem] rounded border border-border bg-background px-1">
           {!source ? <option value="">{sources.loading ? '불러오는 중…' : '프로그램 없음'}</option> : null}

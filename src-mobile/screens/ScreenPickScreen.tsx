@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronRight, Link2, Monitor } from 'lucide-react';
 
 import { aidevApi } from '@/modules/aidev-router';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import { TopBar } from '@m/components/TopBar';
 import { useGo, useOpener, useParent } from '@m/lib/nav';
 
@@ -13,7 +14,9 @@ export function ScreenPickScreen() {
   useParent(useOpener('/'));
   const [targets, setTargets] = useState<Target[] | null>(null);
   useEffect(() => { aidevApi.targets().then((r) => setTargets(r.targets as unknown as Target[])).catch(() => setTargets([])); }, []);
-  const sorted = [...(targets ?? [])].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  const { sort } = useTargetOrder();
+  // the PCs that can be opened first, each part as the user arranged it ("PC 연결")
+  const sorted = sort([...(targets ?? [])].sort((a, b) => a.name.localeCompare(b.name))).sort((a, b) => Number(b.online) - Number(a.online));
   return (
     <div className="m-app">
       <TopBar title="원격 제어" subtitle="PC를 고르세요" back />

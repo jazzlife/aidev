@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { ChevronDown, Monitor, Sparkles, Star, ThumbsDown, ThumbsUp, Workflow } from 'lucide-react';
+import { ChevronDown, House, Monitor, Sparkles, ThumbsDown, ThumbsUp, Workflow } from 'lucide-react';
 
 import { aidevApi, type Engine, type EnginesResult } from '@/modules/aidev-router/api';
 import { chatRouteOf, routingStore, useRoutingState, type RoutingMode } from '@/modules/aidev-router/store';
@@ -14,6 +14,7 @@ import { useModelLabel, useModelVersion } from '@/modules/aidev-router/hooks/use
 import { ClaudeLoginDialog } from '@/modules/aidev-router/ClaudeLoginPanel';
 import { useTargetChoice } from '@/modules/aidev-router/hooks/useTargetChoice';
 import { policyNote } from '@/modules/aidev-router/hooks/useProviderPolicy';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import { AIDEV_ENGINES, ENGINE_LABELS } from '@/shared/constants';
 
 /** A provider's display name; '엔진 없음' when routing found none. */
@@ -53,6 +54,7 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
   // F-08: which PC this chat's remote work goes to
   const targetChoice = useTargetChoice(sessionId);
   const tv = targetChoice.view;
+  const { sort } = useTargetOrder();
   // this chat's own last route: another chat's agent, engine and scope never show here
   const chatRoute = chatRouteOf(state, sessionId);
   const last = chatRoute?.route ?? null;
@@ -182,13 +184,13 @@ export function AidevRouterBar({ sessionId = null }: { sessionId?: string | null
                   <button type="button" onClick={() => { void targetChoice.choose(null); setOpen(null); }} className={`w-full rounded px-2 py-1.5 text-left hover:bg-accent ${tv.selectedId === null ? 'font-medium' : ''}`}>
                     <div>자동</div><div className="text-muted-foreground">기본 PC → 하나뿐인 PC → Laya가 명령에 맞는 PC 선택</div>
                   </button>
-                  {tv.options.map((t) => (
+                  {sort(tv.options).map((t) => (
                     <div key={t.id} className={`flex items-center rounded hover:bg-accent ${tv.selectedId === t.id ? 'font-medium' : ''}`}>
                       <button type="button" onClick={() => { void targetChoice.choose(t.id); setOpen(null); }} className="min-w-0 flex-1 px-2 py-1.5 text-left">
                         <div className="truncate">{t.name}</div><div className="text-muted-foreground">{t.platform ?? '?'}{t.is_default ? ' · 기본 PC' : ''}</div>
                       </button>
                       <button type="button" aria-label={t.is_default ? `${t.name} 기본 PC 해제` : `${t.name} 기본 PC로 지정`} title={t.is_default ? '기본 PC 해제' : '기본 PC로 지정 (모든 채팅)'} onClick={() => { void targetChoice.setDefault(t.id, !t.is_default); }} className="rounded p-1.5 text-muted-foreground hover:text-foreground">
-                        <Star size={12} className={t.is_default ? 'fill-amber-400 text-amber-500' : ''} />
+                        <House size={12} className={t.is_default ? 'fill-amber-400 text-amber-500' : ''} />
                       </button>
                     </div>
                   ))}

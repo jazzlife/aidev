@@ -4,6 +4,7 @@ import { ExternalLink, Laptop, MonitorPlay, Play, RefreshCw, Smartphone, Tablet,
 import { focusRemoteRun } from '@/modules/aidev-router';
 import { fillCommand, useDevServer, usePreviewList } from '@/modules/remote-preview';
 import { api, readApiJson } from '@/shared/api';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import type { RemotePreviewEntry } from '@/shared/types';
 
 /**
@@ -26,6 +27,7 @@ const keyOf = (p: { targetId: number; port: number }) => `${p.targetId}:${p.port
 
 /** Used by WorkbenchLayout (desktop bottom panel "미리보기", tablet pane) to show dev servers of remote PCs. */
 export function PreviewPane({ isVisible = true }: { isVisible?: boolean }) {
+  const { sort } = useTargetOrder();
   const { previews, reload } = usePreviewList(isVisible);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [width, setWidth] = useState<Width>('full');
@@ -121,7 +123,7 @@ export function PreviewPane({ isVisible = true }: { isVisible?: boolean }) {
         {selected ? <button type="button" title="목록에서 닫기" aria-label="목록에서 닫기" onClick={() => { void close(selected); }} className="rounded p-1 text-muted-foreground hover:bg-muted"><X size={14} /></button> : null}
         <div className="ml-auto flex items-center gap-1">
           <select aria-label="원격 대상" value={targetId ?? ''} onChange={(event) => setTargetId(Number(event.target.value) || null)} className="h-7 rounded border border-border bg-background px-1">
-            {targets.map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}</option>)}
+            {sort(targets).map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}</option>)}
           </select>
           <input aria-label="포트" list="preview-open-ports" value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, '').slice(0, 5))} onKeyDown={(event) => { if (event.key === 'Enter') void open(); }} className="h-7 w-16 rounded border border-border bg-background px-1.5" placeholder="5173" />
           <datalist id="preview-open-ports">{openPorts.map((p) => <option key={p.port} value={p.port}>{p.process ?? ''}</option>)}</datalist>

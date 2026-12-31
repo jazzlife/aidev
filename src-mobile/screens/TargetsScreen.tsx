@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Plus, RefreshCw, Share2, Trash2, X } from 'lucide-react';
+import { Check, Copy, Plus, RefreshCw, Share2, Star, Trash2, X } from 'lucide-react';
 
 import { api, readApiJson } from '@/modules/chat-core';
 import { pairingSteps } from '@/shared/runnerPairing';
+import { useDragReorder } from '@/shared/hooks/useDragReorder';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import type { RunnerFile } from '@/shared/types';
 import { BottomSheet } from '@m/components/BottomSheet';
 import { TopBar } from '@m/components/TopBar';
@@ -75,7 +77,8 @@ function PairingCard({ target, files, onRefresh }: { target: Target; files: Runn
 
 /**
  * "PC 연결": register a PC, get its pairing code and the lines for that PC (copy or send them there), and see which PCs
- * are connected — what the workbench's "원격 대상" offers, for phones. Opened from the remote menu and settings.
+ * are connected — what the workbench's "원격 대상" offers, for phones. Favourites come first, in the user's own order
+ * (hold a PC and drag it). Opened from the remote menu and settings.
  */
 export function TargetsScreen() {
   useParent(useOpener('/'));
@@ -85,6 +88,9 @@ export function TargetsScreen() {
   const [form, setForm] = useState<string | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+
+  const { isStarred, sort, groups, toggleStar, saveOrder } = useTargetOrder();
+  const { draggingId, drop, containerProps } = useDragReorder({ groups: groups(targets ?? []), onReorder: saveOrder });
 
   const reload = useCallback(() => {
     api.targets.list().then((r) => readApiJson<{ targets: Target[] }>(r)).then((body) => setTargets(body.targets)).catch((error: Error) => setNote(error.message));
@@ -129,17 +135,21 @@ export function TargetsScreen() {
             <button type="button" onClick={() => setForm('')} className="mx-auto mt-4 block h-11 rounded-xl bg-accent px-5 text-[15px] font-medium text-accent-ink">PC 등록</button>
           </div>
         ) : null}
-        <ul>
-          {targets?.map((t) => {
+        <ul {...containerProps}>
+          {targets && sort(targets).map((t) => {
             const state = t.online ? { dot: 'bg-ok', text: '연결됨' } : t.paired ? { dot: 'bg-muted', text: `오프라인${t.last_seen ? ` · ${relativeTime(new Date(t.last_seen).toISOString())}` : ''}` } : { dot: 'bg-warn', text: '페어링 대기' };
             // the actions open on a tap (a PC waiting for its pairing shows its card regardless)
             const open = openId === t.id;
             const removing = confirmDelete === t.id ? removal(t) : null;
+            const starred = isStarred(t.id);
+            const line = drop?.id === String(t.id) ? drop.side : null;
             return (
-              <li key={t.id} className="border-b border-line px-4 py-3" data-testid={`target-${t.name}`}>
-                <button type="button" onClick={() => { setConfirmDelete(null); setOpenId(openId === t.id ? null : t.id); }} className="flex w-full items-center gap-2 text-left">
+              <li key={t.id} data-reorder-id={t.id} className={`relative border-b border-line px-4 py-3 ${draggingId === String(t.id) ? 'opacity-50' : ''}`} data-testid={`target-${t.name}`}>
+                {line ? <span data-testid="target-drop-line" className={`pointer-events-none absolute inset-x-2 h-0.5 rounded-full bg-accent ${line === 'before' ? 'top-0' : 'bottom-0'}`} /> : null}
+                <button type="button" data-reorder-handle onClick={() => { setConfirmDelete(null); setOpenId(openId === t.id ? null : t.id); }} className="flex w-full items-center gap-2 text-left">
                   <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${state.dot}`} aria-hidden />
                   <span className="text-[15px] font-medium">{t.name}</span>
+                  {starred ? <Star size={13} role="img" aria-label="즐겨찾기" className="shrink-0 text-accent" fill="currentColor" /> : null}
                   {t.shared_by ? <span className="shrink-0 rounded bg-elevated px-1.5 text-[11px] text-muted">{t.shared_by} 공유</span> : null}
                   <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{[t.capabilities?.os ?? t.platform, t.capabilities?.hostname].filter(Boolean).join(' · ')}</span>
                   <span className="shrink-0 text-[12px] text-muted">{state.text}</span>
@@ -147,8 +157,9 @@ export function TargetsScreen() {
                 {t.pairing_code ? <PairingCard target={t} files={files} onRefresh={() => { void act(() => api.targets.refreshPairing(t.id)); }} /> : null}
                 {open ? (
                   <div className="mt-2 grid grid-cols-2 gap-2">
+                    <button type="button" aria-pressed={starred} onClick={() => toggleStar(t.id)} className="m-touch flex items-center justify-center gap-1 rounded-xl border border-line text-[13px]"><Star size={14} fill={starred ? 'currentColor' : 'none'} /> {starred ? '즐겨찾기 해제' : '즐겨찾기'}</button>
                     {/* re-pairing: the owner's paired PC; a PC still waiting for its pairing can be deleted too */}
-                    {!t.shared_by && !t.pairing_code ? <button type="button" onClick={() => { void act(() => api.targets.refreshPairing(t.id), '새 코드로 다시 페어링하면 기존 러너 연결은 끊어집니다'); }} className="m-touch flex items-center justify-center gap-1 rounded-xl border border-line text-[13px]"><RefreshCw size={14} /> 다시 페어링</button> : <span />}
+                    {!t.shared_by && !t.pairing_code ? <button type="button" onClick={() => { void act(() => api.targets.refreshPairing(t.id), '새 코드로 다시 페어링하면 기존 러너 연결은 끊어집니다'); }} className="m-touch flex items-center justify-center gap-1 rounded-xl border border-line text-[13px]"><RefreshCw size={14} /> 다시 페어링</button> : null}
                     {removing
                       ? <button type="button" onClick={() => { void act(() => api.targets.remove(t.id), removing.done); }} className="m-touch rounded-xl bg-danger text-[13px] text-white">{removing.label}</button>
                       : <button type="button" onClick={() => setConfirmDelete(t.id)} className="m-touch flex items-center justify-center gap-1 rounded-xl border border-line text-[13px] text-danger">{t.shared_by ? <><X size={14} /> 공유 해제</> : <><Trash2 size={14} /> 삭제</>}</button>}

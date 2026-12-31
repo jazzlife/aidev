@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { aidevApi } from '@/modules/aidev-router';
 import { fillCommand, useDevServer, usePreviewList } from '@/modules/remote-preview';
 import { api, readApiJson } from '@/shared/api';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import type { RemotePreviewEntry } from '@/shared/types';
 import { TopBar } from '@m/components/TopBar';
 import { useOpener, useParent } from '@m/lib/nav';
@@ -19,6 +20,7 @@ const keyOf = (p: { targetId: number; port: number }) => `${p.targetId}:${p.port
 
 /** Route `/m/preview` (from the 원격 menu and the chat's "미리보기가 열렸습니다" banner). */
 export function PreviewScreen() {
+  const { sort } = useTargetOrder();
   const [params] = useSearchParams();
   useParent(useOpener('/'));
   const { previews, reload } = usePreviewList(true, 8000);
@@ -83,7 +85,7 @@ export function PreviewScreen() {
         <div className="space-y-2 border-b border-line px-3 py-3 text-[13px]">
           <div className="flex gap-2">
             <select aria-label="원격 PC" value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value) || null)} className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1.5">
-              {targets.map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}</option>)}
+              {sort(targets).map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}</option>)}
             </select>
             <input aria-label="포트" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} className="w-20 rounded-lg border border-line bg-surface px-2 py-1.5" />
             <button type="button" onClick={() => { void open(portNum); }} className="m-touch rounded-lg bg-accent px-3 text-accent-ink">열기</button>

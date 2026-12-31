@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowUpCircle, Check, ChevronDown, ChevronRight, Copy, KeyRound, Laptop, Plus, RefreshCw, Star, Trash2, Users, Wifi, WifiOff, X } from 'lucide-react';
+import { ArrowUpCircle, Check, ChevronDown, ChevronRight, Copy, House, KeyRound, Laptop, Plus, RefreshCw, Star, Trash2, Users, Wifi, WifiOff, X } from 'lucide-react';
 
 import { api, readApiJson } from '@/shared/api';
 import { copyTextToClipboard } from '@/shared/utils';
 import type { RunnerFile } from '@/shared/types';
+import { useDragReorder } from '@/shared/hooks/useDragReorder';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import { DevicesSection } from '@/modules/remote-target/DevicesSection';
 import { guessPlatform, pairingSteps } from '@/shared/runnerPairing';
 
@@ -156,7 +158,7 @@ function SharesSection({ targetId, setNote }: { targetId: number; setNote: (note
 }
 
 /** One target row: status, platform, and (expanded) capabilities and actions (managing it: the owner only). */
-function TargetRow({ target, files, latest, compact, reload, setNote }: { target: Target; files: RunnerFile[]; latest: string | null; compact: boolean; reload: () => void; setNote: (note: string | null) => void }) {
+function TargetRow({ target, starred, dragging, drop, onToggleStar, files, latest, compact, reload, setNote }: { target: Target; starred: boolean; dragging: boolean; /** where the dragged PC would land beside this one */ drop: 'before' | 'after' | null; onToggleStar: () => void; files: RunnerFile[]; latest: string | null; compact: boolean; reload: () => void; setNote: (note: string | null) => void }) {
   // expanded: details (tools, devices, roots) and actions are shown on demand to keep the list short
   const [open, setOpen] = useState(false);
   // confirmDelete: deleting disconnects the runner immediately (leaving a share closes this account's screens), so it takes a second click
@@ -183,13 +185,15 @@ function TargetRow({ target, files, latest, compact, reload, setNote }: { target
   };
   const state = target.online ? { dot: 'bg-emerald-500', text: '연결됨' } : target.paired ? { dot: 'bg-muted-foreground/40', text: `오프라인 · ${ago(target.last_seen)}` } : { dot: 'bg-amber-500', text: '페어링 대기' };
   return (
-    <li className="border-b border-border/60 px-3 py-2" data-testid={`target-${target.name}`}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-1.5 text-left">
+    <li data-reorder-id={target.id} className={`relative border-b border-border/60 px-3 py-2 ${dragging ? 'opacity-50' : ''}`} data-testid={`target-${target.name}`}>
+      {drop ? <span data-testid="target-drop-line" className={`pointer-events-none absolute inset-x-2 h-0.5 rounded-full bg-primary ${drop === 'before' ? 'top-0' : 'bottom-0'}`} /> : null}
+      <button type="button" onClick={() => setOpen(!open)} data-reorder-handle className="flex w-full items-center gap-1.5 text-left">
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <span className={`h-2 w-2 shrink-0 rounded-full ${state.dot}`} aria-hidden />
         <span className="min-w-10 truncate font-medium">{target.name}</span>
+        {starred ? <Star size={11} role="img" aria-label="즐겨찾기" className="shrink-0 fill-amber-400 text-amber-500" /> : null}
         {shared ? <span title={`${target.shared_by} 님이 공유한 PC — 설정은 소유자만 바꿀 수 있습니다`} className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-sky-500/15 px-1 py-px text-[10px] text-sky-700 dark:text-sky-300"><Users size={9} /> <Label compact={compact}>{target.shared_by} 공유</Label></span> : null}
-        {target.is_default ? <span title="기본 PC — 명령이 PC를 지정하지 않으면 여기서 실행" className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-amber-500/15 px-1 py-px text-[10px] text-amber-700 dark:text-amber-400"><Star size={9} className="fill-current" /> <Label compact={compact}>기본</Label></span> : null}
+        {target.is_default ? <span title="기본 PC — 명령이 PC를 지정하지 않으면 여기서 실행" className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-amber-500/15 px-1 py-px text-[10px] text-amber-700 dark:text-amber-400"><House size={9} /> <Label compact={compact}>기본</Label></span> : null}
         {target.update && !target.update.error ? <span title={`러너 ${target.update.from} → ${target.update.to} 업데이트 중 — 다시 연결되면 끝`} className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-sky-500/15 px-1 py-px text-[10px] text-sky-700 dark:text-sky-300"><RefreshCw size={9} className="animate-spin" /> <Label compact={compact}>업데이트 중</Label></span>
           : updatable(target, latest) ? <span title={`업데이트 가능: 러너 ${caps?.runner} → ${latest}`} className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-amber-500/15 px-1 py-px text-[10px] text-amber-700 dark:text-amber-400"><ArrowUpCircle size={9} /> <Label compact={compact}>업데이트 가능</Label></span> : null}
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{[caps?.os ?? target.platform, caps?.arch ?? target.arch, caps?.hostname].filter(Boolean).join(' · ')}</span>
@@ -238,6 +242,7 @@ function TargetRow({ target, files, latest, compact, reload, setNote }: { target
             </>
           )}
           <div className="flex flex-wrap gap-1.5">
+            <button type="button" aria-pressed={starred} title="즐겨찾기한 PC는 목록 맨 위에 나옵니다" onClick={onToggleStar} className={`${BUTTON} border-border`}><Star size={11} className={starred ? 'fill-amber-400 text-amber-500' : ''} /> {starred ? '즐겨찾기 해제' : '즐겨찾기'}</button>
             <button type="button" title="연결 확인" disabled={!target.online} onClick={() => { void act(() => api.targets.ping(target.id), (b) => (b.ok ? `응답 ${String(b.rtt_ms)}ms` : `응답 없음: ${String(b.error)}`)); }} className={`${BUTTON} border-border`}><Wifi size={11} /> 연결 확인</button>
             <button type="button" title="정보 새로고침" disabled={!target.online} onClick={() => { void act(() => api.targets.refreshCapabilities(target.id), () => '정보를 새로 받았습니다'); }} className={`${BUTTON} border-border`}><RefreshCw size={11} /> 정보 새로고침</button>
             {updatable(target, latest) ? <button type="button" title={`러너 업데이트 ${caps?.runner} → ${latest}`} onClick={() => { void act(() => api.targets.updateRunner(target.id, latest!), () => null); }} className={`${BUTTON} border-amber-500/60 text-amber-700 dark:text-amber-400`}><ArrowUpCircle size={11} /> 업데이트 → {latest}</button> : null}
@@ -257,7 +262,8 @@ function TargetRow({ target, files, latest, compact, reload, setNote }: { target
 
 /**
  * Used by the workbench's "원격 대상" — the desktop side view and the tablet pane (F-02): registers developer PCs, shows the one-time pairing
- * code with the runner commands, and lists targets with live online state and what each PC offers.
+ * code with the runner commands, and lists targets with live online state and what each PC offers — favourites first,
+ * in the user's own order (hold a row and drag it).
  */
 export function TargetsPanel() {
   // targets: the list polled from the gateway; null until the first load
@@ -287,6 +293,8 @@ export function TargetsPanel() {
   }, [reload]);
 
   const latest = servedVersion(files);
+  const { isStarred, sort, groups, toggleStar, saveOrder } = useTargetOrder();
+  const { draggingId, drop, containerProps } = useDragReorder({ groups: groups(targets ?? []), onReorder: saveOrder });
   // compact: the panel is narrow — buttons and badges keep only their icons
   const panel = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
@@ -356,8 +364,8 @@ export function TargetsPanel() {
           </div>
         </div>
       ) : null}
-      <ul className="flex-1 overflow-auto">
-        {targets?.map((target) => <TargetRow key={target.id} target={target} files={files} latest={latest} compact={compact} reload={reload} setNote={setNote} />)}
+      <ul className="flex-1 overflow-auto" {...containerProps}>
+        {targets && sort(targets).map((target) => <TargetRow key={target.id} target={target} starred={isStarred(target.id)} dragging={draggingId === String(target.id)} drop={drop?.id === String(target.id) ? drop.side : null} onToggleStar={() => toggleStar(target.id)} files={files} latest={latest} compact={compact} reload={reload} setNote={setNote} />)}
       </ul>
       {targets && targets.length === 0 && !form ? (
         <div className="px-3 py-4 text-muted-foreground">

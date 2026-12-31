@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Monitor, Sparkles, Star, Workflow } from 'lucide-react';
+import { House, Monitor, Sparkles, Workflow } from 'lucide-react';
 
 import { chatRouteOf, useRoutingState, routingStore, aidevApi, claudeAuth, policyNote, useChatLastRun, useChatOrchestration, useClaudeAuth, useTargetChoice } from '@/modules/aidev-router';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import { AIDEV_ENGINES, ENGINE_LABELS } from '@/shared/constants';
 import { ClaudeLoginSheet } from '@m/components/ClaudeLoginSheet';
 import { BottomSheet } from '@m/components/BottomSheet';
@@ -26,6 +27,7 @@ export function RouterChip({ sessionId = null }: { sessionId?: string | null }) 
   // F-08: the PC this chat's remote work goes to (pin / automatic)
   const targetChoice = useTargetChoice(sessionId);
   const tv = targetChoice.view;
+  const { sort } = useTargetOrder();
   // orchestration: a new chat's toggle, or an orchestration chat's badge — read here (always mounted, unlike the sheet) so
   // the chat screen knows an orchestration chat from its settings too
   const orchestration = useChatOrchestration(sessionId);
@@ -122,19 +124,19 @@ export function RouterChip({ sessionId = null }: { sessionId?: string | null }) 
                   <button type="button" onClick={() => { void targetChoice.choose(null); }} className={`w-full rounded-xl border px-3 py-2 text-left ${tv.selectedId === null ? 'border-accent' : 'border-line'}`}>
                     <div className="text-[13px]">자동</div><div className="text-[11px] text-muted">기본 PC → 하나뿐인 PC → Laya가 명령에 맞는 PC 선택</div>
                   </button>
-                  {tv.options.map((t) => (
+                  {sort(tv.options).map((t) => (
                     <div key={t.id} className={`flex items-center rounded-xl border ${tv.selectedId === t.id ? 'border-accent' : 'border-line'}`}>
                       <button type="button" onClick={() => { void targetChoice.choose(t.id); }} className="min-w-0 flex-1 px-3 py-2 text-left">
                         <div className="flex items-center gap-1.5 text-[13px]"><Monitor size={14} /> <span className="truncate">{t.name}</span></div>
                         <div className="text-[11px] text-muted">{t.platform ?? '?'}{t.is_default ? ' · 기본 PC' : ''} · 이 채팅에 고정</div>
                       </button>
                       <button type="button" aria-label={t.is_default ? `${t.name} 기본 PC 해제` : `${t.name} 기본 PC로 지정`} onClick={() => { void targetChoice.setDefault(t.id, !t.is_default); }} className="m-touch flex items-center justify-center text-muted">
-                        <Star size={17} className={t.is_default ? 'fill-amber-400 text-amber-500' : ''} />
+                        <House size={17} className={t.is_default ? 'fill-amber-400 text-amber-500' : ''} />
                       </button>
                     </div>
                   ))}
                 </div>
-                <div className="text-[11px] text-muted mt-1">명령에 PC 이름을 쓰면 그 PC가 우선합니다. ☆: 모든 채팅의 기본 PC.</div>
+                <div className="text-[11px] text-muted mt-1">명령에 PC 이름을 쓰면 그 PC가 우선합니다. <House size={11} className="inline" aria-label="집 아이콘" />: 모든 채팅의 기본 PC.</div>
               </div>
             ) : null}
             {last.lessons.length ? <div><div className="text-[12px] text-muted mb-1">주입된 교훈</div><ul className="text-[12px] list-disc pl-4">{last.lessons.map((lesson) => <li key={lesson.id}>{lesson.trigger} → {lesson.rule}</li>)}</ul></div> : null}

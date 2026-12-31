@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { adapterFor, DEBUG_STATE_LABEL, debugStore, splitArgs, useDebugSession, useDebugSessions, useDebugStore } from '@/modules/remote-debug';
 import { api, debugApi, readApiJson } from '@/shared/api';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import type { RemoteDebugSnapshot, RemoteDebugVariable } from '@/shared/types';
 import { TopBar } from '@m/components/TopBar';
 import { useBackOverlay, useOpener, useParent } from '@m/lib/nav';
@@ -178,6 +179,7 @@ function VarRow({ v, load, depth }: { v: RemoteDebugVariable; load: (ref: number
 
 /** Minimal start on the phone: PC, program, folder, breakpoints as "file:line". */
 function StartSheet({ onStarted }: { onStarted: (s: RemoteDebugSnapshot) => void }) {
+  const { sort } = useTargetOrder();
   const [targets, setTargets] = useState<Target[]>([]);
   const [targetId, setTargetId] = useState<number | null>(null);
   const [program, setProgram] = useState('');
@@ -210,7 +212,7 @@ function StartSheet({ onStarted }: { onStarted: (s: RemoteDebugSnapshot) => void
   return (
     <div className="space-y-2 p-3 text-[13px]">
       <select aria-label="원격 PC" value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value) || null)} className={field}>
-        {targets.map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}</option>)}
+        {sort(targets).map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}</option>)}
       </select>
       <input aria-label="프로그램" value={program} onChange={(e) => setProgram(e.target.value)} placeholder="프로그램 (app.js · main.py · build/app)" className={field} />
       <input aria-label="인자" value={args} onChange={(e) => setArgs(e.target.value)} placeholder="인자 (선택)" className={field} />

@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
 import { api, readApiJson } from '@/shared/api';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import { subscribeRunFocus, takeRunFocus } from '@/modules/remote-target/utils/runFocus';
 
 /**
@@ -38,6 +39,7 @@ export function statusText(run: { running: boolean; code: number | null; signal:
 const dot = (run: { running: boolean; code: number | null }) => (run.running ? 'bg-sky-500 animate-pulse' : run.code === 0 ? 'bg-emerald-500' : 'bg-rose-500');
 
 export function RunOutputPane({ isVisible = true, project = null }: { isVisible?: boolean; project?: { path: string; name: string } | null }) {
+  const { sort } = useTargetOrder();
   const [targets, setTargets] = useState<Target[]>([]);
   const [targetId, setTargetId] = useState<number | null>(null);
   const [online, setOnline] = useState(false);
@@ -235,7 +237,7 @@ export function RunOutputPane({ isVisible = true, project = null }: { isVisible?
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
         <select aria-label="대상 PC" value={targetId ?? ''} onChange={(e) => { setTargetId(Number(e.target.value)); setSelected(null); setCwd(''); term.current?.reset(); }} className="h-7 rounded border border-border bg-background px-1.5">
           {targets.length === 0 ? <option value="">등록된 PC 없음</option> : null}
-          {targets.map((t) => <option key={t.id} value={t.id}>{t.online ? '● ' : '○ '}{t.name}</option>)}
+          {sort(targets).map((t) => <option key={t.id} value={t.id}>{t.online ? '● ' : '○ '}{t.name}</option>)}
         </select>
         <span title={online ? '러너 연결됨' : '러너 오프라인'} className={online ? 'text-emerald-600' : 'text-muted-foreground'}>{online ? <Wifi size={14} /> : <WifiOff size={14} />}</span>
         <input aria-label="작업 폴더" list="aidev-run-roots" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="작업 폴더(허용 폴더 안)" className="h-7 w-44 min-w-0 rounded border border-border bg-background px-1.5 font-mono" />

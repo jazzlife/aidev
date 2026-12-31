@@ -24,6 +24,9 @@ export type UserPreferences = {
   projectSortOrder: ProjectSortOrder;
   /** the project ids in the order the user arranged them; used while projectSortOrder is 'manual' */
   projectOrder: string[];
+  /** the remote PCs' ids in the order the user arranged them, and the favourites (useTargetOrder) */
+  targetOrder: number[];
+  starredTargets: number[];
   claudePermissions: unknown;
   cursorPermissions: unknown;
   codexPermissions: unknown;
@@ -70,6 +73,9 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   projectSortOrder: 'claude-settings',
   // Unused: new with manual ordering, there is nothing to migrate.
   projectOrder: '',
+  // Unused: new with the remote PCs' order (2026-12-31), there is nothing to migrate.
+  targetOrder: '',
+  starredTargets: '',
   claudePermissions: 'claude-settings',
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',

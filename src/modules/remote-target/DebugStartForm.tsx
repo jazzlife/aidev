@@ -3,6 +3,7 @@ import { Play } from 'lucide-react';
 
 import { adapterFor, debugStore, defaultTargetFolder, splitArgs, toTargetPath, useDebugStore } from '@/modules/remote-debug';
 import { api, debugApi, readApiJson } from '@/shared/api';
+import { useTargetOrder } from '@/shared/hooks/useTargetOrder';
 import type { RemoteDebugAdapter, RemoteDebugLaunch, RemoteDebugSnapshot } from '@/shared/types';
 
 /** A PC as GET /api/aidev/targets reports it (the fields this form needs). */
@@ -68,6 +69,7 @@ export function DebugStartForm({ project, onStarted, onCancel }: { project: Debu
   const [pid, setPid] = useState('');
   const [address, setAddress] = useState('');
   const [gdbBin, setGdbBin] = useState('');
+  const { sort } = useTargetOrder();
   const [mainClass, setMainClass] = useState('');
   const [classPath, setClassPath] = useState('');
   const [chip, setChip] = useState('');
@@ -160,7 +162,7 @@ export function DebugStartForm({ project, onStarted, onCancel }: { project: Debu
       <div className="grid grid-cols-[5.5rem_1fr] items-center gap-x-2 gap-y-1.5">
         <span className="text-muted-foreground">PC</span>
         <select aria-label="원격 PC" value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value) || null)} className={field}>
-          {targets.map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}{t.is_default ? ' · 기본' : ''}</option>)}
+          {sort(targets).map((t) => <option key={t.id} value={t.id}>{t.name}{t.online ? '' : ' (오프라인)'}{t.is_default ? ' · 기본' : ''}</option>)}
         </select>
         <span className="text-muted-foreground">디버거</span>
         <select aria-label="디버거" value={adapter} onChange={(e) => setAdapterPick(e.target.value as RemoteDebugAdapter)} className={field}>

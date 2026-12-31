@@ -105,28 +105,31 @@ describe('mobile projects', () => {
     expect(screen.getByTestId('where').textContent).toBe('/projects/p1');
   });
 
-  it('순서 변경 in a project sheet arranges the list by hand, and 최근 활동순으로 puts it back', async () => {
+  it('holding a project picks it up instead of opening a menu; the order stays until 최근 활동순으로 in a sheet', async () => {
     const listed = api.projects.getMockImplementation()!;
     api.projects.mockImplementation(() => json(['a', 'b', 'c'].map((id, i) => ({ projectId: id, displayName: id, fullPath: `/w/${id}`, isStarred: false, sessions: [{ lastActivity: `2026-10-0${9 - i}T00:00:00Z` }] }))));
     const names = () => screen.getAllByText(/^[abc]$/).map((n) => n.textContent);
+    const row = (name: string) => screen.getByText(name).closest('button')!;
     at('/projects');
     await settle();
     expect(names()).toEqual(['a', 'b', 'c']);
-    fireEvent.click(screen.getAllByLabelText('프로젝트 메뉴')[0]!);
-    fireEvent.click(await screen.findByText('순서 변경'));
-    await settle();
-    fireEvent.keyDown(screen.getByLabelText('a 순서 변경'), { key: 'ArrowDown' });
+    // jsdom has no PointerEvent, and without one `button` is dropped from the event
+    vi.stubGlobal('PointerEvent', window.PointerEvent ?? MouseEvent);
+    vi.useFakeTimers();
+    fireEvent.pointerDown(row('a'), { button: 0 });
+    act(() => { vi.advanceTimersByTime(1000); });
+    vi.useRealTimers();
+    expect(row('a').closest('li')!.className).toContain('opacity-50');
+    expect(screen.queryByTestId('project-actions')).toBeNull();
+    fireEvent.pointerCancel(window);
+    vi.unstubAllGlobals();
+    expect(row('a').closest('li')!.className).not.toContain('opacity-50');
+    fireEvent.keyDown(row('a'), { key: 'ArrowDown', altKey: true });
     expect(names()).toEqual(['b', 'a', 'c']);
-    // back in the list the order stays, and it is not fetched again
-    fireEvent.click(screen.getByLabelText('프로젝트 목록'));
-    await settle();
-    expect(names()).toEqual(['b', 'a', 'c']);
-    expect(api.projects).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getAllByLabelText('프로젝트 메뉴')[0]!);
-    fireEvent.click(await screen.findByText('순서 변경'));
-    await settle();
-    fireEvent.click(screen.getByText('최근 활동순으로'));
+    fireEvent.click(await screen.findByText('목록을 최근 활동순으로'));
     expect(names()).toEqual(['a', 'b', 'c']);
+    expect(screen.queryByTestId('project-actions')).toBeNull();
     api.projects.mockImplementation(listed);
   });
 
@@ -154,6 +157,35 @@ describe('mobile PC pairing', () => {
     expect(card.textContent).toContain('pair AB12CD');
     fireEvent.click(screen.getByText('macOS'));
     expect(screen.getByTestId('pairing-card').textContent).toContain('~/.aidev/bin/aidev-runner pair AB12CD --gateway');
+  });
+
+  it('PCs: 즐겨찾기 moves one to the top; holding one picks it up without opening it', async () => {
+    const pending = api.targets.list.getMockImplementation()!;
+    api.targets.list.mockImplementation(() => json({ targets: ['pc-a', 'pc-b', 'pc-c'].map((name, i) => ({ id: 20 + i, name, description: '', platform: 'linux', online: true, paired: true, last_seen: Date.now(), pairing_code: null, pairing_expires: null, capabilities: null })) }));
+    const names = () => screen.getAllByText(/^pc-[abc]$/).map((n) => n.textContent);
+    const row = (name: string) => screen.getByText(name).closest('button')!;
+    at('/pcs');
+    await settle();
+    fireEvent.click(screen.getByText('pc-c'));
+    fireEvent.click(screen.getByText('즐겨찾기'));
+    expect(names()).toEqual(['pc-c', 'pc-a', 'pc-b']);
+    expect(screen.getByTestId('target-pc-c').querySelector('[aria-label="즐겨찾기"]')).toBeTruthy();
+    // jsdom has no PointerEvent, and without one `button` is dropped from the event
+    vi.stubGlobal('PointerEvent', window.PointerEvent ?? MouseEvent);
+    vi.useFakeTimers();
+    fireEvent.pointerDown(row('pc-b'), { button: 0 });
+    act(() => { vi.advanceTimersByTime(1000); });
+    vi.useRealTimers();
+    expect(screen.getByTestId('target-pc-b').className).toContain('opacity-50');
+    fireEvent.pointerCancel(window);
+    vi.unstubAllGlobals();
+    // among the others only: a favourite stays first
+    fireEvent.keyDown(row('pc-b'), { key: 'ArrowUp', altKey: true });
+    fireEvent.keyDown(row('pc-b'), { key: 'ArrowUp', altKey: true });
+    expect(names()).toEqual(['pc-c', 'pc-b', 'pc-a']);
+    fireEvent.click(screen.getByText('즐겨찾기 해제'));
+    expect(names()).toEqual(['pc-c', 'pc-b', 'pc-a']);
+    api.targets.list.mockImplementation(pending);
   });
 
   it('deleting my PC removes its runner; a shared PC is only left (공유 해제)', async () => {
