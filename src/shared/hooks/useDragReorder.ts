@@ -6,11 +6,6 @@ type DragReorderOptions = {
   groups: readonly (readonly string[])[];
   /** Gets every id in the new order. Absent = reordering is off. */
   onReorder?: (ids: string[]) => void;
-  /**
-   * The handle is the row itself: it is picked up by holding it still, so a tap still opens it and a swipe still
-   * scrolls, and the keys need Alt. Without it the handle is a grip that drags at once.
-   */
-  hold?: boolean;
 };
 
 /** Where the dragged item would land: next to item `id`. */
@@ -18,10 +13,8 @@ type DropTarget = { id: string; side: 'before' | 'after' };
 
 type DragState = { draggingId: string; drop: DropTarget | null };
 
-/** A press that moves less than this is not a drag. */
-const DRAG_START_PX = 4;
 /** How long a row is held before it is picked up, and how far the press may wander meanwhile. */
-const HOLD_MS = 500;
+const HOLD_MS = 1000;
 const HOLD_TOLERANCE_PX = 8;
 /** Holding the drag this close to the list's edge scrolls it. */
 const SCROLL_EDGE_PX = 48;
@@ -66,12 +59,13 @@ const findDropTarget = (container: HTMLElement, group: readonly string[], id: st
 };
 
 /**
- * Used by the sidebar's project list (`hold`: the row itself is held and dragged) and the mobile 순서 변경 view (a grip)
- * to reorder rows with a mouse, a finger or ↑/↓. Spread `containerProps` on the list, mark each row with
- * `data-reorder-id` and its handle with `data-reorder-handle` (a grip needs `touch-action: none`). Rows stay put while dragging — `drop` says where to
- * draw the landing line — so rows of very different heights (expanded projects) do not jump under the pointer.
+ * Used by the sidebar's project list and the mobile projects tab: a row is picked up by holding it still and then
+ * dragged, with a mouse or a finger, so a tap still opens it and a swipe still scrolls; Alt+↑/↓ moves the focused one.
+ * Spread `containerProps` on the list, mark each row with `data-reorder-id` and the part of it that can be held with
+ * `data-reorder-handle`. Rows stay put while dragging — `drop` says where to draw the landing line — so rows of very
+ * different heights (expanded projects) do not jump under the pointer.
  */
-export function useDragReorder({ groups, onReorder, hold = false }: DragReorderOptions) {
+export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
   // the drag in progress: the row to dim and where to draw the landing line
   const [drag, setDrag] = useState<DragState | null>(null);
   // the list can change during a drag (a websocket update), so a drop is computed from the newest one
@@ -89,17 +83,15 @@ export function useDragReorder({ groups, onReorder, hold = false }: DragReorderO
     const keepStill = (touch: TouchEvent) => { if (held.current && touch.cancelable) touch.preventDefault(); };
     stopListening.current?.();
     stopListening.current = null;
-    if (!element || !hold) return;
+    if (!element) return;
     element.addEventListener('touchmove', keepStill, { passive: false });
     stopListening.current = () => element.removeEventListener('touchmove', keepStill);
-  }, [hold]);
+  }, []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     const handle = (event.target as Element).closest<HTMLElement>('[data-reorder-handle]');
     const id = handle?.closest<HTMLElement>('[data-reorder-id]')?.dataset.reorderId;
     if (!handle || !id || event.button !== 0 || cancel.current) return;
-    // no text selection
-    if (!hold) event.preventDefault();
 
     const container = event.currentTarget;
     const scroller = findScroller(container);
@@ -121,31 +113,27 @@ export function useDragReorder({ groups, onReorder, hold = false }: DragReorderO
       const box = scroller.getBoundingClientRect();
       const past = Math.min(0, y - (box.top + SCROLL_EDGE_PX)) || Math.max(0, y - (box.bottom - SCROLL_EDGE_PX));
       // a row picked up near the edge stays put until it is moved
-      if (past && Math.abs(y - startY) >= DRAG_START_PX) {
+      if (past && Math.abs(y - startY) > HOLD_TOLERANCE_PX) {
         scroller.scrollTop += Math.max(-MAX_SCROLL_STEP_PX, Math.min(MAX_SCROLL_STEP_PX, past / 3));
         update();
       }
       frame = requestAnimationFrame(scrollAtEdge);
     };
     const start = () => {
+      try { navigator.vibrate?.(10); } catch { /* not supported */ }
       // keeps the moves coming over an iframe (preview) or outside the window
       try { handle.setPointerCapture(pointerId); } catch { /* the window listeners still work */ }
       held.current = true;
       frame = requestAnimationFrame(scrollAtEdge);
       update();
     };
-    const holdTimer = hold ? window.setTimeout(() => {
-      try { navigator.vibrate?.(10); } catch { /* not supported */ }
-      start();
-    }, HOLD_MS) : undefined;
+    const holdTimer = window.setTimeout(start, HOLD_MS);
     const onMove = (move: PointerEvent) => {
       if (move.pointerId !== pointerId) return;
       y = move.clientY;
       if (active) update();
-      else if (hold) {
-        // moved before the hold was over: a scroll or a stray press
-        if (Math.hypot(move.clientX - startX, y - startY) > HOLD_TOLERANCE_PX) finish();
-      } else if (Math.abs(y - startY) >= DRAG_START_PX) start();
+      // moved before the hold was over: a scroll or a stray press
+      else if (Math.hypot(move.clientX - startX, y - startY) > HOLD_TOLERANCE_PX) finish();
     };
     const finish = () => {
       window.removeEventListener('pointermove', onMove);
@@ -188,7 +176,7 @@ export function useDragReorder({ groups, onReorder, hold = false }: DragReorderO
     const handle = (event.target as Element).closest<HTMLElement>('[data-reorder-handle]');
     const id = handle?.closest<HTMLElement>('[data-reorder-id]')?.dataset.reorderId;
     const group = id ? groups.find((ids) => ids.includes(id)) : undefined;
-    if (!step || !id || !group || (hold && !event.altKey)) return;
+    if (!step || !id || !group || !event.altKey) return;
     event.preventDefault();
     const to = group.indexOf(id) + step;
     if (to >= 0 && to < group.length) onReorder?.(moveWithinGroup(groups, id, to));

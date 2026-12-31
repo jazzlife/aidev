@@ -181,7 +181,7 @@ function SidebarProjectItem({
       {/* Opaque base: the starred and hover tints are translucent, so without it the
           sessions scrolling under the sticky header show through. */}
       <div
-        className={cn('sticky top-0 z-10 bg-background md:group group', canReorder && 'select-none [-webkit-touch-callout:none]')}
+        className="sticky top-0 z-10 bg-background md:group group"
         data-reorder-handle={canReorder && !isEditing ? '' : undefined}
       >
         {isCompact && (

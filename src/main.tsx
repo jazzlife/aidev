@@ -7,6 +7,7 @@ import 'katex/dist/katex.min.css'
 
 // Initialize i18n
 import { i18nReady } from '@/modules/i18n'
+import { blockNativeContextMenu } from '@/shared/nativeContextMenu'
 
 // React Scan is a render-diagnostics overlay, and an expensive one: measured on
 // this app it roughly halves the dev frame rate, adds ~14 MB of heap and injects
@@ -30,13 +31,7 @@ if (!rootElement) {
   throw new Error('Unable to mount the app: #root is missing from the document')
 }
 
-// The browser's context menu (right click, long press) never opens outside text fields, the editor, the
-// terminal and text marked copyable (their own menus/selection still work); app menus take its place.
-// Over a text selection (chat text dragged with a mouse) it opens, so "copy" is there.
-document.addEventListener('contextmenu', (event) => {
-  if (window.getSelection()?.toString()) return;
-  if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"], .cm-editor, .xterm, .aidev-selectable')) event.preventDefault();
-});
+blockNativeContextMenu('input, textarea, [contenteditable="true"], .cm-editor, .xterm, .aidev-selectable');
 
 // The saved language's translations (a download unless it is English) arrive before the first render, so no
 // screen shows English first; a failed download renders in English rather than not at all.

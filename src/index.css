@@ -1047,8 +1047,9 @@ input, textarea, [contenteditable="true"], .cm-editor, .cm-content, .xterm, .xte
 }
 @media (pointer: coarse) {
   body { -webkit-tap-highlight-color: transparent; }
-  img, a { -webkit-user-drag: none; }
 }
+/* No browser drag of an image or a link, with a mouse either: the app has nothing to drop them on. */
+img, a { -webkit-user-drag: none; }
 /* Text inside the chrome that people copy by hand (pairing commands, codes, paths): selectable again,
    also on touch devices. Declared after both rules above so it wins over them. */
 .aidev-chrome .aidev-selectable, .aidev-selectable {

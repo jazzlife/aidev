@@ -67,7 +67,6 @@ export default function SidebarProjectList({
   const { draggingId, drop, containerProps } = useDragReorder({
     groups: [projectIds.filter((id) => isProjectStarred(id)), projectIds.filter((id) => !isProjectStarred(id))],
     onReorder: onReorderProjects,
-    hold: true,
   });
   const canReorder = Boolean(onReorderProjects) && filteredProjects.length > 1;
 
