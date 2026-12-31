@@ -105,6 +105,31 @@ describe('mobile projects', () => {
     expect(screen.getByTestId('where').textContent).toBe('/projects/p1');
   });
 
+  it('순서 변경 in a project sheet arranges the list by hand, and 최근 활동순으로 puts it back', async () => {
+    const listed = api.projects.getMockImplementation()!;
+    api.projects.mockImplementation(() => json(['a', 'b', 'c'].map((id, i) => ({ projectId: id, displayName: id, fullPath: `/w/${id}`, isStarred: false, sessions: [{ lastActivity: `2026-10-0${9 - i}T00:00:00Z` }] }))));
+    const names = () => screen.getAllByText(/^[abc]$/).map((n) => n.textContent);
+    at('/projects');
+    await settle();
+    expect(names()).toEqual(['a', 'b', 'c']);
+    fireEvent.click(screen.getAllByLabelText('프로젝트 메뉴')[0]!);
+    fireEvent.click(await screen.findByText('순서 변경'));
+    await settle();
+    fireEvent.keyDown(screen.getByLabelText('a 순서 변경'), { key: 'ArrowDown' });
+    expect(names()).toEqual(['b', 'a', 'c']);
+    // back in the list the order stays, and it is not fetched again
+    fireEvent.click(screen.getByLabelText('프로젝트 목록'));
+    await settle();
+    expect(names()).toEqual(['b', 'a', 'c']);
+    expect(api.projects).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByLabelText('프로젝트 메뉴')[0]!);
+    fireEvent.click(await screen.findByText('순서 변경'));
+    await settle();
+    fireEvent.click(screen.getByText('최근 활동순으로'));
+    expect(names()).toEqual(['a', 'b', 'c']);
+    api.projects.mockImplementation(listed);
+  });
+
   it('a project shows its conversations; one opens its chat; + starts a new chat in it', async () => {
     at('/projects/p1');
     await settle();

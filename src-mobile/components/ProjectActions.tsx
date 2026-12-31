@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, BookmarkMinus, FolderX, Pencil, Star, Trash2 } from 'lucide-react';
+import { Archive, ArrowUpDown, BookmarkMinus, FolderX, Pencil, Star, Trash2 } from 'lucide-react';
 
 import { api } from '@/modules/chat-core';
 import { BottomSheet } from '@m/components/BottomSheet';
@@ -20,7 +20,7 @@ type View = 'menu' | 'rename' | 'remove' | 'folder';
  * restores it), and delete — the bookmark only (the server's `force`: the project row, its session rows and Claude's
  * transcript files; the folder and its repository stay) or the folder too (`deleteFolder`, behind a second step).
  */
-export function ProjectActions({ target, onClose, onChange }: { target: ProjectTarget | null; onClose: () => void; onChange: (change: ProjectChange) => void }) {
+export function ProjectActions({ target, onClose, onChange, onReorder }: { target: ProjectTarget | null; onClose: () => void; onChange: (change: ProjectChange) => void; /** the projects tab's 순서 변경 view; absent where there is no list */ onReorder?: () => void }) {
   // which part of the sheet is shown
   const [view, setView] = useState<View>('menu');
   // the name being typed in the rename view
@@ -71,6 +71,7 @@ export function ProjectActions({ target, onClose, onChange }: { target: ProjectT
           <div className="space-y-1">
             <button type="button" className={sheetButton} disabled={busy} onClick={() => { void star(); }}><Star size={18} fill={target.isStarred ? 'currentColor' : 'none'} /> {target.isStarred ? '즐겨찾기 해제' : '즐겨찾기'}</button>
             <button type="button" className={sheetButton} disabled={busy} onClick={() => setView('rename')}><Pencil size={18} /> 이름 변경</button>
+            {onReorder ? <button type="button" className={sheetButton} disabled={busy} onClick={onReorder}><ArrowUpDown size={18} /> 순서 변경</button> : null}
             <button type="button" className={sheetButton} disabled={busy} onClick={() => { void remove('archive'); }}>
               <Archive size={18} /><span className="flex-1">숨기기<span className="block text-[12px] text-muted">보관함에서 언제든 복원합니다</span></span>
             </button>

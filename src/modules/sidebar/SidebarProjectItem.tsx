@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
-import { Archive, Check, ChevronDown, ChevronRight, Edit3, Loader2, Star, Trash2, X } from 'lucide-react';
+import { Archive, Check, ChevronDown, ChevronRight, Edit3, GripVertical, Loader2, Star, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { useWorkspacesRoot } from '@/shared/hooks/useWorkspacesRoot';
@@ -18,6 +18,8 @@ type SidebarProjectItemProps = {
   isExpanded: boolean;
   isDeleting: boolean;
   isStarred: boolean;
+  /** Shows the handle the list's useDragReorder drags the project by. */
+  canReorder: boolean;
   /** Resolved for this row: only the project being renamed re-renders on a keystroke. */
   isEditing: boolean;
   renameDraft: string;
@@ -75,6 +77,23 @@ function ProjectRunningIndicator({ count, t }: { count: number; t: TFunction }) 
   );
 }
 
+/** The grip a project is dragged by (or moved with ↑/↓ when focused); SidebarProjectList's useDragReorder does the work. */
+function ReorderHandle({ className, t }: { className: string; t: TFunction }) {
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      data-reorder-handle
+      aria-label={t('tooltips.reorderProject')}
+      title={t('tooltips.reorderProject')}
+      className={cn('flex cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing', className)}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <GripVertical className="h-3.5 w-3.5 flex-shrink-0" />
+    </span>
+  );
+}
+
 const getSessionCountDisplay = (project: Project, sessions: SessionWithProvider[]): string => {
   const total = Number(project.sessionMeta?.total ?? sessions.length);
   return String(total);
@@ -88,6 +107,7 @@ function SidebarProjectItem({
   isExpanded,
   isDeleting,
   isStarred,
+  canReorder,
   isEditing,
   renameDraft,
   sessions,
@@ -192,6 +212,7 @@ function SidebarProjectItem({
           >
             <div className="flex items-center justify-between">
               <div className="flex min-w-0 flex-1 items-center gap-3">
+                {canReorder && !isEditing && <ReorderHandle className="-ml-2 -mr-2 h-8 w-6 flex-shrink-0" t={t} />}
                 <button
                   className={cn(
                     'w-8 h-8 rounded-lg flex items-center justify-center active:scale-90 transition-all duration-150 border',
@@ -346,9 +367,17 @@ function SidebarProjectItem({
             isStarred &&
               !isSelected &&
               'bg-yellow-50/50 dark:bg-yellow-900/10 hover:bg-yellow-100/50 dark:hover:bg-yellow-900/20',
+            // a finger needs a wider handle than the row's own padding
+            canReorder && '[@media(pointer:coarse)]:pl-7',
           )}
           onClick={selectAndToggleProject}
         >
+          {canReorder && !isEditing && (
+            <ReorderHandle
+              className="touch:opacity-100 absolute inset-y-0 left-0 w-3.5 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:w-7"
+              t={t}
+            />
+          )}
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div
               className={cn(

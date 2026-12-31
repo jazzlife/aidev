@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 
 import type { SidebarProjectListProps } from '@/shared/types';
-import { getPageTitle } from '@/shared/utils';
+import { useDragReorder } from '@/shared/hooks/useDragReorder';
+import { cn, getPageTitle } from '@/shared/utils';
 import SidebarProjectItem from '@/modules/sidebar/SidebarProjectItem';
 import SidebarProjectsState from '@/modules/sidebar/SidebarProjectsState';
 
@@ -28,6 +29,7 @@ export default function SidebarProjectList({
   activeSessions,
   attentionSessionIds,
   isProjectStarred,
+  onReorderProjects,
   onRenameDraftChange,
   onToggleProject,
   onProjectSelect,
@@ -60,10 +62,18 @@ export default function SidebarProjectList({
     document.title = pageTitle;
   }, [pageTitle]);
 
+  // Starred projects always come first, so a project is only dragged among its own kind.
+  const projectIds = filteredProjects.map((project) => project.projectId);
+  const { draggingId, drop, containerProps } = useDragReorder({
+    groups: [projectIds.filter((id) => isProjectStarred(id)), projectIds.filter((id) => !isProjectStarred(id))],
+    onReorder: onReorderProjects,
+  });
+  const canReorder = Boolean(onReorderProjects) && filteredProjects.length > 1;
+
   const showProjects = !isLoading && projects.length > 0 && filteredProjects.length > 0;
 
   return (
-      <div className="pb-safe-area-inset-bottom md:space-y-1">
+      <div className="pb-safe-area-inset-bottom md:space-y-1" {...containerProps}>
         {!showProjects
           ? state
           : filteredProjects.map((project) => {
@@ -82,44 +92,59 @@ export default function SidebarProjectList({
               // React key + per-project state lookups all use the DB `projectId`
               // so they remain stable across renames and session changes.
               return (
-              <SidebarProjectItem
+              <div
                 key={project.projectId}
-                project={project}
-                selectedProject={selectedProject}
-                selectedSession={selectedSession}
-                isExpanded={isProjectExpanded(project.projectId)}
-                isDeleting={deletingProjects.has(project.projectId)}
-                isStarred={isProjectStarred(project.projectId)}
-                isEditing={renamingProject !== null}
-                renameDraft={renamingProject?.draft ?? ''}
-                sessions={getProjectSessions(project)}
-                initialSessionsLoaded={initialSessionsLoaded.has(project.projectId)}
-                isLoadingMoreSessions={loadingMoreProjects.has(project.projectId)}
-                currentTime={currentTime}
-                sessionRenameId={renamingSession?.id ?? null}
-                sessionRenameDraft={renamingSession?.draft ?? ''}
-                tasksEnabled={tasksEnabled}
-                mcpServerStatus={mcpServerStatus}
-                onRenameDraftChange={onRenameDraftChange}
-                onToggleProject={onToggleProject}
-                onProjectSelect={onProjectSelect}
-                onToggleStarProject={onToggleStarProject}
-                onStartEditingProject={onStartEditingProject}
-                onCancelEditingProject={onCancelEditingProject}
-                onSaveProjectName={onSaveProjectName}
-                onDeleteProject={onDeleteProject}
-                onSessionSelect={onSessionSelect}
-                onDeleteSession={onDeleteSession}
-                onForkSession={onForkSession}
-                onLoadMoreSessions={onLoadMoreSessions}
-                activeSessions={activeSessions}
-                attentionSessionIds={attentionSessionIds}
-                onNewSession={onNewSession}
-                onStartEditingSession={onStartEditingSession}
-                onCancelEditingSession={onCancelEditingSession}
-                onSaveEditingSession={onSaveEditingSession}
-                t={t}
-              />
+                data-reorder-id={project.projectId}
+                className={cn('relative', draggingId === project.projectId && 'opacity-50')}
+              >
+                <SidebarProjectItem
+                  project={project}
+                  selectedProject={selectedProject}
+                  selectedSession={selectedSession}
+                  isExpanded={isProjectExpanded(project.projectId)}
+                  isDeleting={deletingProjects.has(project.projectId)}
+                  isStarred={isProjectStarred(project.projectId)}
+                  canReorder={canReorder}
+                  isEditing={renamingProject !== null}
+                  renameDraft={renamingProject?.draft ?? ''}
+                  sessions={getProjectSessions(project)}
+                  initialSessionsLoaded={initialSessionsLoaded.has(project.projectId)}
+                  isLoadingMoreSessions={loadingMoreProjects.has(project.projectId)}
+                  currentTime={currentTime}
+                  sessionRenameId={renamingSession?.id ?? null}
+                  sessionRenameDraft={renamingSession?.draft ?? ''}
+                  tasksEnabled={tasksEnabled}
+                  mcpServerStatus={mcpServerStatus}
+                  onRenameDraftChange={onRenameDraftChange}
+                  onToggleProject={onToggleProject}
+                  onProjectSelect={onProjectSelect}
+                  onToggleStarProject={onToggleStarProject}
+                  onStartEditingProject={onStartEditingProject}
+                  onCancelEditingProject={onCancelEditingProject}
+                  onSaveProjectName={onSaveProjectName}
+                  onDeleteProject={onDeleteProject}
+                  onSessionSelect={onSessionSelect}
+                  onDeleteSession={onDeleteSession}
+                  onForkSession={onForkSession}
+                  onLoadMoreSessions={onLoadMoreSessions}
+                  activeSessions={activeSessions}
+                  attentionSessionIds={attentionSessionIds}
+                  onNewSession={onNewSession}
+                  onStartEditingSession={onStartEditingSession}
+                  onCancelEditingSession={onCancelEditingSession}
+                  onSaveEditingSession={onSaveEditingSession}
+                  t={t}
+                />
+                {drop?.id === project.projectId && (
+                  <div
+                    data-testid="project-drop-line"
+                    className={cn(
+                      'pointer-events-none absolute inset-x-1 z-20 h-0.5 rounded-full bg-primary',
+                      drop.side === 'before' ? '-top-[3px]' : '-bottom-[3px]',
+                    )}
+                  />
+                )}
+              </div>
             );
           })}
     </div>

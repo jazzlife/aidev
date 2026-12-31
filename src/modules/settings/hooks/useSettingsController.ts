@@ -9,6 +9,7 @@ import {
   writeCodeEditorSettings,
 } from '@/shared/codeEditorSettings';
 import {
+  readProjectSortOrder,
   readUserPreference,
   writeUserPreferences,
 } from '@/shared/userSettings';
@@ -166,7 +167,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
         skipPermissions: Boolean(savedClaudeSettings.skipPermissions),
         defaultPermissionMode: typeof savedClaudeSettings.defaultPermissionMode === 'string' ? savedClaudeSettings.defaultPermissionMode as ClaudePermissionsState['defaultPermissionMode'] : null,
       });
-      setProjectSortOrder(readUserPreference<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name');
+      setProjectSortOrder(readProjectSortOrder());
 
       const savedGeminiSettings = readUserPreference<ClaudeSettingsStorage>('geminiPermissions', {});
       setGeminiPermissions({

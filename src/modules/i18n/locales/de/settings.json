@@ -129,7 +129,8 @@
       "label": "Projektsortierung",
       "description": "Wie Projekte in der Seitenleiste angeordnet werden",
       "alphabetical": "Alphabetisch",
-      "recentActivity": "Letzte Aktivität"
+      "recentActivity": "Letzte Aktivität",
+      "manual": "Eigene Reihenfolge"
     },
     "codeEditor": {
       "title": "Code-Editor",

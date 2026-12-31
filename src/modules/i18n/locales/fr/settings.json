@@ -129,7 +129,8 @@
       "label": "Tri des projets",
       "description": "Ordre d'affichage des projets dans la barre latérale",
       "alphabetical": "Alphabétique",
-      "recentActivity": "Activité récente"
+      "recentActivity": "Activité récente",
+      "manual": "Ordre personnalisé"
     },
     "codeEditor": {
       "title": "Éditeur de code",

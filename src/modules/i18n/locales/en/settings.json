@@ -168,7 +168,8 @@
       "label": "Project Sorting",
       "description": "How projects are ordered in the sidebar",
       "alphabetical": "Alphabetical",
-      "recentActivity": "Recent Activity"
+      "recentActivity": "Recent Activity",
+      "manual": "Custom Order"
     },
     "codeEditor": {
       "title": "Code Editor",

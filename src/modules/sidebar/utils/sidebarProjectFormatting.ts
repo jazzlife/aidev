@@ -8,6 +8,7 @@ import type {
   SessionWithProvider,
   SettingsProject,
 } from '@/shared/types';
+import { compareByProjectOrder } from '@/shared/utils';
 
 // Presentation data the sidebar derives from a session before rendering its row.
 type SessionViewModel = {
@@ -121,6 +122,8 @@ const getProjectLastActivity = (project: Project): Date => {
 export const sortProjects = (
   projects: Project[],
   projectSortOrder: ProjectSortOrder,
+  /** The user's own order (useProjectOrder); null unless the sort order is 'manual'. */
+  projectOrder: readonly string[] | null = null,
 ): Project[] => {
   const byName = [...projects];
 
@@ -135,6 +138,10 @@ export const sortProjects = (
 
     if (!aStarred && bStarred) {
       return 1;
+    }
+
+    if (projectOrder) {
+      return compareByProjectOrder(projectOrder, projectA, projectB);
     }
 
     if (projectSortOrder === 'date') {

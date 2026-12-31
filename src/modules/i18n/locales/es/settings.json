@@ -155,7 +155,8 @@
       "label": "Orden de proyectos",
       "description": "Cómo se ordenan los proyectos en la barra lateral",
       "alphabetical": "Alfabético",
-      "recentActivity": "Actividad reciente"
+      "recentActivity": "Actividad reciente",
+      "manual": "Orden personalizado"
     },
     "codeEditor": {
       "title": "Editor de código",

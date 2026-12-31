@@ -65,6 +65,7 @@ const projectRowProps = (activeSessions: ReadonlySet<string>) => ({
   isExpanded: false,
   isDeleting: false,
   isStarred: false,
+  canReorder: false,
   isEditing: false,
   renameDraft: '',
   sessions: [session('s1'), session('s2')],

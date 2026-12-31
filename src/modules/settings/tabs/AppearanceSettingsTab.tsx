@@ -62,6 +62,7 @@ export default function AppearanceSettingsTab({
             >
               <option value="name">{t('appearanceSettings.projectSorting.alphabetical')}</option>
               <option value="date">{t('appearanceSettings.projectSorting.recentActivity')}</option>
+              <option value="manual">{t('appearanceSettings.projectSorting.manual')}</option>
             </select>
           </SettingsRow>
         </SettingsCard>

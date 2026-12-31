@@ -113,6 +113,27 @@ export function joinFolderPath(directoryPath: string, folderName: string): strin
 
 // ---------------------------
 
+//----------------- PROJECT ORDER ------------
+
+/**
+ * Compares two projects by the user's own arrangement (`order`, project ids). Projects it does not hold — added
+ * after the user arranged the list — come last, by name. Use it inside each star group, never across them.
+ */
+export function compareByProjectOrder(
+  order: readonly string[],
+  a: { projectId: string; displayName: string },
+  b: { projectId: string; displayName: string },
+): number {
+  const rank = (projectId: string) => {
+    const index = order.indexOf(projectId);
+    return index === -1 ? order.length : index;
+  };
+  return rank(a.projectId) - rank(b.projectId)
+    || (a.displayName || a.projectId).localeCompare(b.displayName || b.projectId);
+}
+
+// ---------------------------
+
 //----------------- GITHUB ------------
 
 /**

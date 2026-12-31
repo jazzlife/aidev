@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
 import { api } from '@/shared/api';
-import { subscribeToUserPreferences } from '@/shared/userSettings';
+import { useProjectOrder } from '@/shared/hooks/useProjectOrder';
+import { readProjectSortOrder, subscribeToUserPreferences, writeProjectOrder } from '@/shared/userSettings';
 import { takeGithubReturn } from '@/shared/utils';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, ProjectRemovalMode, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode } from '@/shared/types';
@@ -14,7 +15,6 @@ import {
 import {
   clearLegacyStarredProjectIds,
   readLegacyStarredProjectIds,
-  readProjectSortOrder,
 } from '@/modules/sidebar/utils/sidebarStoredPreferences';
 
 
@@ -95,6 +95,7 @@ export function useSidebarController({
   const [initialSessionsLoaded, setInitialSessionsLoaded] = useState<Set<string>>(new Set());
   const [currentTime, setCurrentTime] = useState(new Date());
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
+  const projectOrder = useProjectOrder();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [deletingProjects, setDeletingProjects] = useState<Set<string>>(new Set());
@@ -674,8 +675,8 @@ export function useSidebarController({
   }, [optimisticStarByProjectId, projects]);
 
   const sortedProjects = useMemo(
-    () => sortProjects(projectsWithResolvedStarState, projectSortOrder),
-    [projectSortOrder, projectsWithResolvedStarState],
+    () => sortProjects(projectsWithResolvedStarState, projectSortOrder, projectOrder),
+    [projectOrder, projectSortOrder, projectsWithResolvedStarState],
   );
 
   const runningProjects = useMemo(() => {
@@ -708,6 +709,9 @@ export function useSidebarController({
     () => filterProjects(searchMode === 'running' ? runningProjects : sortedProjects, debouncedSearchQuery),
     [debouncedSearchQuery, runningProjects, searchMode, sortedProjects],
   );
+
+  // A filtered list holds only some of the projects, so an order saved from it would lose the others' places.
+  const reorderProjects = searchMode === 'projects' && !debouncedSearchQuery ? writeProjectOrder : undefined;
 
   const filteredArchivedSessions = useMemo(() => {
     const normalizedSearch = debouncedSearchQuery.trim().toLowerCase();
@@ -1108,6 +1112,7 @@ export function useSidebarController({
     pendingDeletion,
     showVersionModal,
     filteredProjects,
+    reorderProjects,
     runningSessionsCount,
     archivedProjects: filteredArchivedProjects,
     archivedSessions: filteredArchivedSessions,

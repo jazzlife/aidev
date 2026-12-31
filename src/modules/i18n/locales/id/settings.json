@@ -155,7 +155,8 @@
       "label": "Urutan Proyek",
       "description": "Cara proyek diurutkan di sidebar",
       "alphabetical": "Alfabetis",
-      "recentActivity": "Aktivitas Terbaru"
+      "recentActivity": "Aktivitas Terbaru",
+      "manual": "Urutan Sendiri"
     },
     "codeEditor": {
       "title": "Editor Kode",

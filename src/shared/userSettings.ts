@@ -1,5 +1,6 @@
 import { api } from '@/shared/api';
 import { CODE_EDITOR_STORAGE_KEYS, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
+import type { ProjectSortOrder } from '@/shared/types';
 
 /**
  * The one reader and writer for the settings that used to live in browser
@@ -20,7 +21,9 @@ export type UserPreferences = {
   theme: 'light' | 'dark';
   userLanguage: string;
   tasksEnabled: boolean;
-  projectSortOrder: 'name' | 'date';
+  projectSortOrder: ProjectSortOrder;
+  /** the project ids in the order the user arranged them; used while projectSortOrder is 'manual' */
+  projectOrder: string[];
   claudePermissions: unknown;
   cursorPermissions: unknown;
   codexPermissions: unknown;
@@ -65,6 +68,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   userLanguage: 'userLanguage',
   tasksEnabled: 'tasks-enabled',
   projectSortOrder: 'claude-settings',
+  // Unused: new with manual ordering, there is nothing to migrate.
+  projectOrder: '',
   claudePermissions: 'claude-settings',
   cursorPermissions: 'cursor-tools-settings',
   codexPermissions: 'codex-settings',
@@ -214,6 +219,29 @@ export function writeUserPreferences(updates: PreferenceRecord): void {
   writeMirror();
   queueServerWrite(changed);
   notifyListeners();
+}
+
+/** How the project list is ordered; anything unknown reads as 'name'. Used by the sidebar and the settings dialog. */
+export function readProjectSortOrder(): ProjectSortOrder {
+  const value = readUserPreference<unknown>('projectSortOrder', 'name');
+  return value === 'date' || value === 'manual' ? value : 'name';
+}
+
+// One array for every read, so useSyncExternalStore sees an unchanged snapshot.
+const EMPTY_PROJECT_ORDER: readonly string[] = [];
+
+/** The user's own project order, or null while the list is sorted by name or activity. Read through useProjectOrder. */
+export function readProjectOrder(): readonly string[] | null {
+  if (readProjectSortOrder() !== 'manual') {
+    return null;
+  }
+  const order = readUserPreference<unknown>('projectOrder', EMPTY_PROJECT_ORDER);
+  return Array.isArray(order) ? order as string[] : EMPTY_PROJECT_ORDER;
+}
+
+/** Saves a hand-made project order and switches the list to it. Used by the sidebar and the mobile projects tab. */
+export function writeProjectOrder(projectIds: string[]): void {
+  writeUserPreferences({ projectSortOrder: 'manual', projectOrder: projectIds });
 }
 
 /** Subscribes to any preference change; returns the unsubscribe function. */
