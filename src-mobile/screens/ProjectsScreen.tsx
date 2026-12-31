@@ -21,7 +21,7 @@ import { useRunningSessions } from '@m/lib/runningSessions';
 
 type ProjectItem = { projectId: string; displayName: string; fullPath: string; isStarred?: boolean; sessions?: Array<{ lastActivity?: string }>; sessionMeta?: { total?: number } };
 
-/** One row: tap opens the project, holding it picks it up to drag (the list's useDragReorder); ⋯ opens its sheet. */
+/** One row: tap opens the project, holding it picks it up to drag, or opens its sheet when let go in place (the list's useDragReorder); ⋯ opens it too. */
 function ProjectRow({ item, dragging, drop, running, onOpen, onActions }: { item: ProjectItem; dragging: boolean; /** where the dragged project would land beside this one */ drop: 'before' | 'after' | null; /** conversations of this project the runtime is answering now */ running: number; onOpen: () => void; onActions: () => void }) {
   return (
     <li data-reorder-id={item.projectId} className={`relative border-b border-line flex items-stretch ${dragging ? 'opacity-50' : ''}`} data-running={running || undefined}>
@@ -79,7 +79,7 @@ export function ProjectsScreen() {
   const [githubNotice] = useState(takeGithubReturn);
   const [adding, setAdding] = useState(() => cloneRequested || Boolean(githubNotice));
   const [addTab] = useState<'folder' | 'clone'>(() => (adding ? 'clone' : 'folder'));
-  // the project whose sheet is open (⋯)
+  // the project whose sheet is open (long-press or ⋯)
   const [target, setTarget] = useState<ProjectItem | null>(null);
   // projects with a conversation the runtime is answering now (polled while this screen is open)
   const running = useRunningSessions();
@@ -100,7 +100,7 @@ export function ProjectsScreen() {
   const shown = useMemo(() => items && (hidden ? items : sortProjectItems(items, order)), [items, hidden, order]);
   // starred projects always come first, so a project is only dragged among its own kind
   const idsOf = (starred: boolean) => (hidden ? [] : shown ?? []).filter((p) => Boolean(p.isStarred) === starred).map((p) => p.projectId);
-  const { draggingId, drop, containerProps } = useDragReorder({ groups: [idsOf(true), idsOf(false)], onReorder: writeProjectOrder });
+  const { draggingId, drop, containerProps } = useDragReorder({ groups: [idsOf(true), idsOf(false)], onReorder: writeProjectOrder, onHold: (id) => setTarget(items?.find((p) => p.projectId === id) ?? null) });
   const restore = async (projectId: string) => {
     const response = await api.restoreProject(projectId);
     if (!response.ok) { setError(await failureText(response)); return; }

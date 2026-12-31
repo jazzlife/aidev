@@ -5,10 +5,11 @@ import { useDragReorder } from '@/shared/hooks/useDragReorder';
 
 const ROW_HEIGHT = 40;
 const onReorder = vi.fn();
+const onHold = vi.fn();
 const onOpen = vi.fn();
 
 function List({ groups }: { groups: string[][] }) {
-  const { draggingId, drop, containerProps } = useDragReorder({ groups, onReorder });
+  const { draggingId, drop, containerProps } = useDragReorder({ groups, onReorder, onHold });
   return (
     <ul {...containerProps}>
       {groups.flat().map((id) => (
@@ -134,4 +135,17 @@ test('the arrow keys need Alt', () => {
   expect(onReorder).not.toHaveBeenCalled();
   fireEvent.keyDown(screen.getByText('a'), { key: 'ArrowDown', altKey: true });
   expect(onReorder).toHaveBeenCalledExactlyOnceWith(['b', 'a']);
+});
+
+test('a row held and let go in place asks for the app\'s menu; a tap, a drag or a cancelled press does not', () => {
+  render(<List groups={[['a', 'b', 'c']]} />);
+  press('b'); wait(900); drop();
+  hold('b'); moveTo(1); moveTo(60); drop(); // back on its own place
+  hold('b'); fireEvent.pointerCancel(window, { pointerId: 1 });
+  expect(onHold).not.toHaveBeenCalled();
+  hold('b'); moveTo(63); drop(); // a finger is never quite still
+  expect(onHold).toHaveBeenCalledExactlyOnceWith('b');
+  expect(onReorder).not.toHaveBeenCalled();
+  fireEvent.click(row('b'));
+  expect(onOpen).not.toHaveBeenCalled();
 });

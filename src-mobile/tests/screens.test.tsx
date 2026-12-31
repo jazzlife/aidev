@@ -105,7 +105,7 @@ describe('mobile projects', () => {
     expect(screen.getByTestId('where').textContent).toBe('/projects/p1');
   });
 
-  it('holding a project picks it up instead of opening a menu; the order stays until 최근 활동순으로 in a sheet', async () => {
+  it('holding a project picks it up, and opens its sheet when let go in place; the order stays until 최근 활동순으로 in a sheet', async () => {
     const listed = api.projects.getMockImplementation()!;
     api.projects.mockImplementation(() => json(['a', 'b', 'c'].map((id, i) => ({ projectId: id, displayName: id, fullPath: `/w/${id}`, isStarred: false, sessions: [{ lastActivity: `2026-10-0${9 - i}T00:00:00Z` }] }))));
     const names = () => screen.getAllByText(/^[abc]$/).map((n) => n.textContent);
@@ -121,8 +121,11 @@ describe('mobile projects', () => {
     vi.useRealTimers();
     expect(row('a').closest('li')!.className).toContain('opacity-50');
     expect(screen.queryByTestId('project-actions')).toBeNull();
-    fireEvent.pointerCancel(window);
+    fireEvent.pointerUp(window);
     vi.unstubAllGlobals();
+    expect(screen.getByTestId('project-actions').textContent).toContain('이름');
+    act(() => { window.history.back(); });
+    await settle();
     expect(row('a').closest('li')!.className).not.toContain('opacity-50');
     fireEvent.keyDown(row('a'), { key: 'ArrowDown', altKey: true });
     expect(names()).toEqual(['b', 'a', 'c']);

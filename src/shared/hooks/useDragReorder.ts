@@ -6,6 +6,8 @@ type DragReorderOptions = {
   groups: readonly (readonly string[])[];
   /** Gets every id in the new order. Absent = reordering is off. */
   onReorder?: (ids: string[]) => void;
+  /** A row held and let go without being moved: the app's own long-press menu, where the list has one. */
+  onHold?: (id: string) => void;
 };
 
 /** Where the dragged item would land: next to item `id`. */
@@ -65,12 +67,12 @@ const findDropTarget = (container: HTMLElement, group: readonly string[], id: st
  * `data-reorder-handle`. Rows stay put while dragging — `drop` says where to draw the landing line — so rows of very
  * different heights (expanded projects) do not jump under the pointer.
  */
-export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
+export function useDragReorder({ groups, onReorder, onHold }: DragReorderOptions) {
   // the drag in progress: the row to dim and where to draw the landing line
   const [drag, setDrag] = useState<DragState | null>(null);
   // the list can change during a drag (a websocket update), so a drop is computed from the newest one
-  const latest = useRef({ groups, onReorder });
-  useEffect(() => { latest.current = { groups, onReorder }; });
+  const latest = useRef({ groups, onReorder, onHold });
+  useEffect(() => { latest.current = { groups, onReorder, onHold }; });
   // ends the drag in progress without a move
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
@@ -98,6 +100,7 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
     const { pointerId, clientX: startX, clientY: startY } = event;
     let y = startY;
     let active = false;
+    let moved = false;
     let frame = 0;
     let drop: DropTarget | null = null;
 
@@ -131,9 +134,10 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
     const onMove = (move: PointerEvent) => {
       if (move.pointerId !== pointerId) return;
       y = move.clientY;
+      if (Math.hypot(move.clientX - startX, y - startY) > HOLD_TOLERANCE_PX) moved = true;
       if (active) update();
       // moved before the hold was over: a scroll or a stray press
-      else if (Math.hypot(move.clientX - startX, y - startY) > HOLD_TOLERANCE_PX) finish();
+      else if (moved) finish();
     };
     const finish = () => {
       window.removeEventListener('pointermove', onMove);
@@ -151,6 +155,7 @@ export function useDragReorder({ groups, onReorder }: DragReorderOptions) {
       finish();
       if (!active) return;
       swallowNextClick();
+      if (!moved) { latest.current.onHold?.(id); return; }
       const { groups: now, onReorder: commit } = latest.current;
       const rest = now.find((ids) => ids.includes(id))?.filter((other) => other !== id);
       const beside = drop && rest ? rest.indexOf(drop.id) : -1;
