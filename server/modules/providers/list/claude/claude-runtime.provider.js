@@ -73,6 +73,9 @@ const TOOL_APPROVAL_TIMEOUT_MS = parseInt(process.env.CLAUDE_TOOL_APPROVAL_TIMEO
 // that never reports at all, so an abandoned session cannot leak a CLI process
 // forever. The timer resets on every message, so it measures silence, not total time.
 const BG_WAIT_CEILING_MS = 30 * 60 * 1000;
+// The same hold once nothing is left running and no turn is: the CLI starts the turn that reports the finished work
+// within a second, so a silence this long means none is coming (work that ends without a report of its own).
+const BG_REPORT_WAIT_MS = 60 * 1000;
 
 const TOOLS_REQUIRING_INTERACTION = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
@@ -83,8 +86,7 @@ const BACKGROUND_STOP_GRACE_MS = 10_000;
 // drops them silently and they settle only when the process exits, which held the user's next messages for 55 minutes
 // (2026-12-26, blocker).
 const CONTROL_ANSWER_TIMEOUT_MS = 5_000;
-// Per query: whether its process is held open for background work after the turn, and the background tasks it
-// started that have not reported back (`task_started` / `task_notification`), so a stop can end them.
+// Per query: what it has left running (see createBackgroundWork), so a stop can end it.
 const backgroundWork = new WeakMap();
 
 // Ultracode is a session-scoped setting rather than an SDK effort level: it pairs xhigh
@@ -801,50 +803,52 @@ function rememberFableLimit(limit, claude) {
   fableLimitedUntil = limit.resetsAt ?? weekly ?? Date.now() + 5 * 3600_000;
 }
 
-// Tool calls that leave work running past the end of a turn. Bash and Agent only
-// count when they are backgrounded; the rest defer or watch work by nature.
-// Workflow belongs here rather than in a branch of its own: its input schema has
-// no foreground option at all, so every call returns a task id immediately and
-// reports back in a later turn.
-const DEFERRED_WORK_TOOLS = new Set(['Monitor', 'ScheduleWakeup', 'CronCreate', 'TaskCreate', 'Workflow']);
+// Tools that only set a later turn: the CLI opens no task for them, so the call itself is what says work is outstanding.
+const SCHEDULING_TOOLS = new Set(['ScheduleWakeup', 'CronCreate']);
 
 /**
- * Detects tool calls that keep working after the turn's `result` arrives.
+ * What a query has left running: `held` — its process is kept open for it after the turn; `tasks` — the CLI tasks
+ * (shells, agents, workflows, monitors) that have not ended; `reportDue` — one ended and the model has not been told
+ * yet, so the CLI runs a turn of its own for it; `scheduled` — a wake-up or cron turn is still to come.
  *
- * Only turns that start background work need their CLI process held open; every
- * other turn can let it exit immediately, as it did before the hold existed.
- *
- * Used by the providers module's tests, which pin the tool matching directly:
- * the alternative is driving a whole SDK run to observe whether stdin was held,
- * and the cost of getting this wrong is silently killed background work.
- *
- * @param {Object} sdkMessage - SDK stream message
- * @returns {boolean} True when the message launches work that outlives the turn
+ * Used by queryClaudeSDK below and its test.
  */
-export function startsBackgroundWork(sdkMessage) {
-  const content = sdkMessage?.message?.content;
-  if (!Array.isArray(content)) {
-    return false;
-  }
+export function createBackgroundWork() {
+  return { held: false, tasks: new Set(), reportDue: false, scheduled: false };
+}
 
-  return content.some((block) => {
-    if (block?.type !== 'tool_use') {
-      return false;
+/**
+ * Follows the CLI's own account of its work, message by message. The tool call is no measure of it: an agent can run in
+ * the foreground without being asked to, and a background shell can end within its turn — counted by their calls, both
+ * left a finished chat "working" for the full ceiling (2027-01-02, None). Used by queryClaudeSDK below and its test.
+ *
+ * @param {ReturnType<typeof createBackgroundWork>} work - The query's state, updated in place
+ * @param {Object} message - SDK stream message
+ */
+export function trackBackgroundWork(work, message) {
+  const content = Array.isArray(message.message?.content) ? message.message.content : [];
+  if (message.type === 'system') {
+    if (message.subtype === 'init') {
+      // a turn starts: it carries the reports due, and is what a schedule was waiting for
+      work.reportDue = false;
+      work.scheduled = false;
+    } else if (message.subtype === 'task_started' && !message.skip_transcript) {
+      work.tasks.add(message.task_id);
+    } else if (message.subtype === 'task_notification' && work.tasks.delete(message.task_id) && !message.owned_by_subagent) {
+      work.reportDue = true;
     }
-    if (block.name === 'Bash') {
-      return block.input?.run_in_background === true;
-    }
-    // A backgrounded subagent outlives the turn exactly like a backgrounded
-    // Bash does, so the process has to be held open for it to report back.
-    // Agents background by default — `run_in_background` is optional and only
-    // an explicit `false` opts out — hence `!== false` rather than `=== true`.
-    // A foreground agent must stay out of DEFERRED_WORK_TOOLS: it never pushes
-    // a follow-up turn, so it would pin the process for the full ceiling.
-    if (block.name === 'Agent') {
-      return block.input?.run_in_background !== false;
-    }
-    return DEFERRED_WORK_TOOLS.has(block.name);
-  });
+  } else if (message.type === 'user' && !message.parent_tool_use_id && content.some((block) => block?.type === 'tool_result')) {
+    // the model is asked again within the turn, and reads the reports then
+    work.reportDue = false;
+  } else if (message.type === 'assistant' && content.some((block) => block?.type === 'tool_use'
+    && SCHEDULING_TOOLS.has(block.name) && block.input?.stop !== true)) {
+    work.scheduled = true;
+  }
+}
+
+/** Whether a query still has work to wait for once its turn is over. Used by queryClaudeSDK below and its test. */
+export function hasBackgroundWork(work) {
+  return work.tasks.size > 0 || work.reportDue || work.scheduled;
 }
 
 /**
@@ -1013,12 +1017,13 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
   let turnCompleteSent = false;
   // the concrete model the CLI runs this turn (`opus` → claude-opus-5-5, from its init message), reported with the end
   let ranModel = null;
-  // Set when a turn starts background work, cleared when the next `result`
-  // arrives — only turns with work still outstanding hold their process open.
-  let backgroundWorkPending = false;
+  // What this query has left running — only turns with work still outstanding hold their process open.
+  const work = createBackgroundWork();
   // True while the process is being held open for background work, so a later
   // `result` can be recognised as that work reporting back.
   let heldForBackgroundWork = false;
+  // Between a turn's `init` and its `result`; the turns the CLI runs on its own for a report count too.
+  let turnRunning = true;
   // Set once a turn publishes a budget read from an assistant message, so the
   // turn-ending `result` is only mined for usage when nothing better arrived.
   let assistantBudgetSent = false;
@@ -1065,7 +1070,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     idleReleaseTimer = setTimeout(() => {
       idleReleaseTimer = null;
       releasePromptStream();
-    }, BG_WAIT_CEILING_MS);
+    }, turnRunning || work.tasks.size > 0 || work.scheduled ? BG_WAIT_CEILING_MS : BG_REPORT_WAIT_MS);
     // Never let the hold keep the server process alive on its own.
     idleReleaseTimer.unref?.();
   };
@@ -1265,6 +1270,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
       addSession(sessionKey(), queryInstance, ws, releasePromptStream);
     }
 
+    backgroundWork.set(queryInstance, work);
+
     // Process streaming messages
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const message of queryInstance) {
@@ -1324,15 +1331,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         ws.send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget: tokenBudgetData, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       }
 
-      if (startsBackgroundWork(message)) {
-        backgroundWorkPending = true;
-      }
-      if (message.type === 'system' && typeof message.task_id === 'string') {
-        let work = backgroundWork.get(queryInstance);
-        if (!work) backgroundWork.set(queryInstance, work = { held: false, tasks: new Set() });
-        if (message.subtype === 'task_started') work.tasks.add(message.task_id);
-        else if (message.subtype === 'task_notification') work.tasks.delete(message.task_id);
-      }
+      trackBackgroundWork(work, message);
+      if (message.type === 'system' && message.subtype === 'init') turnRunning = true;
 
       // The SDK reports subscription usage windows out of band. A 'rejected' status
       // means this account cannot run on Claude until the window resets, so the turn
@@ -1361,6 +1361,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         scheduleRelease();
       } else if (message.type === 'result') {
         // The turn is done as far as the client is concerned.
+        turnRunning = false;
         const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
         // `terminal_reason: 'blocking_limit'` is deliberately not read as a usage
         // limit: in the CLI it is the context-window block (prompt too long), and
@@ -1402,9 +1403,10 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
               stopReason: 'completed'
             });
           }
-        } else if (heldForBackgroundWork && !abortPending) {
+        } else if (heldForBackgroundWork && !abortPending && !hasBackgroundWork(work)) {
           // A result after the turn already reported complete means the work we
-          // held the process open for has finished and pushed a follow-up turn.
+          // held the process open for has finished and pushed a follow-up turn
+          // (one of several reporting is not the end of it: the last one is).
           notifyBackgroundWorkCompleted({
             userId: ws?.userId || null,
             provider: 'claude',
@@ -1412,26 +1414,22 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             sessionName: sessionSummary
           });
         }
-        if (backgroundWorkPending) {
-          // Work started during this turn is still running. Hold the process
-          // open so it can finish and report back in a follow-up turn; the
-          // ceiling is only a backstop for work that never reports.
-          backgroundWorkPending = false;
+        if (hasBackgroundWork(work)) {
+          // Work this query started is still running. Hold the process open so
+          // it can finish and report back in a follow-up turn; the ceiling is
+          // only a backstop for work that never reports.
           heldForBackgroundWork = true;
           scheduleRelease();
           // the chat is still working (list, chat view, stop button) until this work ends
           if (!abortPending) {
-            const work = backgroundWork.get(queryInstance) ?? { held: false, tasks: new Set() };
             work.held = true;
-            backgroundWork.set(queryInstance, work);
             ws.setBackgroundWork?.(true);
           }
         } else {
           // Either nothing was backgrounded, or the background work just
           // reported in — let the CLI exit now, as it always has.
           heldForBackgroundWork = false;
-          const work = backgroundWork.get(queryInstance);
-          if (work) work.held = false;
+          work.held = false;
           ws.setBackgroundWork?.(false);
           releasePromptStream();
         }
